@@ -26,3 +26,8 @@ export * from "./extension.js";
 export * from "./skill.js";
 export * from "./mcp.js";
 export * from "./loop/index.js";
+export * from "./engine/index.js";
+export * from "./browser/index.js";
+export * from "./toolPolicy.js";
+export * from "./approval.js";
+export * from "./soul/index.js";

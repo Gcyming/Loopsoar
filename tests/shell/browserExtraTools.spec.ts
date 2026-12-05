@@ -144,10 +144,12 @@ describe("browser_screenshot · 截图落盘", () => {
     const registry = makeRegistry(host, root);
     const result = await run(registry, "browser_screenshot", { selector: "#main .card" });
     expect(result.ok).toBe(true);
-    // 光标画在应用级覆盖窗口（capturePage 拍不到），截图路径只注入滚动定位脚本
-    expect(state.scripts.length).toBe(1);
+    // 光标画在应用级覆盖窗口（capturePage 拍不到）；脚本顺序固定：
+    // ① selector 的滚动定位；② 图片回灌时的视口/DPR 探测（只影响提示文案，不改变截图本身）。
+    expect(state.scripts.length).toBe(2);
     expect(state.scripts[0]).toContain('"#main .card"');
     expect(state.scripts[0]).toContain("scrollIntoView");
+    expect(state.scripts[1]).toContain("devicePixelRatio");
     expect(state.screenshotCalls).toBe(1);
   });
 

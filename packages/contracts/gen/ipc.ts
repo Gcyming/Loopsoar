@@ -23,6 +23,7 @@ export const IPC_CHANNELS = {
   "chat:stop": { domain: "chat", method: "stop", sensitive: true, hasRequest: true },
   "chat:pause": { domain: "chat", method: "pause", sensitive: true, hasRequest: true },
   "chat:resume": { domain: "chat", method: "resume", sensitive: true, hasRequest: true },
+  "perm:pending": { domain: "perm", method: "pending", sensitive: true, hasRequest: true },
   "perm:respond": { domain: "perm", method: "respond", sensitive: true, hasRequest: true },
   "agents:list": { domain: "agents", method: "list", sensitive: true, hasRequest: false },
   "boot:status": { domain: "runtime", method: "status", sensitive: true, hasRequest: false },
@@ -203,6 +204,14 @@ export const IPC_CHANNELS = {
   "browser:savePage": { domain: "browser", method: "savePage", sensitive: true, hasRequest: true },
   "terminal:history": { domain: "terminal", method: "history", sensitive: true, hasRequest: true },
   "terminal:diagnose": { domain: "terminal", method: "diagnose", sensitive: true, hasRequest: false },
+  "browser:grants": { domain: "browser", method: "grants", sensitive: true, hasRequest: false },
+  "browser:grantSite": { domain: "browser", method: "grantSite", sensitive: true, hasRequest: true },
+  "browser:revokeSite": { domain: "browser", method: "revokeSite", sensitive: true, hasRequest: true },
+  "kernel:events": { domain: "kernel", method: "events", sensitive: true, hasRequest: true },
+  "kernel:view": { domain: "kernel", method: "view", sensitive: true, hasRequest: true },
+  "kernel:runLog": { domain: "kernel", method: "runLog", sensitive: true, hasRequest: true },
+  "kernel:tree": { domain: "kernel", method: "tree", sensitive: true, hasRequest: true },
+  "kernel:branch": { domain: "kernel", method: "branch", sensitive: true, hasRequest: true },
 } as const;
 
 /**
@@ -257,6 +266,7 @@ export const EVENT_NAMES = [
   "chrome:agentWindowIconMode",
   "chrome:agentWindowTransition",
   "chrome:applyLayout",
+  "kernel:push",
   "chat:compacted",
   "schedule:updated",
   "ui:compose",

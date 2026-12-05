@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AskRespondSchema, ChromePopoverActionSchema, LoopDeleteSchema, LoopGetSchema, LoopSaveSchema, LoopSetActiveSchema, MoveAgentWindowSchema, OpenAgentWindowSchema, OpenBrowserWindowSchema, OpenChromePopoverSchema, SetContextMenuSuppressedSchema, TerminalCloseSchema, TerminalHistorySchema, TerminalInputSchema, TerminalInterruptSchema, TerminalOpenSchema, TerminalRunSchema } from "../validators.js";
+import { AskRespondSchema, KernelBranchSchema, KernelEventsSchema, KernelRunLogSchema, KernelTreeSchema, KernelViewSchema, ChromePopoverActionSchema, LoopDeleteSchema, LoopGetSchema, LoopSaveSchema, LoopSetActiveSchema, MoveAgentWindowSchema, OpenAgentWindowSchema, OpenBrowserWindowSchema, OpenChromePopoverSchema, SetContextMenuSuppressedSchema, TerminalCloseSchema, TerminalHistorySchema, TerminalInputSchema, TerminalInterruptSchema, TerminalOpenSchema, TerminalRunSchema } from "../validators.js";
 import type { ChannelBinding } from "../validators.js";
 
 /** 通道 system 域：按域拆分，键顺序由 ../channels/index.ts 统一恢复。 */
@@ -26,6 +26,36 @@ export const systemChannels: Record<string, ChannelBinding> = {
     domain: "update",
     method: "install",
     request: null,
+    sensitive: true,
+  },
+  "kernel:events": {
+    domain: "kernel",
+    method: "events",
+    request: KernelEventsSchema,
+    sensitive: true,
+  },
+  "kernel:tree": {
+    domain: "kernel",
+    method: "tree",
+    request: KernelTreeSchema,
+    sensitive: true,
+  },
+  "kernel:branch": {
+    domain: "kernel",
+    method: "branch",
+    request: KernelBranchSchema,
+    sensitive: true,
+  },
+  "kernel:runLog": {
+    domain: "kernel",
+    method: "runLog",
+    request: KernelRunLogSchema,
+    sensitive: true,
+  },
+  "kernel:view": {
+    domain: "kernel",
+    method: "view",
+    request: KernelViewSchema,
     sensitive: true,
   },
   "boot:status": {

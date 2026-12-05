@@ -36,14 +36,20 @@ function hangingLlm(counter: { calls: number }) {
   } as unknown as ToolLoopOpts["llm"];
 }
 
-/** 先吐一个 tool_call，之后卡住的 LLM（模拟「工具执行期间上游还在等」）。 */
-function toolThenHangLlm(counter: { calls: number }) {
+/**
+ * 先吐一个完整 tool_call 再结束的 LLM。
+ *
+ * 为什么不再「吐完 tool_call 就卡住」：工具必须等参数完整（即流结束）才能执行——
+ * 边收边执行正是旧实现会执行到**被截断的残缺参数**的根因。这里把流正常结束，
+ * 让中止发生在「工具执行期间」，才是本条用例要覆盖的场景。
+ */
+function toolThenDoneLlm(counter: { calls: number }) {
   return {
     invoke() {
       counter.calls += 1;
       return (async function* () {
         yield { kind: "tool_call" as const, toolCall: { id: "t1", name: "slow_tool", args: {} } };
-        await new Promise(() => {});
+        yield { kind: "done" as const };
       })();
     },
   } as unknown as ToolLoopOpts["llm"];
@@ -91,7 +97,7 @@ describe("工具循环：中止即时生效", () => {
 
     const outcome = await runToolLoop({
       ...baseOpts(),
-      llm: toolThenHangLlm(counter),
+      llm: toolThenDoneLlm(counter),
       executeTool,
       signal: controller.signal,
       sink: (event) => events.push(event),
@@ -104,7 +110,8 @@ describe("工具循环：中止即时生效", () => {
     expect(toolCalls).toEqual(["slow_tool"]);
     expect(counter.calls).toBe(1);
     expect(events.some((event) => event.type === "error")).toBe(false);
-    // 运行中的工具卡要落定，避免历史里永远显示「执行中」
+    // 中止时已经开跑的工具无法可靠取消，但它的卡片必须落定，避免历史里永远显示「执行中」：
+    // 批执行器会把**未启动**的调用补一条 "已停止"，已启动的由本轮的 abort 收束负责。
     const toolEvent = events.find((event) => event.type === "tool");
     expect(toolEvent).toBeTruthy();
     expect((toolEvent!.data as { result?: { error?: string } }).result?.error).toBe("已停止");

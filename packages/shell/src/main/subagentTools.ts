@@ -15,6 +15,7 @@ import { z } from "zod";
 import type { ToolRegistry, ToolResult } from "loopsoar-core/tools/registry";
 import type { ChatService, ChatStreamResult } from "loopsoar-services/chat";
 import type { SubagentHistoryEntry, SubagentTaskStore } from "./subagentTaskStore.js";
+import { deriveSubagentTools } from "loopsoar-core/engine";
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 /** 写/终端/浏览器的完整子代理需要更长的执行窗口。 */
@@ -71,26 +72,16 @@ const DelegatedTreeTaskSchema: z.ZodType<DelegatedTreeTask> = z.lazy(() =>
   }),
 );
 
-/** 从注册表挑出可安全委派的只读工具；浏览器/联网/询问用户/子代理自身都排除。 */
+/**
+ * 从注册表挑出可安全委派的只读工具。
+ *
+ * 判定收口到内核（engine/subagent.deriveSubagentTools）：永不委派名单 + read 模式剔除副作用，
+ * 只有一处规则。这里只把注册表投影成「名字 → 权限」纯数据，避免调用点各写一份、慢慢漂移。
+ */
 export function readOnlyToolAllowlist(registry: ToolRegistry): string[] {
-  return registry
-    .list()
-    .filter(
-      (tool) =>
-        tool.permissions.read === true &&
-        !tool.permissions.write &&
-        !tool.permissions.terminal &&
-        !tool.permissions.network &&
-        !tool.permissions.browser &&
-        tool.name !== "delegate_research" &&
-        tool.name !== "delegate_parallel" &&
-        tool.name !== "delegate_tree" &&
-        tool.name !== "subagent_tasks" &&
-        tool.name !== "subagent_read" &&
-        tool.name !== "subagent_resume" &&
-        tool.name !== "ask_user",
-    )
-    .map((tool) => tool.name);
+  const tools = registry.list();
+  const permissions = new Map(tools.map((tool) => [tool.name, tool.permissions]));
+  return deriveSubagentTools(tools.map((tool) => tool.name), (name) => permissions.get(name), "read");
 }
 
 /**
@@ -99,28 +90,20 @@ export function readOnlyToolAllowlist(registry: ToolRegistry): string[] {
  * 权限确认不会消失：子会话沿用父 sessionId，写工具的确认会弹在父会话界面。
  */
 export function writeToolAllowlist(registry: ToolRegistry): string[] {
-  const deny = new Set([
-    "delegate_research",
-    "delegate_parallel",
-    "delegate_tree",
-    "delegate_child",
-    "delegate_work",
-    "subagent_tasks",
-    "subagent_read",
-    "subagent_resume",
-    "checkpoint_restore",
-    "loopsoar",
-    "ask_user",
-  ]);
-  return registry
-    .list()
-    .filter((tool) => {
-      if (deny.has(tool.name)) return false;
-      const p = tool.permissions;
-      return Boolean(p.read || p.write || p.terminal || p.browser || p.network);
-    })
-    .map((tool) => tool.name);
+  const tools = registry.list();
+  const permissions = new Map(tools.map((tool) => [tool.name, tool.permissions]));
+  const allowed = deriveSubagentTools(tools.map((tool) => tool.name), (name) => permissions.get(name), "write");
+  const usable = new Set(
+    tools
+      .filter((tool) => {
+        const p = tool.permissions;
+        return Boolean(p.read || p.write || p.terminal || p.browser || p.network);
+      })
+      .map((tool) => tool.name),
+  );
+  return allowed.filter((name) => usable.has(name));
 }
+
 
 export interface SubagentRunInput {
   goal: string;

@@ -44,8 +44,9 @@ describe("截断恢复", () => {
     expect(outcome.finalText).toContain("最终正文完整。");
     const notes = events.filter((e) => e.type === "progress").map((e) => String(e.data?.note ?? ""));
     expect(notes.some((n) => n.includes("工具调用参数被上游长度上限截断"))).toBe(true);
-    // 工具调用确实执行过（流式阶段即时执行），但残缺工具轮不会回灌给下一轮（由 progress 文案与最终收束证明）
-    expect(invokes).toBe(1);
+    // 截断即失败：本轮**一个工具都不执行**（残缺 JSON 生成的调用几乎必然是错的），
+    // 工具结果以 "truncated-args" 失败回灌，与 assistant(tool_calls) 配对，要求模型重发。
+    expect(invokes).toBe(0);
   });
 
   it("续写次数用尽仍被截断 → 末尾追加显式中断标记（不静默）", async () => {

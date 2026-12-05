@@ -386,6 +386,11 @@ export function registerChatDomain(deps: ChatDeps): ChatDeps {
     return { resumed, sessionId, steer };
   });
 
+  // 挂起确认清单：新窗口/移动端接入时先拉一次，把"还没答的确认"补回界面。
+  handleTrusted(deps, "perm:pending", () => ({
+    pending: deps.chatService.pendingPermissions?.() ?? [],
+  }));
+
   handleTrusted(deps, "perm:respond", (payload) => {
     const p = payload as {
       requestId: string;

@@ -92,6 +92,13 @@
       "hasRequest": true
     },
     {
+      "channel": "perm:pending",
+      "domain": "perm",
+      "method": "pending",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
       "channel": "perm:respond",
       "domain": "perm",
       "method": "respond",
@@ -1350,6 +1357,62 @@
       "method": "diagnose",
       "sensitive": true,
       "hasRequest": false
+    },
+    {
+      "channel": "browser:grants",
+      "domain": "browser",
+      "method": "grants",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "browser:grantSite",
+      "domain": "browser",
+      "method": "grantSite",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:revokeSite",
+      "domain": "browser",
+      "method": "revokeSite",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "kernel:events",
+      "domain": "kernel",
+      "method": "events",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "kernel:view",
+      "domain": "kernel",
+      "method": "view",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "kernel:runLog",
+      "domain": "kernel",
+      "method": "runLog",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "kernel:tree",
+      "domain": "kernel",
+      "method": "tree",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "kernel:branch",
+      "domain": "kernel",
+      "method": "branch",
+      "sensitive": true,
+      "hasRequest": true
     }
   ],
   "events": [
@@ -1392,6 +1455,7 @@
     "chrome:agentWindowIconMode",
     "chrome:agentWindowTransition",
     "chrome:applyLayout",
+    "kernel:push",
     "chat:compacted",
     "schedule:updated",
     "ui:compose",

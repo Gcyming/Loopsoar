@@ -43,6 +43,7 @@ const CHANNEL_ORDER = [
   "chat:stop",
   "chat:pause",
   "chat:resume",
+  "perm:pending",
   "perm:respond",
   "agents:list",
   "boot:status",
@@ -223,6 +224,14 @@ const CHANNEL_ORDER = [
   "browser:savePage",
   "terminal:history",
   "terminal:diagnose",
+  "browser:grants",
+  "browser:grantSite",
+  "browser:revokeSite",
+  "kernel:events",
+  "kernel:view",
+  "kernel:runLog",
+  "kernel:tree",
+  "kernel:branch",
 ] as const;
 
 /** 全部通道绑定；缺失/重复会在模块加载时直接失败。 */

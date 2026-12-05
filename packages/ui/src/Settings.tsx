@@ -15,6 +15,7 @@ import { LoopStudioSection } from "./LoopStudioSection.js";
 import { SchedulesSection } from "./SchedulesSection.js";
 import RulesSettingsSection from "./RulesSettingsSection.js";
 import BrowserExtensionsSection from "./BrowserExtensionsSection.js";
+import { BrowserGrantsSection } from "./BrowserGrantsSection.js";
 import ExtensionsSection from "./ExtensionsSection.js";
 import TerminalDiagnosticsSection from "./TerminalDiagnosticsSection.js";
 import SkillsSection from "./SkillsSection.js";
@@ -161,13 +162,10 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
           if (pvList.value.items.length === 0) setEditingProviderId("new");
         }
         if (sk.status === "fulfilled") {
-          setSkills(sk.value.skills);
-          setSkillsDir(sk.value.dir);
-          setSkillSkips(sk.value.skipped);
+          setSkills(sk.value.skills); setSkillsDir(sk.value.dir); setSkillSkips(sk.value.skipped);
         }
         if (mc.status === "fulfilled") {
-          setMcpServers(mc.value.servers);
-          setMcpConfigPath(mc.value.configPath);
+          setMcpServers(mc.value.servers); setMcpConfigPath(mc.value.configPath);
         }
       } catch (e) { bad(e); } finally { setLoading(false); }
     })();
@@ -514,6 +512,7 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
               </Field>
             ) : null}
           </div>
+          <BrowserGrantsSection api={api} />
           <SaveBtn onClick={savePerms} label={tr("settings.permissions.save")} />
         </div>) : <div style={S.muted}>{tr("settings.readFailed")}</div>;
       }

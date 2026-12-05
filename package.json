@@ -10,6 +10,8 @@
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
+    "eval:kernel": "tsx scripts/kernel-eval.ts",
+    "eval:kernel:live": "tsx scripts/kernel-live-eval.ts",
     "push:api": "node scripts/github-api-sync.mjs",
     "bundle:shell": "node scripts/bundle-shell.mjs",
     "ext:keygen": "tsx scripts/extension-sign.ts keygen",

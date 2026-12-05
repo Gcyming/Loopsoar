@@ -8,6 +8,7 @@ import { USER_TABS_SESSION } from "../browserHost.js";
 import type { BrowserHistoryStore } from "../browserHistoryStore.js";
 import type { DownloadsBridge } from "../electronBrowser.js";
 import type { BrowserExtensionHost } from "../browserExtensions.js";
+import type { GrantEntry } from "loopsoar-core/browser";
 
 export interface BrowserDeps extends TrustedIpcDeps {
   browser?: BrowserHost;
@@ -24,9 +25,42 @@ export interface BrowserDeps extends TrustedIpcDeps {
   resolveFavicon?: (pageUrl: string) => Promise<string | null>;
   /** 底部开发者工具面板（开合/高度/可见性）。 */
   devtoolsPanel?: { setPanel: (height: number) => void; close: () => void; isOpen: () => boolean; setVisible: (visible: boolean) => void };
+  /**
+   * 站点级授权账本（core/browser/grants 的落盘层）。
+   * 未装配时三个通道都返回可读失败——不能假装"已授权"或"没有授权"。
+   */
+  grants?: {
+    list(): { entries: GrantEntry[]; corrupt: Array<{ index: number; reason: string }> };
+    grant(input: { origin: string; actions: string[]; ttlMs?: number; note?: string }): { ok: boolean; entry?: GrantEntry; error?: string };
+    revoke(origin: string): { ok: boolean; removed: boolean };
+  };
 }
 
 export function registerBrowserDomain(deps: BrowserDeps): void {
+  // 站点授权：让"只准读这个站"成为可持久化的用户意图，而不是一个全局布尔开关。
+  // 三个通道都只碰账本，不触发策略重算——策略源每次动作前现取（见 browserPolicySource）。
+  handleTrusted(deps, "browser:grants", () => {
+    if (!deps.grants) return { ok: false as const, entries: [], corrupt: [], reason: "站点授权账本未装配" };
+    const view = deps.grants.list();
+    // corrupt 原样回传：坏条目被跳过，但用户要知道"授权记录有损坏"，不能静默当没事。
+    return { ok: true as const, entries: view.entries, corrupt: view.corrupt };
+  });
+  handleTrusted(deps, "browser:grantSite", (payload) => {
+    if (!deps.grants) return { ok: false as const, error: "站点授权账本未装配" };
+    const p = (payload ?? {}) as { origin?: string; actions?: string[]; ttlMs?: number; note?: string };
+    return deps.grants.grant({
+      origin: String(p.origin ?? ""),
+      actions: Array.isArray(p.actions) ? p.actions : [],
+      ...(typeof p.ttlMs === "number" ? { ttlMs: p.ttlMs } : {}),
+      ...(p.note ? { note: p.note } : {}),
+    });
+  });
+  handleTrusted(deps, "browser:revokeSite", (payload) => {
+    if (!deps.grants) return { ok: false as const, removed: false, error: "站点授权账本未装配" };
+    const p = (payload ?? {}) as { origin?: string };
+    return deps.grants.revoke(String(p.origin ?? ""));
+  });
+
   handleTrusted(deps, "browser:navigate", async (payload) => {
     if (!deps.browser) return { ok: false, error: "浏览器宿主未装配" };
     const p = (payload ?? {}) as { url: string; sessionId?: string; origin?: "user" | "agent" };

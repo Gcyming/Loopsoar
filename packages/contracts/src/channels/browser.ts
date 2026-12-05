@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { BookmarkAddSchema, BookmarkRemoveSchema, BookmarkUpdateSchema, BrowserBottomInsetSchema, BrowserClosedTabIndexSchema, BrowserCloseTabsSchema, BrowserCornerColorSchema, BrowserDevToolsPanelSchema, BrowserDevToolsSchema, BrowserDownloadActionSchema, BrowserInstallExtensionSchema, BrowserMoveTabSchema, BrowserNavigateSchema, BrowserNewTabSchema, BrowserResolveFaviconSchema, BrowserScreenshotSchema, BrowserSessionIdSchema, BrowserSetOverlaySchema, BrowserSidebarWidthSchema, BrowserTabIdSchema, BrowserTabMuteSchema, BrowserTabPinSchema, BrowserTabRefSchema, SavePageSchema } from "../validators.js";
+import { BookmarkAddSchema, BookmarkRemoveSchema, BookmarkUpdateSchema, BrowserGrantSiteSchema, BrowserRevokeSiteSchema, BrowserBottomInsetSchema, BrowserClosedTabIndexSchema, BrowserCloseTabsSchema, BrowserCornerColorSchema, BrowserDevToolsPanelSchema, BrowserDevToolsSchema, BrowserDownloadActionSchema, BrowserInstallExtensionSchema, BrowserMoveTabSchema, BrowserNavigateSchema, BrowserNewTabSchema, BrowserResolveFaviconSchema, BrowserScreenshotSchema, BrowserSessionIdSchema, BrowserSetOverlaySchema, BrowserSidebarWidthSchema, BrowserTabIdSchema, BrowserTabMuteSchema, BrowserTabPinSchema, BrowserTabRefSchema, SavePageSchema } from "../validators.js";
 import type { ChannelBinding } from "../validators.js";
 
 /** 通道 browser 域：按域拆分，键顺序由 ../channels/index.ts 统一恢复。 */
@@ -254,6 +254,25 @@ export const browserChannels: Record<string, ChannelBinding> = {
     domain: "browser",
     method: "savePage",
     request: SavePageSchema,
+    sensitive: true,
+  },
+  // 站点级授权：内核按 origin 判定，这里是用户意图的唯一写入口。
+  "browser:grants": {
+    domain: "browser",
+    method: "grants",
+    request: null,
+    sensitive: true,
+  },
+  "browser:grantSite": {
+    domain: "browser",
+    method: "grantSite",
+    request: BrowserGrantSiteSchema,
+    sensitive: true,
+  },
+  "browser:revokeSite": {
+    domain: "browser",
+    method: "revokeSite",
+    request: BrowserRevokeSiteSchema,
     sensitive: true,
   },
 };

@@ -6,6 +6,8 @@
 // 而壳层 zod safeParse 会 strip 未知键、静默落回默认值，这类漂移必须由编译期消灭。
 import type { EventName, Permissions as PermissionsData, PreferencesData } from "loopsoar-contracts/schemas";
 import type { ScheduleInput, ScheduleListResult, ScheduleRunResult, ScheduleSaveResult, ScheduledTask } from "./scheduleTypes.js";
+import type { KernelDomain } from "./kernelTypes.js";
+import type { BrowserGrantEntryView, BrowserGrantsView } from "./browserGrantTypes.js";
 
 export interface LoopsoarDomain {
   [method: string]: (...args: unknown[]) => Promise<unknown>;
@@ -850,6 +852,8 @@ export interface LoopsoarAPI {
      */
     setBrowserControl(payload: { sessionId: string; enabled: boolean }): Promise<{ ok: boolean }>;
   };
+  /** 内核引擎：事件续读 + 投影（渲染层据此复原/校正，不依赖瞬时的 chat:stream）。 */
+  kernel: LoopsoarDomain & KernelDomain;
   perm: LoopsoarDomain;
   ask: LoopsoarDomain & {
     /** 回答/取消挂起中的 ask_user 问题；received=false 表示问题已过期或会话已结束。 */
@@ -1034,6 +1038,12 @@ export interface LoopsoarAPI {
     screenshot(payload?: { selector?: string }): Promise<{ ok: boolean; data?: string; error?: string }>;
     /** 保存当前页面 HTML 全页到下载目录 saved-pages/。 */
     savePage(payload?: { tabId?: string }): Promise<SavePageResult>;
+    /** 站点级授权账本（含 corrupt：坏条目不静默丢弃）。 */
+    grants(): Promise<BrowserGrantsView>;
+    /** 授予/覆盖一个站点的动作（同站点覆盖，不累积）。 */
+    grantSite(payload: { origin: string; actions: string[]; ttlMs?: number; note?: string }): Promise<{ ok: boolean; entry?: BrowserGrantEntryView; error?: string }>;
+    /** 撤销一个站点（幂等）。 */
+    revokeSite(payload: { origin: string }): Promise<{ ok: boolean; removed: boolean; error?: string }>;
   };
   bookmarks: LoopsoarDomain & {
     /** 书签列表（最新在前；主进程已去重，上限 500）。 */

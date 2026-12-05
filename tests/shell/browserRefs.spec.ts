@@ -320,7 +320,9 @@ describe("点击命中验证（BLOCKED_BY_OVERLAY）", () => {
     if (!resolved.ok) throw new Error("解析失败");
     const script = buildClickScript(resolved);
     expect(script).toContain("elementFromPoint");
-    expect(script).toContain("hit !== el && !el.contains(hit)");
+    // 命中的正向判据：命中点就是目标本身，或落在目标子树里（否则报 BLOCKED_BY_OVERLAY）。
+    // ownLock 例外对应 ADR-0105 的接管锁宿主：它压在页面上但不算"遮挡"。
+    expect(script).toContain("hit === el || el.contains(hit) || ownLock");
     expect(script).toContain("BLOCKED_BY_OVERLAY");
     // 命中校验必须发生在 click 之前（顺序断言，防止后来者把校验挪到点后）
     expect(script.indexOf("elementFromPoint")).toBeLessThan(script.indexOf("el.click()"));

@@ -64,6 +64,21 @@ export function messageChars(message: CompactableMessage): number {
   return total;
 }
 
+/**
+ * 把切点回退到「工具交换的边界」上。
+ *
+ * 为什么必须回退而不是丢弃孤儿 tool 消息：
+ *   assistant(tool_calls) 与紧随其后的 tool 结果是一条原子交换。切点落在 tool 上时，
+ *   旧实现直接 shift 掉孤儿 tool 消息——那是**真的丢数据**：模型再也看不到那次工具做了什么，
+ *   而压缩只说「已压缩 N 条」，用户与模型都不知道丢了什么。
+ *   回退切点则让整段交换一起进入纪要（工具结果仍会以一行摘要保留可追溯的痕迹）。
+ */
+export function alignToolBoundary(messages: readonly { role: string }[], cut: number): number {
+  let index = Math.max(0, Math.min(Math.floor(cut), messages.length));
+  while (index > 0 && messages[index]?.role === "tool") index -= 1;
+  return index;
+}
+
 /** 摘要行：去掉多余空白，截断到 itemChars。 */
 function summarizeMessage(message: CompactableMessage, itemChars: number): string {
   const text = message.content.replace(/\s+/g, " ").trim();
@@ -95,11 +110,12 @@ export function compressConversation(
   // 尽量收紧直到进入预算；最近 N 条消息**永远不会被截断**（只减少保留条数/压缩更早的摘要），
   // 因为那才是模型继续任务所需的上下文。若穷尽策略仍超预算，返回 stillOverBudget 让调用方可见提示。
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    const older = conversation.slice(0, conversation.length - keepRecent);
-    const recent = conversation.slice(-keepRecent);
-    // 上游要求 tool 消息必须紧跟对应的 assistant(tool_calls)。压缩边界若正好切在
-    // tool 轮中间，保留窗口会以 role="tool" 开头 → 请求 400。丢弃这些孤儿工具结果。
-    while (recent.length > 1 && recent[0]?.role === "tool") recent.shift();
+    // 切点回退到工具交换边界：assistant(tool_calls) 与它的结果必须同侧（回退而非丢弃，见 alignToolBoundary）。
+    // cut=0 是合法状态（最近消息本身就超预算）：不丢消息，但要如实报 stillOverBudget，
+    // 让调用方提示「建议 /compact 或新建会话」，而不是静默截断。
+    const cut = alignToolBoundary(conversation, conversation.length - keepRecent);
+    const older = conversation.slice(0, cut);
+    const recent = conversation.slice(cut);
     const summaryLines = older.map((message) => summarizeMessage(message, summaryItemChars));
     const summary = [
       "## 早期对话摘要（系统自动压缩，原文仍保存在本地会话记录中）",
@@ -475,9 +491,8 @@ export function compressForLoop<T extends TokenizableMessage>(
   );
 
   for (let attempt = 0; attempt < 8; attempt += 1) {
-    let cut = Math.max(0, conversation.length - keepRecent);
-    // 边界落在 tool 消息上：回头补齐 assistant(tool_calls)，否则保留窗口以孤儿 tool 开头 → 上游 400。
-    while (cut > 0 && conversation[cut]?.role === "tool") cut -= 1;
+    // 边界落在 tool 消息上：回退到工具交换之前（不丢弃结果，整段交换一起进纪要）。
+    const cut = alignToolBoundary(conversation, conversation.length - keepRecent);
     if (cut <= 0) return { ...unchanged(), stillOverBudget: true };
 
     const older = conversation.slice(0, cut);

@@ -4,6 +4,9 @@
 //       confirm/deny 走 PermRequestBus（挂起 + 超时按拒绝）
 // 设计：services 不 import electron；全部能力经注入（llm/platform/registry/sandbox）。
 import type { LlmClient } from "loopsoar-core/llm";
+import type { EngineKernel, KernelSession } from "loopsoar-core/engine";
+import { ApprovalBroker, type PendingApproval } from "loopsoar-core/approval";
+import { applyCompaction, diffToolSurface, planCompaction, toolSurfaceNote } from "loopsoar-core/engine";
 import type { LoopsoarPlatform } from "loopsoar-core/platform";
 import { buildSystemSegments, assertStableUnchanged } from "loopsoar-core/session";
 import { canUseTool } from "loopsoar-core/agent";
@@ -29,6 +32,23 @@ import {
   type Permissions,
 } from "loopsoar-core/permissions";
 import { classifySensitiveStep } from "loopsoar-core/sensitiveSteps";
+import { decideToolCall, toolTargetOf } from "loopsoar-core/toolPolicy";
+import {
+  blockedBySoul,
+  decide as decideSoul,
+  explain as explainSoul,
+  planQueries,
+  praxisDirective,
+  questDirective,
+  runPraxis,
+  shouldQuest,
+} from "loopsoar-core/soul";
+import type {
+  PraxisConfig,
+  PraxisRuleRow,
+  SoulDecision,
+  SoulGaps,
+} from "loopsoar-core/soul";
 import { StreamChunkBatcher } from "./events.js";
 import type { ChunkBatch, ChunkItem } from "./events.js";
 
@@ -186,6 +206,52 @@ export interface ChatServiceOptions {
   filterOutput?: boolean;
   /** Agent-Loop 调试回调（由壳层按 LOOPSOAR_LOOP_DEBUG 注入；services/core 不直接读环境）。 */
   loopDebug?: (event: string, detail?: unknown) => void;
+  /**
+     * 器魂开关（默认 true）：每轮先由 `soul.decide()` 判断"该开哪几路锋刃"，
+   * 据此收窄本轮的**工具可见面**与**执行器准入**。
+   *
+   * 为什么放在 services 而不是 loop：阶段是「这一轮用什么」的判断，
+   * 而 loop 是「怎么用」的执行器。判断必须先于执行，且在装配工具面的地方落地。
+   * 器魂只影响「开哪几路」，**永不影响**「这一路要不要确认」——
+   * 后者仍在 permissions/sandbox 的 fail-closed 链上，两者不可混。
+   */
+  soulEnabled?: () => boolean;
+  /**
+   * 器魂的未知账本（来自她自己的 state）：unknown_terms / quest_questions / self_wants。
+   *
+   * 为什么由壳层注入而不是 services 自己读：账本在她的 state 里（可能来自另一个进程），
+   * services 不碰 IO。没注入时求索指令退化为"这一轮是补知识缺口"的通用版，仍可用。
+   */
+  getSoulGaps?: () => SoulGaps;
+  /**
+   * 器魂的**外生场景卡**：宿主从外部观测拿到的「观测 → 应当结果」，加上她提的候选规则。
+   *
+   * 为什么必须由宿主注入、而 services 绝不自己造：
+   *   卡上 `expected` 一旦从她自己的事实库取，整套验证就退化成循环论证——
+   *   她用自己的数据出题、用自己的规则答题、用自己的叙述判分。
+   *   所以这一层只做"在卡上求值并如实报档位"，卡从哪来是宿主的责任。
+   *
+   * 没注入时这一层完全不介入（`praxisDirective` 返回空串），主链路行为不变。
+   */
+  getSoulPraxis?: () => PraxisConfig;
+  /** 规则账：上一轮每条规则的置信度。壳层存，services 只读。 */
+  getSoulPraxisLedger?: () => Record<string, PraxisRuleRow> | undefined;
+  /** 这一轮跑完把新账交回壳层存。不注入则规则账不跨轮（refuted 就不会累积）。 */
+  setSoulPraxisLedger?: (ledger: Record<string, PraxisRuleRow>) => void;
+  /**
+   * 内核事件日志（可选）：注入后本轮每一条流事件都会同步落进 EventLog。
+   *
+   * 为什么放在 services 而不是壳层：事件是在这里产生的（emit 是唯一出口），
+   * 若让壳层从 chat:stream:* 再抄一遍，就变成了「UI 事件」而不是「内核事实」，
+   * 断线/多端/移动端仍然拿不到可续读的日志。
+   * 不注入 = 完全回到旧行为（测试/单轮调用无需内核）。
+   */
+  kernel?: EngineKernel;
+  /**
+   * 工具结果过长时的落盘回调（壳层注入）：返回可读路径，路径会写进模型的截断标注。
+   * 不注入也能跑（退化为「完整内容见工具卡片」），但长任务会因此丢细节。
+   */
+  spillToolResult?: (input: { sessionId: string; toolCallId: string; toolName: string; text: string }) => string | undefined;
 }
 
 export interface ChatInput {
@@ -245,56 +311,56 @@ type LoopRunStatus = ToolLoopOutcome["status"];
  * 为什么挂起：confirm 语义就是「等用户点」；超时按 deny 是 fail-closed 的必然选择。
  */
 export class PermRequestBus {
-  private pending = new Map<
-    string,
-    {
-      resolve: (r: { choice: "allow-once" | "allow-session" | "deny"; customReason?: string }) => void;
-      timer: NodeJS.Timeout;
-    }
-  >();
+  /**
+   * 实现委托给内核的 ApprovalBroker（多端一次结算 + eventId 幂等 + pass 语义）。
+   * 为什么保留这个类：上层（ChatService / domains/chat）已有稳定 API 与超时语义，
+   * 一次性替换会扩散改动面；这里是「单端 UI」的特化（投票端只有 ui）。
+   * 演进而非重写：移动端接入时把它换成 `{ voters: ["ui", "mobile"] }` 的 broker 即可。
+   */
+  private readonly broker: ApprovalBroker;
 
-  constructor(
-    private timeoutMs = 300_000,
-    private onSettled?: (requestId: string) => void,
-  ) {}
+  constructor(timeoutMs = 300_000, onSettled?: (requestId: string) => void) {
+    this.broker = new ApprovalBroker({
+      timeoutMs,
+      voters: ["ui"],
+      ...(onSettled ? { onSettled: (outcome) => onSettled(outcome.eventId) } : {}),
+    });
+  }
 
   request(decision: { requestId: string; toolName: string; target?: string; reason?: string }): Promise<{
     choice: "allow-once" | "allow-session" | "deny";
     customReason?: string;
   }> {
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(decision.requestId);
-        resolve({ choice: "deny", customReason: `确认超时（${this.timeoutMs}ms），按拒绝结算` });
-        this.onSettled?.(decision.requestId);
-      }, this.timeoutMs);
-      this.pending.set(decision.requestId, { resolve, timer });
-    });
+    return this.broker
+      .request({
+        eventId: decision.requestId,
+        toolName: decision.toolName,
+        ...(decision.target ? { target: decision.target } : {}),
+        ...(decision.reason ? { reason: decision.reason } : {}),
+      })
+      .then((outcome) => ({
+        choice: outcome.choice,
+        ...(outcome.customReason ? { customReason: outcome.customReason } : {}),
+      }));
   }
 
-  /** 结算某请求（由 shell 的 perm:respond 调用）。 */
+  /** 结算某请求（由 shell 的 perm:respond 调用）。已结算/未知一律 false（幂等）。 */
   resolve(requestId: string, choice: "allow-once" | "allow-session" | "deny", customReason?: string): boolean {
-    const req = this.pending.get(requestId);
-    if (!req) return false;
-    clearTimeout(req.timer);
-    this.pending.delete(requestId);
-    req.resolve({ choice, customReason });
-    this.onSettled?.(requestId);
-    return true;
+    return this.broker.respond(requestId, "ui", choice, customReason);
   }
 
   /** 清理全部挂起请求（会话终止/应用退出）。 */
   clearAll(): void {
-    for (const [requestId, req] of this.pending) {
-      clearTimeout(req.timer);
-      req.resolve({ choice: "deny", customReason: "会话终止，按拒绝结算" });
-      this.onSettled?.(requestId);
-    }
-    this.pending.clear();
+    this.broker.clearAll();
+  }
+
+  /** 当前挂起快照（重连的端据此恢复弹窗，不必等用户重新触发）。 */
+  pending(): PendingApproval[] {
+    return this.broker.list();
   }
 
   get size(): number {
-    return this.pending.size;
+    return this.broker.size;
   }
 }
 
@@ -336,6 +402,22 @@ export function resolveToolSurface(options: {
   return base.filter((name) => !drop.has(name));
 }
 
+/**
+ * 该工具是否「并发安全」（可与其他只读工具同批并行）。
+ *
+ * 判据只看工具自己声明的权限类别，不看名字、不看参数：
+ *   · 必须声明 read；
+ *   · 不得声明 write / terminal / network / browser（这四类都会产生副作用或占用单点资源：
+ *     浏览器是单标签串行、终端要独占会话、网络要走 SSRF 钉扎、写入要保证顺序）。
+ * 未注册的工具一律按不安全处理（fail-closed：宁可串行，也不要乱序写）。
+ */
+export function isConcurrencySafeTool(registry: ToolRegistry | undefined, name: string): boolean {
+  const permissions = registry?.get(name)?.permissions as Record<string, unknown> | undefined;
+  if (!permissions) return false;
+  if (permissions.read !== true) return false;
+  return !permissions.write && !permissions.terminal && !permissions.network && !permissions.browser;
+}
+
 /** 工具执行器：权限判定 → 执行（allow）/ 挂起确认（confirm）/ 拒绝（deny）。 */
 export class InternalToolExecutor {
   constructor(
@@ -368,109 +450,62 @@ export class InternalToolExecutor {
   ) {}
 
   async invoke(toolCall: ToolCall): Promise<{ ok: boolean; content: string; error?: string }> {
-    const { registry, sandbox, permBus, toolAllowlist } = this.opts;
-    // Agent 权限先于沙箱判定：不同 Agent 的能力边界在这里收敛（不允许「白名单外的工具先跑到沙箱再被兜底」）
-    if (!canUseTool({ toolAllowlist }, toolCall.name)) {
-      return {
-        ok: false,
-        content: `[错误] Agent 权限未包含工具 ${toolCall.name}（白名单拦截）`,
-        error: "agent-tool-denied",
-      };
-    }
-    if (!registry || !sandbox) {
-      // 装配不完整 → fail-closed（不猜权限）
-      return { ok: false, content: "[错误] 工具执行器未装配（registry/sandbox 缺失）", error: "not-assembled" };
-    }
-    const tool = registry.get(toolCall.name);
-    const kind = kindOfTool(tool?.permissions as Record<string, unknown> | undefined);
-
-    // 第二道闸：用户权限策略（按类别）。allow 直接放行（沙箱硬规则仍会兜底 deny）；
-    // confirm 走确认总线；deny 直接拒绝。
-    const policy = this.opts.permissionPolicy?.();
-    const category = categoryForToolPermissions(tool?.permissions as Record<string, unknown> | undefined);
-    const policyDecision = policy ? decisionFor(policy, category) : null;
-    if (policyDecision === "deny") {
-      return { ok: false, content: `[错误] 权限设置拒绝该类别工具（${category}）`, error: "policy-denied" };
-    }
-    // 沙箱 target 按类别取不同参数：文件类看 path，终端类看 command（危险命令硬规则），
-    // 网络/浏览器类不传（SSRF 由 net 层逐跳钉扎、浏览器走 browserRequestGuard）。
-    // 旧实现只认 args.path → terminal_run 的命令串与 browser_* 的 url 全部取不到，
-    // 越界判定与「危险命令」硬规则对真实调用空转（八步决策链②③形同注释）。
-    const argOf = (key: string): string | undefined => {
-      const value = (toolCall.args as Record<string, unknown> | undefined)?.[key];
-      return typeof value === "string" && value.length > 0 ? value : undefined;
-    };
-    const target =
-      kind === "terminal"
-        ? (argOf("command") ?? argOf("cmd"))
-        : kind === "write" || kind === "read"
-          ? argOf("path")
-          : undefined;
-
-    // 敏感步骤闸（登录 / 支付 / 不可撤销）：位置在「类别策略」之后、「沙箱」之前。
-    // 为什么在这：类别策略是长期授权，而敏感动作必须每次单独确认；deny 仍然优先（下一段先返回），
-    // 敏感判定只把「allow / 跳过确认」升级成 confirm，绝不把 deny 降级成 confirm。
-    // **这条依赖不许删**：browser 档默认 allow（会话「浏览器控制」开关=显式授权），
-    // 下面这行 forceSensitiveConfirm 是 browser=allow 之后唯一还拦着「登录/支付/不可撤销」的闸门；
-    // 删了它就等于 browser=allow 全放开。它也不受「本次会话总是允许」影响（allow-session 对敏感步骤降级为 allow-once）。
-    const sensitive = classifySensitiveStep({ toolName: toolCall.name, params: toolCall.args });
-    const forceSensitiveConfirm = sensitive.sensitive && (this.opts.sensitiveAlwaysConfirm?.() ?? true);
-
-    // 按会话解析工作根：作为「本次判定」的作用域（不修改沙箱全局根）
-    // —— 并发/后台会话各自用自己的根判定，不会互相把沙箱根改串。
+    const { registry, sandbox, permBus } = this.opts;
+    const tool = registry?.get(toolCall.name);
+    const args = (toolCall.args ?? {}) as Record<string, unknown>;
     const sessionRoot = this.opts.resolveWorkspaceRoot?.(this.opts.sessionId);
-    const decision = sandbox.checkPermission(
-      {
-        agentId: this.opts.agentId,
-        sessionId: this.opts.sessionId,
-        toolName: toolCall.name,
-        target,
-        kind,
-      },
-      sessionRoot ? { workspaceRoot: sessionRoot } : undefined,
-    );
-
-    if (decision.action === "deny") {
-      return { ok: false, content: `[错误] 权限拒绝：${decision.reason}`, error: decision.reason };
-    }
-    // 规则守卫：沙箱明确拒绝已经返回；这里拦截「规则禁止但权限允许」的动作。
-    const ruleGuard = this.opts.guardToolCall?.({
+    // 决策链只有一处（core/toolPolicy）：类别/敏感/沙箱/规则/白名单的优先级写在纯函数里，
+    // 壳层只负责「算沙箱结论 → 弹窗 → 执行」，不再自己拼一遍 if/else。
+    const sandboxDecision = sandbox
+      ? sandbox.checkPermission(
+          {
+            agentId: this.opts.agentId,
+            sessionId: this.opts.sessionId,
+            toolName: toolCall.name,
+            target: toolTargetOf(categoryForToolPermissions(tool?.permissions as Record<string, unknown> | undefined), args),
+            kind: kindOfTool(tool?.permissions as Record<string, unknown> | undefined),
+          },
+          sessionRoot ? { workspaceRoot: sessionRoot } : undefined,
+        )
+      : undefined;
+    const ruleDecision = this.opts.guardToolCall?.({
       toolName: toolCall.name,
-      args: (toolCall.args ?? {}) as Record<string, unknown>,
+      args,
       sessionId: this.opts.sessionId,
-      kind,
-      target,
+      kind: kindOfTool(tool?.permissions as Record<string, unknown> | undefined),
+      target: toolTargetOf(categoryForToolPermissions(tool?.permissions as Record<string, unknown> | undefined), args),
       workspaceRoot: sessionRoot,
     });
-    if (ruleGuard?.action === "deny") {
-      return { ok: false, content: `[错误] 规则禁止：${ruleGuard.reason ?? "被规则拦截"}`, error: "rule-denied" };
+    const decision = decideToolCall({
+      toolName: toolCall.name,
+      args,
+      agent: { toolAllowlist: this.opts.toolAllowlist },
+      known: Boolean(tool),
+      assembled: Boolean(registry && sandbox),
+      ...(tool ? { toolPermissions: tool.permissions as Record<string, unknown> } : {}),
+      ...(this.opts.permissionPolicy ? { permissions: this.opts.permissionPolicy() } : {}),
+      ...(sandboxDecision ? { sandbox: { action: sandboxDecision.action, reason: sandboxDecision.reason, level: sandboxDecision.level } } : {}),
+      rule: ruleDecision ?? null,
+      ...(this.opts.sensitiveAlwaysConfirm ? { sensitiveAlwaysConfirm: this.opts.sensitiveAlwaysConfirm() } : {}),
+      ...(this.opts.autoConfirm ? { autoConfirm: true } : {}),
+    });
+
+    if (decision.action === "deny") {
+      return { ok: false, content: `[错误] ${decision.reason}`, error: decision.code };
     }
-    // 需要确认的三种来源：①敏感步骤写死确认（策略 allow 也要问）②沙箱 confirm（策略非 allow 时）③策略 confirm
-    const needsConfirm = forceSensitiveConfirm || (decision.action === "confirm" && policyDecision !== "allow");
-    if (needsConfirm && this.opts.autoConfirm) {
-      // 定时任务无人值守：敏感步骤（登录/支付/不可撤销）绝不自动执行；
-      // 普通确认（写文件、终端等）视为用户创建任务时的预授权，直接放行。
-      if (forceSensitiveConfirm) {
-        return {
-          ok: false,
-          content: `[错误] 定时任务不会自动执行敏感步骤：${sensitive.reason ?? "需要人工确认"}`,
-          error: "scheduled-sensitive-blocked",
-        };
-      }
-    } else if (needsConfirm) {
+    if (decision.action === "confirm") {
       const requestId = `perm-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const reason = forceSensitiveConfirm ? sensitive.reason : undefined;
-      // 推送到渲染层弹窗（用户点允许/拒绝 → perm:respond → resolvePermission）
+      const reason = decision.code === "sensitive-confirm" ? decision.sensitive?.reason : undefined;
       this.opts.onPermissionRequest?.({
         requestId,
         sessionId: this.opts.sessionId,
         toolName: toolCall.name,
-        target,
-        kind,
-        ...(sensitive.sensitive && sensitive.category ? { category: sensitive.category } : {}),
+        ...(decision.target ? { target: decision.target } : {}),
+        kind: kindOfTool(tool?.permissions as Record<string, unknown> | undefined),
+        ...(decision.sensitive?.category ? { category: decision.sensitive.category } : {}),
         ...(reason ? { reason } : {}),
       });
-      const result = await permBus.request({ requestId, toolName: toolCall.name, target, reason });
+      const result = await permBus.request({ requestId, toolName: toolCall.name, target: decision.target, reason });
       if (result.choice === "deny") {
         return {
           ok: false,
@@ -478,14 +513,12 @@ export class InternalToolExecutor {
           error: "denied",
         };
       }
-      // 敏感步骤**不写会话白名单**：allow-session 对敏感动作降级为 allow-once，下一次仍须单独确认。
-      if (result.choice === "allow-session" && !forceSensitiveConfirm) {
-        sandbox.approveToolForSession(this.opts.agentId, toolCall.name, this.opts.sessionId);
+      // 敏感步骤不写会话白名单（rememberable=false）：下一次仍须单独确认。
+      if (result.choice === "allow-session" && decision.rememberable) {
+        sandbox?.approveToolForSession(this.opts.agentId, toolCall.name, this.opts.sessionId);
       }
     }
-    if (!tool) {
-      return { ok: false, content: `[错误] 未知工具 ${toolCall.name}（不在注册表）`, error: "unknown-tool" };
-    }
+
     const hookInput = {
       toolName: toolCall.name,
       args: (toolCall.args ?? {}) as Record<string, unknown>,
@@ -506,6 +539,10 @@ export class InternalToolExecutor {
       } catch {
         // fail-open：事件钩子不是安全边界
       }
+    }
+    if (!tool) {
+      // 理论上不可达（decision 已在 unknown-tool 处拒绝），保留兜底让类型与运行时都闭合。
+      return { ok: false, content: `[错误] 未知工具 ${toolCall.name}（不在注册表）`, error: "unknown-tool" };
     }
     const result = await tool.execute({
       agentId: this.opts.agentId,
@@ -573,6 +610,8 @@ export class ChatService {
   /** sessionId → 当前运行中的转向总线（steer 注入用） */
   private steerBuses = new Map<string, SteerBus>();
   private aborts = new Map<string, AbortController>();
+  /** 每会话上一轮广播的工具名（用于算差异；只存名字，不存 schema）。 */
+  private toolSurfaces = new Map<string, string[]>();
   /** sessionId → 暂停门（当前流结束即清理；暂停不打断正在执行的工具）。 */
   private pauseGates = new Map<string, PauseGate>();
   /** sessionId → 上一轮 stable 段 + 输入指纹；同输入下必须字节级不变。 */
@@ -651,6 +690,15 @@ export class ChatService {
     const { platform, registry, sandbox, agent } = this.opts;
     // 惰性 LLM：设置面板保存供应商后可立即生效（无需重启）
     const sessionId = input.sessionId ?? `sess-${Date.now()}`;
+    // 内核记账（可选）：一轮 = turn/start → (step|tool|delta)* → turn/end。
+    // 记账失败绝不能影响本轮对话——日志是旁路事实，不是执行前提。
+    let kernelSession: KernelSession | null = null;
+    try {
+      kernelSession = this.opts.kernel?.session(sessionId) ?? null;
+      kernelSession?.startTurn(input.message, input.mode ?? "build");
+    } catch {
+      kernelSession = null;
+    }
     // 同一会话不允许并发流：旧实现会直接覆盖 this.aborts/steerBuses，旧流无法停止、
     // 两轮内容交错写进同一条消息、各自 append 一次。这里 fail-fast，让调用方给出可读提示。
     if (this.aborts.has(sessionId)) {
@@ -707,6 +755,70 @@ export class ChatService {
         content = typeof data === "string" ? data : JSON.stringify(data);
       }
       batcher.push({ content, meta: { type } });
+      // 内核镜像：EventLog 是唯一事实源，任何前端（桌面/headless/移动端）都从它续读。
+      if (kernelSession) {
+        try {
+          const payload = (typeof data === "object" && data !== null ? data : {}) as Record<string, unknown>;
+          switch (type) {
+            case "chunk":
+              kernelSession.delta(content);
+              break;
+            case "reasoning":
+              kernelSession.reasoning(content);
+              break;
+            case "tool_start":
+              kernelSession.toolCall(String(payload.toolCallId ?? ""), String(payload.toolName ?? ""), payload.args);
+              break;
+            case "tool":
+              kernelSession.toolResult(
+                String(payload.toolCallId ?? ""),
+                String(payload.toolName ?? ""),
+                (payload.result ?? { ok: false, error: "missing-result" }) as {
+                  ok: boolean;
+                  content?: string;
+                  error?: string;
+                },
+                payload.args,
+              );
+              break;
+            case "progress":
+              kernelSession.progress(String(payload.note ?? ""), payload);
+              break;
+            case "steer": {
+              const items = Array.isArray(payload.items) ? payload.items : [];
+              for (const item of items) {
+                const it = (item ?? {}) as Record<string, unknown>;
+                kernelSession.steer(String(it.text ?? ""), {
+                  ...(typeof it.id === "string" ? { steerId: it.id } : {}),
+                  ...(typeof it.kind === "string" ? { kind: it.kind } : {}),
+                  ...(typeof it.fromName === "string" ? { fromName: it.fromName } : {}),
+                });
+              }
+              break;
+            }
+            case "error":
+              kernelSession.error(String(payload.message ?? payload.note ?? "unknown error"));
+              break;
+            case "done":
+              kernelSession.endTurn(
+                (payload.status ?? "error") as Parameters<KernelSession["endTurn"]>[0],
+                String(payload.reason ?? ""),
+                typeof payload.finalText === "string" ? payload.finalText : "",
+                (payload.usage ?? {
+                  rounds: 0,
+                  toolCalls: 0,
+                  totalTokens: 0,
+                  wallClockMs: 0,
+                }) as Parameters<KernelSession["endTurn"]>[3],
+              );
+              break;
+            default:
+              break;
+          }
+        } catch {
+          // 记账失败不改变本轮结果
+        }
+      }
     };
 
     if (!llm) {
@@ -761,9 +873,93 @@ export class ChatService {
       }
     }
     const extensionText = [this.opts.getExtensionPrompt?.(sessionId) ?? "", turnHookText].filter((text) => text.trim()).join("\n\n");
+
+    // ---- 器魂：先判断这一轮的性质，再拼 volatile 与工具面。
+    // 位置在 volatile 拼装之前，是因为「求索」需要往这一轮的指令里加一段话；
+    // 工具面收窄在下面用同一个 decision，不重复判断。
+    let soulDecision: SoulDecision | null = null;
+    let soulBlocked: Set<string> | null = null;
+    let soulQuestText = "";
+    let soulPraxisText = "";
+    if (this.opts.soulEnabled?.() !== false) {
+      try {
+        soulDecision = decideSoul(input.message);
+        soulBlocked = blockedBySoul(soulDecision);
+        if (shouldQuest(soulDecision, false)) {
+          const qs = planQueries(this.opts.getSoulGaps?.() ?? {}, 4);
+          soulQuestText = questDirective(qs);
+        }
+        // 代码实践：宿主注入了外生场景卡时，让**解释器**判，不由她的叙述判。
+        // 这一段优先于求索：卡是外部观测，比"去查一查"更接近世界。
+        let praxisSummary: Record<string, unknown> | null = null;
+        try {
+          const cfg = this.opts.getSoulPraxis?.();
+          if (cfg && (cfg.cards?.length ?? 0) > 0 && (cfg.hypotheses?.length ?? 0) > 0) {
+            const out = runPraxis({
+              cards: cfg.cards ?? [],
+              hypotheses: cfg.hypotheses ?? [],
+              ledger: this.opts.getSoulPraxisLedger?.(),
+            });
+            soulPraxisText = praxisDirective(out);
+            // 新账交回壳层：不交回的话 refuted 不会累积，
+            // 同一条错规则下一轮还会被当成新规则，罚不到它。
+            try {
+              this.opts.setSoulPraxisLedger?.(out.ledger);
+            } catch (err) {
+              this.opts.loopDebug?.("soul-praxis-ledger-save", err instanceof Error ? err.message : String(err));
+            }
+            praxisSummary = {
+              rules: out.results.map((r) => ({
+                expr: r.expr,
+                verdict: r.verdict,
+                evidence: r.evidence.length,
+                counterexamples: r.counterexamples.length,
+                confidence: out.ledger[r.expr.replace(/\s+/g, "")]?.confidence ?? null,
+              })),
+              rejected: out.rejected.length,
+            };
+          }
+        } catch (err) {
+          // 卡坏了不能拖垮这一轮：退回"不介入"，但留痕迹（不静默）。
+          soulPraxisText = "";
+          praxisSummary = null;
+          this.opts.loopDebug?.("soul-praxis-error", err instanceof Error ? err.message : String(err));
+        }
+        emit("progress", {
+          note: explainSoul(soulDecision),
+          soul: {
+            mode: soulDecision.mode,
+            stages: soulDecision.stages,
+            blocked: soulBlocked ? soulBlocked.size : 0,
+            quest: shouldQuest(soulDecision, false),
+            praxis: praxisSummary,
+            acceptance: soulDecision.acceptance,
+            acceptanceNote: soulDecision.acceptanceNote,
+            confidence: soulDecision.confidence,
+            basis: soulDecision.basis,
+          },
+        });
+      } catch (err) {
+        // 判断失败不能拖垮对话：退回「不干预」，但留下痕迹（不静默）。
+        soulDecision = null;
+        soulBlocked = null;
+        soulQuestText = "";
+        soulPraxisText = "";
+        this.opts.loopDebug?.("soul-decide-error", err instanceof Error ? err.message : String(err));
+      }
+    }
+
     // 当前墙钟时间放 volatile 段（每轮刷新、不进 stable 前缀，不破坏 KV 缓存）
     const requestNow = Date.now();
-    const volatileContent = [currentWallClockLine(requestNow), segments.volatile, memoryText, skillText, extensionText]
+    const volatileContent = [
+      currentWallClockLine(requestNow),
+      segments.volatile,
+      memoryText,
+      skillText,
+      extensionText,
+      soulPraxisText,
+      soulQuestText,
+    ]
       .filter((t) => t.trim())
       .join("\n\n");
     // 历史消息加模型可见时间戳（确定性前缀，同一历史每轮生成一致 → KV 前缀缓存不受影响）
@@ -782,23 +978,32 @@ export class ChatService {
     // 阈值来自设置（0.4~0.9）；回合前压缩比 loop 更早一点，给工具结果留余量。
     const compressRatio = Math.min(0.9, Math.max(0.4, this.opts.getContextCompressRatio?.() ?? 0.75));
     const targetRatio = Math.max(0.35, compressRatio - 0.2);
-    const historyTargetTokens = Math.floor(contextWindow * targetRatio);
-    const compression = compressConversation(rawHistory, {
-      budgetChars: budgetCharsForTokenTarget(rawHistory, historyTargetTokens),
+    // 回合前压缩：Pi 语义的双阈值（reserve 给输出、keepRecent 保近期）+ 只在消息边界切 + 思考不进纪要。
+    // 为什么不再按「字符预算」：字符口径对中文会低估 ~3.5 倍，压缩迟迟不触发直到上游 400。
+    const reserveTokens = Math.max(1_000, Math.floor(contextWindow * (1 - compressRatio)));
+    const keepRecentTokens = Math.max(2_000, Math.floor(contextWindow * Math.max(0.05, compressRatio - targetRatio)));
+    const compactionPlan = planCompaction(rawHistory, {
+      contextWindowTokens: contextWindow,
+      reserveTokens,
+      keepRecentTokens,
+      minKeepRecent: 6,
     });
-    if (compression.compressed) {
+    let compactedHistory = rawHistory;
+    if (compactionPlan.needed) {
+      const applied = applyCompaction(rawHistory, compactionPlan, { summaryItemChars: 240, toolResultChars: 2_000 });
+      compactedHistory = applied.messages as typeof rawHistory;
       emit("progress", {
-        note: compression.summary,
+        note: applied.summary || `上下文压缩：${compactionPlan.usedTokens} → ${compactionPlan.keptTokens} tokens`,
         compressed: true,
-        dropped: compression.droppedCount,
-        beforeChars: compression.beforeChars,
-        afterChars: compression.afterChars,
+        dropped: applied.dropped,
+        beforeTokens: compactionPlan.usedTokens,
+        afterTokens: compactionPlan.keptTokens,
       });
-      // 穷尽压缩策略仍超预算：明确提示，避免上游静默截断提示词后模型「忘事/答非所问」，
-      // 用户却以为是回复被截断（m02515：所有截断都要可见、可定位）。
-      if (compression.stillOverBudget) {
+      // 近期消息本身就超预留量（cut=0）：压缩无从下手，必须明说，
+      // 而不是让上游静默截断提示词、用户以为模型「忘事」（m02515：所有截断都要可见）。
+      if (compactionPlan.cut === 0) {
         emit("progress", {
-          note: `历史仍超出模型上下文预算（压缩后 ${compression.afterChars} 字符），上游可能截断提示词；建议 /compact 压缩或新建会话`,
+          note: `近期消息自身已超出上下文预算（${compactionPlan.usedTokens} tokens / 窗口 ${contextWindow}），无法再压缩；建议 /compact 或新建会话`,
           contextOverBudget: true,
         });
       }
@@ -811,7 +1016,7 @@ export class ChatService {
     }
     const messages = [
       { role: "system" as const, content: stableContent },
-      ...compression.messages,
+      ...compactedHistory,
       {
         role: "user" as const,
         content: attachment.parts.length > 0
@@ -863,13 +1068,47 @@ export class ChatService {
 
     try {
       // 白名单收窄模型可见面：undefined=全部工具，否则只广播名单内的工具（P0-1）
-      const toolList = registry
+      // 器魂再叠一层：剔除「属于未开启阶段」的工具（与上面的白名单取交集，不是替换）。
+      const toolList = (registry
         ? registry.toolSchemas(resolvedAllowlist).map((s) => ({
             name: s.function.name,
             description: s.function.description,
             parameters: s.function.parameters,
           }))
-        : [];
+        : []
+      ).filter((tool) => !soulBlocked || !soulBlocked.has(tool.name));
+
+      // 工具面变化写进对话本身（engine/request）：否则同一份 transcript 在不同时刻发出的请求并不相同，
+      // 模型也不知道自己刚失去哪些工具，只能对 unknown-tool 盲重试（长任务里的"莫名退化"）。
+      const surfaceNow = toolList.map((tool) => tool.name);
+      const previousSurface = this.toolSurfaces.get(sessionId);
+      const surfaceDiff = previousSurface ? diffToolSurface(previousSurface, surfaceNow) : { added: [], removed: [], changed: false };
+      const surfaceNote = toolSurfaceNote(surfaceDiff);
+      this.toolSurfaces.set(sessionId, surfaceNow);
+      if (surfaceDiff.changed) {
+        emit("progress", {
+          note: `工具面变化：-${surfaceDiff.removed.length} +${surfaceDiff.added.length}（已告知模型）`,
+          toolSurface: { added: surfaceDiff.added, removed: surfaceDiff.removed },
+        });
+      }
+
+      // 执行器二次拦截：模型可能凭空造一个没广播的工具名，光过滤清单拦不住。
+      // 与 applyDeclarativeLoop 的 gatedExecutor 同构，但只做「这一路没开」这一件事，
+      // 不做任何权限判断（权限仍在 InternalToolExecutor 内部那条 fail-closed 链上）。
+      const soulGatedExecutor = soulBlocked
+        ? {
+            invoke: async (toolCall: { id: string; name: string; args: unknown }) => {
+              if (soulBlocked!.has(toolCall.name)) {
+                return {
+                  ok: false,
+                  content: `[器魂] 本轮没开「${toolCall.name}」所属的那一路，本次调用被拒绝`,
+                  error: "soul-stage-denied",
+                };
+              }
+              return executor.invoke(toolCall);
+            },
+          }
+        : executor;
 
       const agentLimits = this.opts.getAgentLimits?.() ?? {};
 
@@ -901,7 +1140,7 @@ export class ChatService {
       const loopInput = {
         llm,
         tools: () => toolList,
-        executeTool: executor,
+        executeTool: soulGatedExecutor,
         limits: {
           maxRounds: agentLimits.maxRounds,
           maxToolCalls: agentLimits.maxToolCalls,
@@ -938,7 +1177,8 @@ export class ChatService {
         }
       }
         },
-        messages,
+        // 工具面提示插在用户消息之前（先读环境再读指令），位置固定 → 不改动历史前缀。
+        messages: surfaceNote ? [...messages.slice(0, -1), { role: "user" as const, content: surfaceNote }, messages[messages.length - 1]!] : messages,
         // 视觉能力明确为 false 时才丢弃工具图片；未知能力仍尝试发送（很多自定义供应商不填能力表）。
         ...(this.opts.getModelVision?.() === false ? { toolImages: false } : {}),
         // loop 内上下文压缩：工具轮会在一轮对话里堆大量工具结果，必须每轮请求前检测。
@@ -949,6 +1189,15 @@ export class ChatService {
         steers,
         signal: controller.signal,
         pauseGate,
+        // 只读工具同批并行（一批 3 个 file_read 不再排队等 IO）；写/终端/网络/浏览器仍是屏障。
+        toolConcurrency: (call) => isConcurrencySafeTool(registry, call.name),
+        ...(this.opts.spillToolResult
+          ? {
+              spillToolResult: (input: { toolCallId: string; toolName: string; text: string }) =>
+                this.opts.spillToolResult!({ ...input, sessionId }),
+            }
+          : {}),
+        maxParallelTools: 4,
         verifyRound,
         debug: this.opts.loopDebug,
       } satisfies ToolLoopOpts;
@@ -1053,6 +1302,12 @@ export class ChatService {
     if (!bus) return { accepted: false, steerId: id, reason: "no-running" };
     const result = bus.push({ id, text: trimmed, kind: "user", createdAt: Date.now() });
     if (result === "full") return { accepted: false, steerId: id, reason: "full" };
+    // 内核记账：插话也是事实（时间线要能显示「你在第 N 轮插了这句」）。
+    try {
+      this.opts.kernel?.session(target)?.steer(trimmed, { steerId: id, kind: "user" });
+    } catch {
+      // 记账失败不影响投递
+    }
     return { accepted: true, steerId: id };
   }
 
@@ -1068,5 +1323,15 @@ export class ChatService {
   /** 当前挂起确认数（界面状态条/测试用）。 */
   pendingPermissionCount(): number {
     return this.permBus.size;
+  }
+
+  /**
+   * 挂起确认的完整快照（重连/新端接入用）。
+   *
+   * 为什么必须有：窗口刷新、独立小窗打开、移动端连上时，用户的确认弹窗已经"消失"，
+   * 而工具调用仍在等——没有这个接口，用户只能等超时（等一个自己从没看见的弹窗）。
+   */
+  pendingPermissions(): PendingApproval[] {
+    return this.permBus.pending();
   }
 }

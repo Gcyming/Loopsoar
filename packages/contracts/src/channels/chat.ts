@@ -1,3 +1,4 @@
+import { PermPendingSchema } from "../validators.js";
 import { BrowserControlSchema, ChatCompactSchema, ChatForkSchema, ChatPauseSchema, ChatRenameSessionSchema, ChatResumeSchema, ChatRollbackSchema, ChatSaveTimelineSchema, ChatSteerCancelSchema, ChatSteerSchema, ChatStopSchema, ChatStreamSchema, NewSessionSchema, PermRespondSchema, SessionRefSchema } from "../validators.js";
 import type { ChannelBinding } from "../validators.js";
 
@@ -61,6 +62,12 @@ export const chatChannels: Record<string, ChannelBinding> = {
     domain: "chat",
     method: "resume",
     request: ChatResumeSchema,
+    sensitive: true,
+  },
+  "perm:pending": {
+    domain: "perm",
+    method: "pending",
+    request: PermPendingSchema,
     sensitive: true,
   },
   "perm:respond": {

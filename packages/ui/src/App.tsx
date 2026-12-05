@@ -43,6 +43,7 @@ import AgentSidebar from "./AgentSidebar.js";
 import AppBottomPanels from "./AppBottomPanels.js";
 import StartPage from "./StartPage.js";
 import { useBootstrapData, useChatStreamEvents } from "./useChatStreamEvents.js";
+import { useKernelCorrection } from "./useKernelCorrection.js";
 import { usePermissionQueue } from "./usePermissionQueue.js";
 import { useStartupTab } from "./useStartupTab.js";
 import SplashScreen from "./SplashScreen.js";
@@ -356,9 +357,7 @@ export default function App(): React.JSX.Element {
     if (!notice) return;
     const sticky = /(失败|错误|无法|中断)/.test(notice);
     // 主窗口：提示交给壳层的透明子窗口（永远压在网页之上、下方居中）。
-    if (!miniWindow && api) {
-      void api.ui.toast({ text: String(notice ?? "").slice(0, 300), sticky }).catch(() => undefined);
-    }
+    if (!miniWindow && api) void api.ui.toast({ text: String(notice ?? "").slice(0, 300), sticky }).catch(() => undefined);
     const timer = window.setTimeout(() => setNotice(""), sticky ? 8000 : 4500);
     return () => window.clearTimeout(timer);
   }, [notice]);
@@ -410,6 +409,7 @@ export default function App(): React.JSX.Element {
     onSteerApplied: (sessionId, items) => steerAppliedRef.current?.(sessionId, items),
     onStreamSettled: (sessionId) => streamSettledRef.current?.(sessionId),
   });
+  useKernelCorrection({ api, sessionId: currentSession ?? sessionIdRef.current ?? "", updateSessionMessages, sessionIdRef }); // 内核权威收敛
 
   // E2E/演示：恢复会话后把最后一条时间线滚到可视区（只做一次）
   useE2eRestoredScroll(messages.length, busy);

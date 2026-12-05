@@ -60,6 +60,13 @@ export const EVENTS = [
    * 渲染层据此执行真正的窗口动作（收小窗 / 恢复右侧常驻）。
    */
   "chrome:applyLayout",
+  /**
+   * 内核事件推送（engine/EventLog 的批量增量）：
+   * { events: KernelEvent[], cursor, lastSeq }。渲染层按 seq 续读并投影，
+   * 断线/刷新/新窗口都能从 cursor 补齐——这是「多端只做 UI」的数据通路。
+   * 注意：与同名的 IPC 请求通道（kernel:events）不是一回事，后者用于主动拉取历史窗口。
+   */
+  "kernel:push",
   "chat:compacted",
   /** 定时任务列表/运行记录发生变化（UI 刷新面板；payload 为空即可）。 */
   "schedule:updated",

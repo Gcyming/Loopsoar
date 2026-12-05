@@ -236,13 +236,38 @@ export class McpHost {
   private async executeTool(serverId: string, toolName: string, args: unknown, sessionId?: string): Promise<ToolResult> {
     try {
       const result = (await this.callTool(serverId, toolName, args ?? {}, sessionId)) as {
-        content?: { type?: string; text?: string }[];
+        content?: { type?: string; text?: string; data?: string; mimeType?: string }[];
         isError?: boolean;
       };
-      const texts = (result?.content ?? [])
+      const items = result?.content ?? [];
+      const texts = items
         .filter((c) => c?.type === "text" && typeof c.text === "string")
         .map((c) => c.text as string);
-      return { ok: !result?.isError, content: texts.length > 0 ? texts.join("\n") : JSON.stringify(result ?? {}) };
+      // MCP image content → ToolResult.images。
+      // 不做这一步，任何截图类工具（远程屏幕、浏览器截图）的结果都会被静默丢弃：
+      // 上面的 texts 只收 type==="text"，image 走不到任何通路，模型只看到一个空结果。
+      // 限额（单张 3MB base64 / 最多 4 张）防止一次工具调用把上下文灌爆。
+      const MAX_IMAGES = 4;
+      const MAX_IMAGE_B64 = 3 * 1024 * 1024;
+      const imageItems = items.filter((c) => c?.type === "image" && typeof c.data === "string" && c.data.length > 0);
+      const images = imageItems
+        .filter((c) => (c.data as string).length <= MAX_IMAGE_B64)
+        .slice(0, MAX_IMAGES)
+        .map((c) => ({
+          mime: typeof c.mimeType === "string" && c.mimeType ? c.mimeType : "image/png",
+          base64: c.data as string,
+        }));
+      const dropped = imageItems.length - images.length;
+      if (dropped > 0) {
+        texts.push(`[提示] 另有 ${dropped} 张图片未注入：单张上限 ${Math.round(MAX_IMAGE_B64 / 1024 / 1024)}MB，最多 ${MAX_IMAGES} 张。`);
+      }
+      const content =
+        texts.length > 0
+          ? texts.join("\n")
+          : images.length > 0
+            ? `[图片 ${images.length} 张，无文字说明]`
+            : JSON.stringify(result ?? {});
+      return { ok: !result?.isError, content, images: images.length > 0 ? images : undefined };
     } catch (err) {
       return { ok: false, content: `[错误] ${err instanceof Error ? err.message : String(err)}` };
     }

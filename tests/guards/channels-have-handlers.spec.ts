@@ -5,6 +5,8 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { IPC_CHANNELS } from "../../packages/contracts/gen/ipc.ts";
 import { registerRuntimeDomain } from "../../packages/shell/src/main/domains/runtime.ts";
+import { registerKernelDomain } from "../../packages/shell/src/main/domains/kernel.ts";
+import { EngineKernel } from "../../packages/core/src/engine/index.ts";
 import { registerWorkspaceDomain } from "../../packages/shell/src/main/domains/workspace.ts";
 import { registerAgentsDomain } from "../../packages/shell/src/main/domains/agents.ts";
 import { registerChatDomain } from "../../packages/shell/src/main/domains/chat.ts";
@@ -99,6 +101,7 @@ function fakeLoopRuntime(): LoopRuntime {
 function assemble(): void {
   const deps = fakeDeps();
   registerRuntimeDomain(deps);
+  registerKernelDomain({ ...deps, kernel: new EngineKernel() });
   registerWorkspaceDomain({
     ...deps,
     platform: {} as LoopsoarPlatform,

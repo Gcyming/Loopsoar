@@ -71,7 +71,10 @@ function seedSession(
   for (let i = 0; i < count; i += 1) {
     messages.push({
       role: i % 2 === 0 ? "user" : "assistant",
-      text: `${i}:` + "x".repeat(textChars),
+      // 填充必须用中文：预算按「消息自身的 token/字符比」反推（中文≈1 字/token，ASCII≈3.6 字符/token），
+      // 用 "xxxx" 当填充会让同一批"150k 字符"只值 4 万 token，永远压不到 128k 窗口的 0.55 目标，
+      // 用例就变成"测了压缩路径但根本没进压缩"。
+      text: `${i}:` + "会".repeat(textChars),
       ts: 1000 + i,
       ...(extra?.(i) ?? {}),
     });

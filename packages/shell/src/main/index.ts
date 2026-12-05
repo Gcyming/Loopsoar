@@ -35,6 +35,7 @@ import { flushBrowserStatesOnExit } from "./browserStateFlush.js";
 import { BrowserHistoryStore } from "./browserHistoryStore.js";
 import type { PersistedBrowserState } from "./browserSessionState.js";
 import { registerRuntimeDomain } from "./domains/runtime.js";
+import { registerKernelDomain } from "./domains/kernel.js";
 import { registerWorkspaceDomain } from "./domains/workspace.js";
 import { registerAgentsDomain } from "./domains/agents.js";
 import { activeChatStreamIds, flushActivePartials, hasActiveStreams, registerChatDomain } from "./domains/chat.js";
@@ -93,6 +94,10 @@ import { SkillHost } from "./skills.js";
 import { maybeAutoSkillCandidate } from "./skillAutoCapture.js";
 import { McpHost } from "./mcpHost.js";
 import { registerBrowserTools } from "./browserTools.js";
+import { createBrowserPolicySource } from "./browserPolicySource.js";
+import { createBrowserControlBridge } from "./browserControlBridge.js";
+import { createBridgeForSessions } from "./sessionTreeBridge.js";
+import { startKernelBridge } from "./kernelBridge.js";
 import { registerBrowserDataRuntime } from "./browserDataRuntime.js";
 import { instrumentBrowserActivity } from "./browserActivity.js";
 import { createCdpBrowserBackendFromEnv, type CdpBrowserBackend } from "./cdpBrowserBackend.js";
@@ -339,33 +344,13 @@ app.whenReady().then(async () => {
 
   const core = await createCoreServices({ dirs, appVersion: APP_VERSION, bootTrace, pushToRenderer, safeStorage, isPackaged: app.isPackaged, onAskUser: notificationRuntime.ask });
   const {
-    platform,
-    registry,
-    sandbox,
-    secrets,
-    providers,
-    buildLlmFromActive,
-    memory,
-    askBus,
-    loopRuntime,
-    sessions,
-    workspaces,
-    worktreesRoot,
-    bookmarks,
-    shortcuts,
-    resolveSessionRoot,
-    terminals,
-    extensions,
-    skills,
-    subagentTasks,
-    mcp,
-    agents,
-    defaultAgent,
+    platform, registry, sandbox, secrets, providers, buildLlmFromActive, memory, askBus, loopRuntime,
+    sessions, workspaces, worktreesRoot, bookmarks, shortcuts, resolveSessionRoot, terminals, extensions,
+    skills, subagentTasks, mcp, agents, defaultAgent, kernel, runLog, spills, trees, browserGrants,
   } = core;
   // 扩展富 UI（沙箱 iframe）：协议处理器只读扩展目录，CSP/realpath 在处理器内校验。
   protocol.handle(EXTENSION_UI_SCHEME, makeExtensionProtocolHandler(extensions));
-  let workspaceRoot = core.getWorkspaceRoot();
-  let llmRef = buildLlmFromActive();
+  let workspaceRoot = core.getWorkspaceRoot(), llmRef = buildLlmFromActive();
   const ruleStats = new RuleStatsStore(path.join(dirs.dataDir, "rules", "stats.json"));
   const ruleHistory = new RuleHistoryStore(path.join(dirs.dataDir, "rules", "history.json"));
   const settingsDeps = {
@@ -446,9 +431,14 @@ app.whenReady().then(async () => {
   const toolEvidence = new ToolEvidence(memory);
   const autoSkillLastAt = new Map<string, number>(); // 自动技能候选：每会话 10 分钟最多一次，避免刷出低质量草稿。
   const AUTO_SKILL_COOLDOWN_MS = 10 * 60 * 1000;
-  // 扩展运行时在 chatService 之后装配；用 ref 让扩展事件钩子不必重排启动顺序。
+  // 扩展运行时在 chatService 之后装配；用 ref 让钩子不必重排启动顺序。
   let extensionRuntimeRef: ExtensionRuntime | undefined;
+  const treeHistory = createBridgeForSessions(trees, sessions);
+  // 内核事件推送：渲染层按 seq 续读 + 投影复原，刷新/新窗口/移动端都能"接上"而不是"重来"。
+  const kernelBridge = startKernelBridge({ log: kernel.log, push: pushToRenderer });
   const chatService = new ChatService({
+    kernel,
+    spillToolResult: ({ sessionId, toolName, text }) => spills.write({ sessionId, toolName, text }),
     platform,
     registry,
     sandbox,
@@ -520,8 +510,9 @@ app.whenReady().then(async () => {
     getSkillPrompt: (text: string) => skills.promptFor(text),
     // 自动候选：显式开启 + 每会话 10 分钟节流；只写默认禁用的草稿，不影响本轮结果
     onTurnComplete: ({ sessionId, userText, result }) => {
-      // 回合结束：关闭当前检查点组（快照保留），落一条 turn trace。
+      // 回合结束：关闭当前检查点组（快照保留），落一条 turn trace，并把本轮写进会话树（可分支）。
       closeTurn(stores, sessionId, result.usage, result.status, providers.active());
+      treeHistory.recordTurn({ sessionId, userText, finalText: result.finalText });
       notificationRuntime.turn({ sessionId, userText, result });
       if (loadPreferences(dirs.configDir).skillAutoCandidate !== true) return;
       const key = sessionId || "default";
@@ -553,17 +544,8 @@ app.whenReady().then(async () => {
     // 供应商：设置面板保存后即时生效
     getLlm: (sessionId?: string) => buildLlmFromActive(sessionId) ?? llmRef,
     // 会话历史：按本次请求的 sessionId 读该会话消息（后台会话不串台；回滚后同样生效）
-    getHistory: (sessionId?: string) => {
-      const messages = sessionId
-        ? (sessions.loadMessages(sessionId) ?? [])
-        : (sessions.load()?.messages ?? []);
-      return messages.slice(-400).map((m) => ({
-        role: m.role === "assistant" ? ("assistant" as const) : ("user" as const),
-        content: m.text,
-        // 模型可见墙钟时间：持久化的 ts 透传给 services（由 messageTime 统一加前缀）
-        ts: m.ts,
-      }));
-    },
+    // 会话历史：优先会话树（跟随活动叶子 → 切分支立刻生效），树为空时逐字回退线性 SessionStore。
+    getHistory: (sessionId?: string) => treeHistory.getHistory(sessionId),
     getContextWindow: () => resolveModelContextWindow(providers.active()),
     getContextCompressRatio: () => loadPreferences(dirs.configDir).contextCompressRatio ?? 0.75,
     getModelVision: () => resolveModelVision(providers.active(), loadPreferences(dirs.configDir).imageInputEnabled !== false),
@@ -628,9 +610,7 @@ app.whenReady().then(async () => {
   for (const [taskSessionId, state] of browserStates.entries()) {
     if (taskSessionId === USER_TABS_SESSION) continue;
     if (!state.tabs.some((tab) => tab.agentBound === true)) continue;
-    if (sessions.get(taskSessionId) && !sessions.isTask(taskSessionId)) {
-      sessions.setTask(taskSessionId, true);
-    }
+    if (sessions.get(taskSessionId) && !sessions.isTask(taskSessionId)) sessions.setTask(taskSessionId, true);
   }
   const legacyUserTabsFile = path.join(dirs.dataDir, "browser-user-tabs.json");
   const cancelBrowserStateSave = (sessionId: string): void => {
@@ -829,9 +809,9 @@ app.whenReady().then(async () => {
    * （与 UI 的 browser.agentLockedHint 同义；改文案时两处一起改）。
    */
   const userLockLabel = (): string =>
-    loadPreferences(dirs.configDir).language.startsWith("en")
-      ? "The agent is operating this page · stop the session to take over"
-      : "Agent 正在操作此页面 · 停止会话后可自行操作";
+    loadPreferences(dirs.configDir).language.startsWith("en") ? "The agent is operating this page · stop the session to take over" : "Agent 正在操作此页面 · 停止会话后可自行操作";
+  /** 控制权状态机 → 接管锁：状态是唯一事实，锁只是影子（用户接管后本轮结束不会解锁）。 */
+  const browserControls = createBrowserControlBridge({ lock: (sid, locked, label) => browserHost?.lockForSession(sid, locked, label) ?? Promise.resolve(), label: () => userLockLabel() });
 
   const beforeOpenBrowserPage = async (input: { sessionId?: string; url: string }) => {
     // 没有会话（草稿态）就读不到 browserControl；且此时 browser_* 工具本就不可见，直接放行。
@@ -847,8 +827,7 @@ app.whenReady().then(async () => {
     return { proceed: true };
   };
 
-  // Agent 浏览器工具（快照/导航/点击/输入/滚动/抓取）：在浏览器宿主创建后注册
-  // 远端 CDP 模式：显式 env 时工具面走 CdpBrowserBackend；原生标签 UI 仍由 BrowserHost 提供。
+  // Agent 浏览器工具：在浏览器宿主创建后注册；CDP 模式（显式 env）下工具面走 CdpBrowserBackend，原生标签 UI 仍由 BrowserHost 提供。
   remoteBrowserBackend = createCdpBrowserBackendFromEnv();
   if (remoteBrowserBackend) console.log(`[Loopsoar] 浏览器工具使用 CDP 后端：${process.env.LOOPSOAR_BROWSER_CDP_ENDPOINT}`);
   registerBrowserTools(registry, () => remoteBrowserBackend ?? browserHost, resolveSessionRoot, {
@@ -891,7 +870,7 @@ app.whenReady().then(async () => {
       chip: (text) => agentPointer?.chip(text),
     },
     visionEnabled: () => resolveModelVision(providers.active(), loadPreferences(dirs.configDir).imageInputEnabled !== false),
-  });
+  }, createBrowserPolicySource({ permissions: () => loadPermissions(dirs.configDir), grants: () => browserGrants.policyGrants() }));
   registerTerminalTools(registry, resolveSessionRoot);
   registerBackgroundTerminalTools(registry, backgroundTasks, resolveSessionRoot);
   registerPlanTools(registry);
@@ -932,7 +911,7 @@ app.whenReady().then(async () => {
   instrumentBrowserActivity(registry, BROWSER_AGENT_TOOLS, pushToRenderer);
   // 所有工具注册完毕后再同步一次：同步点必须晚于最后一个 register*，否则新工具在沙箱里是「未知工具」。
   sandbox.syncKnownTools(registry.list().map((t) => t.name));
-  registerRuntimeDomain(deps);
+  registerRuntimeDomain(deps); registerKernelDomain({ ...deps, kernel, runLog, tree: trees });
   registerWorkspaceDomain({
     ...deps,
     openPath: (target: string) => shell.openPath(target),
@@ -995,7 +974,7 @@ app.whenReady().then(async () => {
       // 没有开启浏览器控制的会话本来就没有 Agent 网页：锁了只会挡住用户自己开的页面。
       if (sessions.get(sessionId)?.browserControl !== true) return;
       agentTurnSessions.add(sessionId);
-      void browserHost.lockForSession(sessionId, true, userLockLabel()).catch(() => undefined);
+      browserControls.acquire(sessionId, userLockLabel());
       // 虚拟光标常驻：本轮开始就亮出来（页面随后才可见时由 setArea 补显示），
       // 让用户一直能看到「Agent 的鼠标」而不是只闪一下。
       holdPointerForAgent(sessionId);
@@ -1003,7 +982,7 @@ app.whenReady().then(async () => {
     onTurnSettled: (sessionId) => {
       taskForks.onTurnSettledStart(sessionId);
       agentTurnSessions.delete(sessionId);
-      void browserHost?.lockForSession(sessionId, false).catch(() => undefined);
+      browserControls.release(sessionId);
       if (pointerHeldSession === sessionId) {
         pointerHeldSession = null;
         agentPointer?.hold(false);
@@ -1032,9 +1011,7 @@ app.whenReady().then(async () => {
       } // null = 暂不归属，等首次对话自动落默认工作区
       // 当前会话的工作区成为活动工作区：新会话默认落在同一"文件夹"
       const boundWorkspaceId = sessions.get(sessionId)?.workspaceId;
-      if (boundWorkspaceId && workspaces.activeId() !== boundWorkspaceId) {
-        workspaces.select(boundWorkspaceId);
-      }
+      if (boundWorkspaceId && workspaces.activeId() !== boundWorkspaceId) workspaces.select(boundWorkspaceId);
       if (!browserHost) return;
       // 打开会话不再自动恢复它上次的网页（用户 m03744：进会话不该被网页拖住）。
       // 唯一例外是「任务会话」（浏览状态里有 Agent 绑定标签）——折叠工作区是任务本体，
@@ -1105,7 +1082,7 @@ app.whenReady().then(async () => {
   });
   registerBrowserDomain({
     ...deps,
-    browser: browserHost,
+    grants: browserGrants, browser: browserHost,
     downloads,
     history: browserHistory,
     browserExtensions,
@@ -1384,7 +1361,6 @@ app.whenReady().then(async () => {
     app.quit();
   }
 });
-
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });

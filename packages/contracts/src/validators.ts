@@ -21,6 +21,55 @@ export const SessionIdSchema = z
   .min(1)
   .max(120)
   .regex(SESSION_ID_RE, "会话 ID 含非法字符（仅允许字母数字与 . _ -，且不能以符号开头）");
+/**
+ * 内核事件续读（engine/EventLog）。
+ * 客户端用 cursor = 上次收到的 seq；移动端/新窗口重连时只补窗口，不重放整段对话。
+ */
+export const KernelEventsSchema = z.object({
+  cursor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  sessionId: SessionIdSchema.optional(),
+  limit: z.number().int().min(1).max(2000).optional(),
+});
+
+/**
+ * 内核运行日志（落盘 JSONL）读取：崩溃恢复 / 换端接续用。
+ * 返回 events + corrupt（坏行）+ gaps（缺号区间）——**缺号必须可见**，不能当成「什么都没发生」。
+ */
+export const KernelRunLogSchema = z.object({
+  sessionId: SessionIdSchema,
+  /** 只返回 seq > cursor 的帧（续读）。 */
+  cursor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
+  limit: z.number().int().min(1).max(5000).optional(),
+});
+
+/**
+ * 权限确认的挂起清单（重连恢复用）：新窗口/移动端接入时先拉一次，
+ * 把「还有哪些确认没答、谁还没表态」补回来，不必等用户重新触发一次工具调用。
+ */
+export const PermPendingSchema = z.object({
+  sessionId: SessionIdSchema.optional(),
+});
+
+/** 会话树快照（UI 画分支用）：entries 为只追加的条目，activeLeaf 决定上下文。 */
+export const KernelTreeSchema = z.object({
+  sessionId: SessionIdSchema,
+});
+
+/**
+ * 切分支：把活动叶子移到某条目，从那里继续写。
+ * 不复制、不删除——原分支条目一字不动（这是"回到那句话重来"的正确实现）。
+ */
+export const KernelBranchSchema = z.object({
+  sessionId: SessionIdSchema,
+  /** null = 回到根（空上下文）。 */
+  entryId: z.string().min(1).max(120).nullable(),
+});
+
+/** 内核会话投影（可渲染状态）：未知会话返回 null，不伪造空状态。 */
+export const KernelViewSchema = z.object({
+  sessionId: SessionIdSchema,
+});
+
 export const ChatStreamSchema = z.object({
   message: z.string(),
   sessionId: SessionIdSchema.optional(),
@@ -492,6 +541,20 @@ export const BookmarkUpdateSchema = z.object({
 /* ───────────────────────── 页面保存（全文保存） ───────────────────────── */
 
 export const SavePageSchema = z.object({ tabId: z.string().min(1).max(120).optional() });
+
+/** 站点授权动作（与 core/browser/grants.ts 的 BrowserActionName 同集合；未知值由账本再过滤一次）。 */
+const BrowserActionNameSchema = z.enum(["navigate", "read", "type", "click", "upload", "download", "clipboard", "payment"]);
+const OriginSchema = z.string().min(4).max(300);
+/** 授予/覆盖一条站点授权：actions 为空数组 = 撤销。 */
+export const BrowserGrantSiteSchema = z.object({
+  origin: OriginSchema,
+  actions: z.array(BrowserActionNameSchema).max(8),
+  /** 过期时间（ms，可选）：一次性调试用。 */
+  ttlMs: z.number().int().min(0).max(86_400_000).optional(),
+  note: z.string().max(200).optional(),
+});
+/** 撤销一条站点授权。 */
+export const BrowserRevokeSiteSchema = z.object({ origin: OriginSchema });
 export const TerminalCloseSchema = z.object({ terminalId: TerminalIdSchema });
 export const TerminalHistorySchema = z.object({ terminalId: TerminalIdSchema });
 

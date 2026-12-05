@@ -14,6 +14,12 @@ import { registerBuiltinMinimal } from "loopsoar-core/tools/builtin";
 import { SandboxManager } from "loopsoar-core/sandbox";
 import { createAnthropicClient, createOpenAiClient, inferApiFormat, type LlmClient } from "loopsoar-core/llm";
 import { AgentRegistry, BUILTIN_AGENT } from "loopsoar-core/agent";
+import { EngineKernel } from "loopsoar-core/engine";
+import { RunLogStore } from "./runLogStore.js";
+import { SpillStore } from "./spillStore.js";
+import { SessionTreeStore } from "./sessionTreeStore.js";
+import { recoverInterruptedRuns } from "./runRecovery.js";
+import { createBrowserGrantsStore } from "./browserGrants.js";
 import { resolveApiKeyFromEnv } from "loopsoar-core/provider";
 import { renderHeaderTemplates } from "loopsoar-contracts/headerTemplate";
 import { loadPermissions, loadPreferences, loadProviderConfig, savePreferencesPatch } from "./domains/settings.js";
@@ -350,9 +356,37 @@ export async function createCoreServices(input: CoreServiceInput) {
   // Agent 注册表（真实实现）：内置默认 Agent → 决定身份段与工具白名单
   const agents = new AgentRegistry();
   agents.registerBuiltin(BUILTIN_AGENT);
+  /**
+   * 内核事件日志（engine/EventLog）：与平台/工具/沙箱同级的内核服务，一个进程一份。
+   * 为什么放在这里：它是「内核事实源」，不属于某个窗口或某个会话；壳层只把它注入 ChatService，
+   * 未来 headless / 移动端服务端接同一份内核时换掉的是 transport，不是这个对象。
+   */
+  const kernel = new EngineKernel();
+  // 运行日志落盘：内核事件离开内存后仍可续读（崩溃恢复 / 换端接续 / 诊断回溯）。
+  // 写失败只在 stats 里记账，绝不阻塞对话——日志是旁路事实。
+  const runLog = new RunLogStore(dirs.dataDir);
+  runLog.attach(kernel);
+  // 工具输出溢出落盘：超长结果只回灌首尾，全文在这里可追溯（路径写进模型的截断标注）。
+  const spills = new SpillStore({ dataDir: dirs.dataDir });
+  // 会话树：历史是树不是线；切分支只追加一条指针，原分支一字不动。
+  const trees = new SessionTreeStore({ dataDir: dirs.dataDir });
+  // 启动恢复：上次跑到一半的会话补"结果未知"的工具结果 + 收束中断的 turn。
+  // 不做这一步，残缺的 assistant(tool_calls) 会永久留在历史里，让该会话每次请求都被上游 400。
+  recoverInterruptedRuns({
+    kernel,
+    runLog,
+    sessionIds: sessions.list().map((item) => item.id),
+    onRecovered: ({ sessionId, appended, openToolCalls }) =>
+      console.warn(`[Loopsoar] 会话 ${sessionId} 恢复：补 ${appended} 条事件（未知工具结果 ${openToolCalls} 个）`),
+    onError: (sessionId, err) =>
+      console.warn(`[Loopsoar] 会话 ${sessionId} 恢复失败（已跳过）：${err instanceof Error ? err.message : String(err)}`),
+  });
   const defaultAgent = agents.defaultAgent();
+  // 站点级授权账本：用户逐站点点的「这一次允许」，落盘在 dataDir，策略源每次动作前现取。
+  const browserGrants = createBrowserGrantsStore({ dataDir: dirs.dataDir });
   bootTrace.mark("stores");
   return {
+    browserGrants,
     platform,
     registry,
     sandbox,
@@ -376,6 +410,10 @@ export async function createCoreServices(input: CoreServiceInput) {
     mcp,
     agents,
     defaultAgent,
+    kernel,
+    runLog,
+    spills,
+    trees,
     getWorkspaceRoot: () => workspaceRoot,
     setWorkspaceRoot: (next: string): void => {
       workspaceRoot = next;

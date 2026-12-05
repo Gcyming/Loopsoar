@@ -17,6 +17,7 @@
  * 本文件只保留注册入口与对外导出，保证既有调用点/测试零改动。
  */
 import { installActionPreflight } from "./browserTools/actionPreflight.js";
+import { installPolicyGate, type BrowserPolicySource } from "./browserTools/policyGate.js";
 import { registerCaptureTools } from "./browserTools/capture.js";
 import { createBrowserToolEnv, type BrowserToolHooks } from "./browserTools/context.js";
 import { registerInteractTools } from "./browserTools/interact.js";
@@ -46,10 +47,13 @@ export function registerBrowserTools(
   browserHost: () => BrowserBackend | null,
   resolveSessionRoot?: (sessionId?: string) => string,
   hooks?: BrowserToolHooks,
+  policy?: BrowserPolicySource,
 ): void {
   const env = createBrowserToolEnv(registry, browserHost, resolveSessionRoot, hooks);
   registerNavTools(env);
   registerInteractTools(env);
   registerCaptureTools(env);
   installActionPreflight(registry, browserHost, env);
+  // 策略闸放在最后（包装已注册的工具）：它必须以「克隆后的实际页面」为准判定。
+  if (policy) installPolicyGate(registry, browserHost, env, policy);
 }
