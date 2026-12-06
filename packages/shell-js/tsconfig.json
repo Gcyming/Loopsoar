@@ -1,0 +1,13 @@
+{
+  // 与其它包同一份基座（strict / ES2023 / NodeNext / skipLibCheck）。
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "declaration": true,
+    "sourceMap": true,
+    "skipLibCheck": true
+  },
+  "include": ["src"],
+  "exclude": ["node_modules", "dist"]
+}

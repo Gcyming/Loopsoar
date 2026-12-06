@@ -1,0 +1,816 @@
+/**
+ * 组装层：配对 → http/双 WS/apis → 页面路由 + 侧边栏 + 引擎切换。
+ *
+ * 导航模型（0.6.0）：
+ *   · 底部 tab 彻底没有；一级页之间的切换走侧边栏（聊天/浏览器/终端/文件），
+ *     高频入口（终端、新建会话）在顶栏右侧。
+ *   · 设置是**两级**：列表（SETTINGS_SECTIONS）→ 详情。详情页顶栏出现 ← 返回。
+ *   · 模型与供应商是**独立页**，与设置并列：输入框 chip → 模型列表 → 模型设置（三级）。
+ *   · 所有页面切换带进入动画（.page-enter），返回走同一个动画的反向时长。
+ *
+ * 两条 WS：
+ *   /ws          内核事件流；/ws/terminal 终端 PTY。
+ */
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { createApprovalApi } from "./api/approvalApi.js";
+import { createAskApi } from "./api/askApi.js";
+import { createBrowseApi } from "./api/browseApi.js";
+import { createChatApi } from "./api/chatApi.js";
+import { createFsApi } from "./api/fsApi.js";
+import { createHostHttp } from "./api/http.js";
+import { createKernelApi } from "./api/kernelApi.js";
+import { createModelsApi } from "./api/modelsApi.js";
+import { swipeAction, swipeDirection } from "./state/swipe.js";
+import { createPairApi } from "./api/pairApi.js";
+import { createRuntimesApi } from "./api/runtimesApi.js";
+import { createSessionsApi } from "./api/sessionsApi.js";
+import { createSettingsApi } from "./api/settingsApi.js";
+import { createTodosApi } from "./api/todosApi.js";
+import { createToolsApi } from "./api/toolsApi.js";
+import { createWorkspacesApi } from "./api/workspacesApi.js";
+import type { WorkspaceSummary } from "./api/workspacesApi.js";
+import type { HostServerFrame, ShellAvailability, TerminalServerFrame } from "./api/types.js";
+import { AppShell } from "./components/AppShell.js";
+import type { AppTab } from "./components/AppShell.js";
+import type { ComposerEngine, ComposerMenuItem } from "./components/Composer.js";
+import { SessionDrawer } from "./components/SessionDrawer.js";
+import { useApprovals } from "./hooks/useApprovals.js";
+import { useAsk } from "./hooks/useAsk.js";
+import { useHealth } from "./hooks/useHealth.js";
+import { useHostSocket } from "./hooks/useHostSocket.js";
+import { useKernelSession } from "./hooks/useKernelSession.js";
+import { useSettings } from "./hooks/useSettings.js";
+import { useTodos } from "./hooks/useTodos.js";
+import { pickFolder } from "./native/folderPicker.js";
+import { BrowserPage } from "./pages/BrowserPage.js";
+import { ChatPage } from "./pages/ChatPage.js";
+import type { LastUserTurn } from "./pages/ChatPage.js";
+import { FsPage } from "./pages/FsPage.js";
+import { ModelPage } from "./pages/ModelPage.js";
+import { PairPage } from "./pages/PairPage.js";
+import { SettingsDetail } from "./pages/SettingsDetail.js";
+import { ProviderFormPage } from "./pages/ProviderFormPage.js";
+import { SettingsPage } from "./pages/SettingsPage.js";
+import { TerminalPage } from "./pages/TerminalPage.js";
+import {
+  applyPairingEvent,
+  createBrowserTokenStore,
+  initialPairingState,
+  parseBootstrapToken,
+  resolveBootstrapToken,
+} from "./state/pairing.js";
+import {
+  applySessionStoreEvent,
+  createSessionStoreState,
+  toSessionView,
+  toSessionViews,
+} from "./state/sessionStore.js";
+import { sectionOf, type SettingsSectionId } from "./state/settingsSections.js";
+
+const ACTIVE_SESSION_KEY = "loopsoar.mobile.activeSession";
+const WORKSPACE_KEY = "loopsoar.mobile.workspace";
+const BROWSER_MODE_KEY = "loopsoar.mobile.browserMode";
+const BROWSER_URL_KEY = "loopsoar.mobile.browserUrl";
+
+function readStored(key: string): string | null {
+  try {
+    const value = window.localStorage.getItem(key);
+    return value && value.length > 0 ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key: string, value: string | null): void {
+  try {
+    if (value === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, value);
+  } catch {
+    // 隐私模式不可写：只影响刷新恢复
+  }
+}
+
+export function App() {
+  const bootstrapTokenRef = useRef<string | null>(parseBootstrapToken(window.location.hash));
+  const tokenStoreRef = useRef(createBrowserTokenStore(window.localStorage));
+  const [pairing, dispatchPairing] = useReducer(applyPairingEvent, undefined, () =>
+    initialPairingState(resolveBootstrapToken(window.location.hash, tokenStoreRef.current.get())),
+  );
+  const [session, dispatchSession] = useReducer(applySessionStoreEvent, undefined, () =>
+    createSessionStoreState({ activeId: readStored(ACTIVE_SESSION_KEY) }),
+  );
+
+  /* ── 路由 ──────────────────────────────────────────────────────────────
+   * 一级页：chat / browser / terminal / files / settings / model
+   * 二级页：settings 的某个分区、model 的「模型设置」
+   * 用一个栈表示，返回键统一 pop。栈只存"页面 + 参数"，不存页面状态（各页面自己保状态）。
+   */
+  const [stack, setStack] = useState<AppTab[]>(["chat"]);
+  const tab = stack[stack.length - 1] ?? "chat";
+  const [settingsSection, setSettingsSection] = useState<Exclude<SettingsSectionId, "model"> | null>(null);
+  /**
+   * 模型页的三种形态：
+   *   null            → 供应商列表（默认）
+   *   { kind: "edit" } → 供应商编辑页（新建或修改某一家）
+   * 模型能力不再单独开页：它就在供应商编辑页的模型列表里展开——
+   * 因为"能力"属于某个供应商下的某个模型，拆成两个页面只会来回跳。
+   */
+  const [providerEdit, setProviderEdit] = useState<{ id: string | null } | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [lastUserTurn, setLastUserTurn] = useState<LastUserTurn | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [runtimes, setRuntimes] = useState<ShellAvailability[]>([]);
+  const [runtimesLoading, setRuntimesLoading] = useState(false);
+  const [runtimesError, setRuntimesError] = useState<string | null>(null);
+  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
+  const [addingWorkspace, setAddingWorkspace] = useState(false);
+  const [activeWorkspace, setActiveWorkspace] = useState<string>(readStored(WORKSPACE_KEY) ?? "default");
+  const [engine, setEngine] = useState<ComposerEngine>("agent");
+  const [browserMode, setBrowserMode] = useState<"normal" | "capsule">(
+    (readStored(BROWSER_MODE_KEY) as "normal" | "capsule" | null) ?? "capsule",
+  );
+  const [browserUrl, setBrowserUrl] = useState<string | null>(readStored(BROWSER_URL_KEY));
+  const [browserJs, setBrowserJs] = useState(true);
+  const [browserNoThirdParty, setBrowserNoThirdParty] = useState(false);
+  const pendingPageRef = useRef<{ url: string; title: string; text: string } | null>(null);
+
+  /**
+   * 启动引导：把令牌从「hash / 原生桥 / localStorage」三处任意一处读出来并落库。
+   *
+   * 为什么要三处：WebView 的行为比浏览器随意——有时 hash 在文档加载完之后才应用，
+   * 有时恢复页面时 hash 已经没了。只认 hash 会让新装用户直接掉进配对页。
+   * 读到之后立刻把 hash 抹掉（令牌不该留在地址栏/历史里），后续刷新走 localStorage 或桥。
+   */
+  useEffect(() => {
+    const absorb = (): void => {
+      const fromHash = parseBootstrapToken(window.location.hash);
+      const token = resolveBootstrapToken(window.location.hash, tokenStoreRef.current.get());
+      if (token) tokenStoreRef.current.set(token);
+      if (fromHash) {
+        try {
+          window.history.replaceState(null, "", window.location.pathname + window.location.search);
+        } catch {
+          // WebView 可能不允许 replaceState：hash 残留无害
+        }
+      }
+      dispatchPairing({ kind: "restore", token });
+    };
+    absorb();
+    // fragment 晚到 / 原生壳再次注入 hash 时，重新吸收一次（否则页面已经渲染成配对页）。
+    window.addEventListener("hashchange", absorb);
+    return () => window.removeEventListener("hashchange", absorb);
+  }, []);
+
+  /**
+   * 全局左右滑：左滑→浏览器，右滑→Agent（已在 Agent 再右滑→拉出列表）。
+   *
+   * 为什么挂在 document 上而不是某一层 div：
+   * 之前挂在滑轨上，手指落在聊天流/消息气泡里时事件根本不冒到那一层，
+   * 于是"在屏幕中心左右滑毫无动静"。挂到 document 之后，屏幕任何位置都算数，
+   * 只把**输入框、iframe、弹窗、抽屉内部**排除掉——那些地方横向拖动另有含义。
+   *
+   * 阈值 56px 且要求横向位移大于纵向 1.4 倍：避免竖向滚动被误判成切页。
+   * 内层 scrollLeft > 0 时放行，让"横向滚动的内容"优先。
+   */
+  useEffect(() => {
+    const start = { x: 0, y: 0, active: false };
+
+    const onDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target) return;
+      if (target.closest(".composer, iframe, input, textarea, .dialog, .drawer, .drawer-backdrop")) {
+        start.active = false;
+        return;
+      }
+      start.x = event.clientX;
+      start.y = event.clientY;
+      start.active = true;
+    };
+
+    const onUp = (event: PointerEvent) => {
+      if (!start.active) return;
+      start.active = false;
+      const action = swipeAction(
+        swipeDirection(event.clientX - start.x, event.clientY - start.y),
+        engine,
+      );
+      if (action === "to-browser") {
+        setEngine("browser");
+        setStack((prev) => (prev[prev.length - 1] === "browser" ? prev : [...prev.slice(0, -1), "browser"]));
+      } else if (action === "to-agent") {
+        setEngine("agent");
+        setStack((prev) => (prev[prev.length - 1] === "chat" ? prev : [...prev.slice(0, -1), "chat"]));
+      } else if (action === "open-drawer") {
+        setDrawerOpen(true);
+      }
+    };
+
+    const onCancel = () => {
+      start.active = false;
+    };
+
+    document.addEventListener("pointerdown", onDown, { passive: true });
+    document.addEventListener("pointerup", onUp, { passive: true });
+    document.addEventListener("pointercancel", onCancel, { passive: true });
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("pointerup", onUp);
+      document.removeEventListener("pointercancel", onCancel);
+    };
+  }, [engine]);
+
+  const handleUnauthorized = useCallback(() => {
+    tokenStoreRef.current.set(null);
+    dispatchPairing({ kind: "logout" });
+  }, []);
+
+  const http = useMemo(
+    () =>
+      createHostHttp({
+        baseUrl: "",
+        getToken: () => tokenStoreRef.current.get(),
+        onUnauthorized: handleUnauthorized,
+      }),
+    [handleUnauthorized],
+  );
+
+  const wsUrl = useMemo(() => {
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    return protocol + "//" + window.location.host;
+  }, []);
+
+  const pairApi = useMemo(() => createPairApi(http), [http]);
+  const sessionsApi = useMemo(() => createSessionsApi(http), [http]);
+  const chatApi = useMemo(() => createChatApi(http), [http]);
+  const kernelApi = useMemo(() => createKernelApi(http), [http]);
+  const approvalApi = useMemo(() => createApprovalApi(http), [http]);
+  const runtimesApi = useMemo(() => createRuntimesApi(http), [http]);
+  const settingsApi = useMemo(() => createSettingsApi(http), [http]);
+  const fsApi = useMemo(() => createFsApi(http), [http]);
+  const toolsApi = useMemo(() => createToolsApi(http), [http]);
+  const todosApi = useMemo(() => createTodosApi(http), [http]);
+  const askApi = useMemo(() => createAskApi(http), [http]);
+  const workspacesApi = useMemo(() => createWorkspacesApi(http), [http]);
+  const browseApi = useMemo(() => createBrowseApi(http), [http]);
+  const modelsApi = useMemo(() => createModelsApi(http), [http]);
+
+  const kernelListenersRef = useRef(new Set<(frame: HostServerFrame) => void>());
+  const terminalListenersRef = useRef(new Set<(frame: TerminalServerFrame) => void>());
+
+  const subscribeKernelFrames = useCallback((listener: (frame: HostServerFrame) => void) => {
+    kernelListenersRef.current.add(listener);
+    return () => {
+      kernelListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const subscribeTerminalFrames = useCallback((listener: (frame: TerminalServerFrame) => void) => {
+    const wrapped = (frame: HostServerFrame) => {
+      if (frame.type.startsWith("terminal.")) listener(frame as TerminalServerFrame);
+    };
+    terminalListenersRef.current.add(wrapped);
+    return () => {
+      terminalListenersRef.current.delete(wrapped);
+    };
+  }, []);
+
+  const approvals = useApprovals({ api: approvalApi });
+  const approvalsRef = useRef(approvals);
+  approvalsRef.current = approvals;
+
+  const onKernelFrame = useCallback((frame: HostServerFrame) => {
+    approvalsRef.current.handleFrame(frame);
+    for (const listener of kernelListenersRef.current) listener(frame);
+  }, []);
+
+  const onTerminalFrame = useCallback((frame: HostServerFrame) => {
+    if (!frame.type.startsWith("terminal.")) return;
+    for (const listener of terminalListenersRef.current) listener(frame as TerminalServerFrame);
+  }, []);
+
+  const token = pairing.phase === "paired" ? pairing.token : null;
+  const kernelSocket = useHostSocket({
+    url: wsUrl,
+    path: "/ws",
+    token,
+    onFrame: onKernelFrame,
+    onUnauthorized: handleUnauthorized,
+  });
+  const terminalSocket = useHostSocket({
+    url: wsUrl,
+    path: "/ws/terminal",
+    token,
+    ...(session.activeId ? { query: { sessionId: session.activeId } } : {}),
+    onFrame: onTerminalFrame,
+    onUnauthorized: handleUnauthorized,
+  });
+
+  const paired = pairing.phase === "paired";
+
+  const kernel = useKernelSession({
+    api: kernelApi,
+    sessionId: session.activeId,
+    enabled: paired,
+    connected: kernelSocket.connected,
+    sendRaw: kernelSocket.send,
+    subscribeFrames: subscribeKernelFrames,
+  });
+
+  const health = useHealth({ api: settingsApi, enabled: paired });
+  const settings = useSettings({
+    api: settingsApi,
+    enabled: paired,
+    onSaved: () => {
+      void health.refresh();
+    },
+  });
+  const todos = useTodos({
+    api: todosApi,
+    sessionId: session.activeId,
+    enabled: paired,
+    subscribeFrames: subscribeKernelFrames,
+  });
+  const ask = useAsk({
+    api: askApi,
+    sessionId: session.activeId,
+    enabled: paired,
+    subscribeFrames: subscribeKernelFrames,
+    sendRaw: kernelSocket.send,
+  });
+
+  useEffect(() => {
+    writeStored(ACTIVE_SESSION_KEY, session.activeId);
+  }, [session.activeId]);
+  useEffect(() => {
+    writeStored(WORKSPACE_KEY, activeWorkspace);
+  }, [activeWorkspace]);
+  useEffect(() => {
+    writeStored(BROWSER_MODE_KEY, browserMode);
+  }, [browserMode]);
+  useEffect(() => {
+    writeStored(BROWSER_URL_KEY, browserUrl);
+  }, [browserUrl]);
+
+  const refreshWorkspaces = useCallback(async () => {
+    try {
+      setWorkspaces(await workspacesApi.list());
+    } catch {
+      // 列表失败不阻断会话：抽屉退化成单组
+    }
+  }, [workspacesApi]);
+
+  useEffect(() => {
+    if (!paired) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const list = await sessionsApi.list();
+        if (!cancelled) dispatchSession({ type: "loaded", sessions: list });
+      } catch (err) {
+        if (!cancelled) setLoadError(err instanceof Error ? err.message : "会话列表加载失败");
+      }
+    })();
+    void refreshWorkspaces();
+    return () => {
+      cancelled = true;
+    };
+  }, [paired, sessionsApi, refreshWorkspaces]);
+
+  const loadRuntimes = useCallback(async () => {
+    setRuntimesLoading(true);
+    setRuntimesError(null);
+    try {
+      setRuntimes(await runtimesApi.list());
+    } catch (err) {
+      setRuntimesError(err instanceof Error ? err.message : "运行时探测失败");
+    } finally {
+      setRuntimesLoading(false);
+    }
+  }, [runtimesApi]);
+
+  useEffect(() => {
+    if (paired) void loadRuntimes();
+  }, [paired, loadRuntimes]);
+
+  const submitPairing = async (code: string) => {
+    dispatchPairing({ kind: "submitting" });
+    try {
+      const pairedToken = await pairApi.pairWithCode(code);
+      tokenStoreRef.current.set(pairedToken);
+      dispatchPairing({ kind: "paired", token: pairedToken });
+    } catch (err) {
+      dispatchPairing({
+        kind: "failed",
+        message: err instanceof Error ? err.message : "配对失败，请重试",
+      });
+    }
+  };
+
+  /* ── 路由动作 ─────────────────────────────────────────────────────────── */
+
+  const openTab = useCallback((next: AppTab) => {
+    setDrawerOpen(false);
+    setStack((prev) => (prev[prev.length - 1] === next ? prev : [...prev, next]));
+    if (next !== "settings") setSettingsSection(null);
+    if (next !== "model") setProviderEdit(null);
+  }, []);
+
+  const goBack = useCallback(() => {
+    // 三级结构（设置详情 / 模型配置）先退一层参数，再退页面栈；
+    // 这样返回键的行为始终是"回到上一层"，而不是"跳回某个固定页"。
+    if (tab === "settings" && settingsSection) {
+      setSettingsSection(null);
+      return;
+    }
+    if (tab === "model" && providerEdit) {
+      setProviderEdit(null);
+      return;
+    }
+    setStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
+  }, [tab, settingsSection, providerEdit]);
+
+  const selectSession = useCallback((sessionId: string | null) => {
+    dispatchSession({ type: "active_changed", sessionId });
+    setDrawerOpen(false);
+    setEngine("agent");
+    setStack((prev) => (prev[prev.length - 1] === "chat" ? prev : [...prev, "chat"]));
+  }, []);
+
+  const refreshSessions = useCallback(async () => {
+    try {
+      const list = await sessionsApi.list();
+      dispatchSession({ type: "loaded", sessions: list });
+    } catch {
+      // 列表刷新失败不打断会话
+    }
+  }, [sessionsApi]);
+
+  const refreshSessionsRef = useRef(refreshSessions);
+  refreshSessionsRef.current = refreshSessions;
+  const healthRef = useRef(health);
+  healthRef.current = health;
+
+  useEffect(() => {
+    if (!paired) return;
+    return subscribeKernelFrames((frame) => {
+      if (frame.type === "hello") healthRef.current.noteLlm(frame.llm);
+      else if (frame.type === "session/updated") void refreshSessionsRef.current();
+    });
+  }, [paired, subscribeKernelFrames]);
+
+  const deleteSession = useCallback(
+    async (sessionId: string) => {
+      setDeletingId(sessionId);
+      setLoadError(null);
+      try {
+        await sessionsApi.remove(sessionId);
+        dispatchSession({ type: "removed", sessionId });
+        void refreshWorkspaces();
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : "删除会话失败");
+      } finally {
+        setDeletingId(null);
+      }
+    },
+    [sessionsApi, refreshWorkspaces],
+  );
+
+  const send = useCallback(
+    async (text: string, sessionIdOverride?: string, workspaceId?: string): Promise<boolean> => {
+      const trimmed = text.trim();
+      if (!trimmed || sending) return false;
+      const targetSession = sessionIdOverride ?? session.activeId;
+      setSending(true);
+      setSendError(null);
+      try {
+        const result = await chatApi.send({
+          message: trimmed,
+          ...(targetSession ? { sessionId: targetSession } : {}),
+          ...(workspaceId ? { workspaceId } : {}),
+        });
+        setLastUserTurn({ sessionId: result.sessionId, turn: result.turn, text: trimmed });
+        if (session.activeId !== result.sessionId) {
+          dispatchSession({ type: "active_changed", sessionId: result.sessionId });
+        }
+        void refreshSessions();
+        void refreshWorkspaces();
+        return true;
+      } catch (err) {
+        setSendError(err instanceof Error ? err.message : "发送失败");
+        return false;
+      } finally {
+        setSending(false);
+      }
+    },
+    [chatApi, refreshSessions, refreshWorkspaces, sending, session.activeId],
+  );
+
+  const stop = useCallback(async () => {
+    try {
+      await chatApi.stop(session.activeId ?? undefined);
+    } catch {
+      // 停止失败保留轮次状态——reducer 终会由 turn/end 收敛
+    }
+  }, [chatApi, session.activeId]);
+
+  /** 「增加工作区」：系统文件管理器选目录 → 登记到宿主 → 刷新列表。 */
+  const addWorkspace = useCallback(async () => {
+    if (addingWorkspace) return;
+    setAddingWorkspace(true);
+    setLoadError(null);
+    try {
+      const path = await pickFolder();
+      if (path === null) {
+        // 两种 null：用户在系统选择器里点了取消（安静返回），
+        // 或者根本没有原生桥（桌面浏览器里预览时）。后者要给一句说明，
+        // 否则用户点完「增加工作区」什么都没发生，会以为按钮坏了。
+        if (!("LoopsoarPickFolder" in window)) {
+          setLoadError("选目录需要 Android 应用内打开；当前环境没有系统文件管理器接口");
+        }
+        return;
+      }
+      const created = await workspacesApi.add(path);
+      await refreshWorkspaces();
+      setActiveWorkspace(created.id);
+      dispatchSession({ type: "active_changed", sessionId: null });
+      setEngine("agent");
+      setStack(["chat"]);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "增加工作区失败");
+    } finally {
+      setAddingWorkspace(false);
+    }
+  }, [addingWorkspace, refreshWorkspaces, workspacesApi]);
+
+  /**
+   * 原生壳能力（设置 → 关于）。
+   *
+   * 之前这些在原生顶栏的 ••• 菜单里，而那一行本身是重复的（与 Web 顶栏叠着），
+   * 删掉原生栏之后功能不能丢，就搬到这里——运维动作本来就该在"关于"里，
+   * 而不是常驻在任何页面都能误触的位置。
+   */
+  const nativeActions = useMemo(() => {
+    const bridge = typeof window === "undefined" ? undefined : window.LoopsoarNative;
+    if (!bridge) return null;
+    return {
+      version: (() => {
+        try {
+          return bridge.versionName?.() ?? "";
+        } catch {
+          return "";
+        }
+      })(),
+      reloadUi: () => bridge.reloadUi?.(),
+      showLogs: () => bridge.showLogs?.(),
+      restartEngine: () => bridge.restartEngine?.(),
+      wipeData: () => bridge.wipeData?.(),
+      addWorkspace: () => void addWorkspace(),
+    };
+  }, [addWorkspace]);
+
+  const newChat = useCallback(() => {
+    dispatchSession({ type: "active_changed", sessionId: null });
+    setEngine("agent");
+    setStack((prev) => (prev[prev.length - 1] === "chat" ? prev : [...prev, "chat"]));
+  }, []);
+
+  const toggleEngine = useCallback(() => {
+    setEngine((prev) => (prev === "agent" ? "browser" : "agent"));
+    setStack((prev) => {
+      const last = prev[prev.length - 1];
+      if (last === "browser") return [...prev.slice(0, -1)];
+      return [...prev, "browser"];
+    });
+  }, []);
+
+  const askAboutPage = useCallback((payload: { url: string; title: string; text: string }) => {
+    pendingPageRef.current = payload;
+    setEngine("agent");
+    setStack((prev) => (prev[prev.length - 1] === "chat" ? prev : [...prev, "chat"]));
+  }, []);
+
+  const activeSummary = session.sessions.find((row) => row.sessionId === session.activeId);
+  const title = activeSummary ? toSessionView(activeSummary).title : session.activeId ? "会话" : "新会话";
+  const sessionViews = useMemo(() => toSessionViews(session.sessions), [session.sessions]);
+  const workspaceRoot = health.health?.workspace ?? settings.settings?.workspaceRoot ?? "";
+
+  const composerMenu: ComposerMenuItem[] = useMemo(() => {
+    const items: ComposerMenuItem[] = [];
+    if (pendingPageRef.current) {
+      const page = pendingPageRef.current;
+      items.push({
+        key: "attach-page",
+        icon: "globe",
+        label: "引用当前网页",
+        hint: page.title || page.url,
+        onSelect: () => {
+          const excerpt = page.text.slice(0, 2000);
+          const body = `[网页] ${page.title || page.url}\n${page.url}\n\n${excerpt}`;
+          void send(body);
+          pendingPageRef.current = null;
+        },
+      });
+    }
+    items.push(
+      { key: "toggle-engine", icon: "globe", label: engine === "agent" ? "切到浏览器" : "切回 Agent", onSelect: toggleEngine },
+      { key: "files", icon: "files", label: "工作区文件", onSelect: () => openTab("files") },
+      { key: "todos", icon: "todo", label: "刷新待办", onSelect: () => todos.refresh() },
+      { key: "model", icon: "agent", label: "模型", onSelect: () => openTab("model") },
+      { key: "settings", icon: "settings", label: "设置", onSelect: () => openTab("settings") },
+    );
+    return items;
+  }, [engine, openTab, send, todos, toggleEngine]);
+
+  if (!paired) {
+    return <PairPage state={pairing} onSubmit={submitPairing} />;
+  }
+
+  const settingsTitle =
+    tab === "settings" && settingsSection ? sectionOf(settingsSection)?.title : undefined;
+  const headerTitle =
+    settingsTitle ??
+    (providerEdit ? (providerEdit.id ? "编辑供应商" : "添加供应商") : title);
+  // 二级页显示返回箭头：设置详情、模型详情/配置、以及任何非首层的页面。
+  const showBack = Boolean(settingsTitle) || providerEdit !== null || stack.length > 1;
+  const onBack = showBack ? goBack : undefined;
+
+  const settingsDetailBody =
+    tab === "settings" && settingsSection ? (
+      <SettingsDetail
+        section={settingsSection}
+        settings={settings}
+        toolsApi={toolsApi}
+        health={health.health}
+        workspaces={workspaces}
+        native={nativeActions}
+        browserPrefs={{
+          mode: browserMode,
+          onChangeMode: setBrowserMode,
+          javaScriptEnabled: browserJs,
+          onToggleJavaScript: () => setBrowserJs((prev) => !prev),
+          blockThirdParty: browserNoThirdParty,
+          onToggleBlockThirdParty: () => setBrowserNoThirdParty((prev) => !prev),
+          onClearHistory: () => {
+            setBrowserUrl(null);
+            writeStored(BROWSER_URL_KEY, null);
+          },
+        }}
+      />
+    ) : null;
+
+  return (
+    <AppShell
+      tab={tab}
+      connected={kernelSocket.connected}
+      title={headerTitle}
+      onBack={onBack}
+      engine={engine}
+      onEngineChange={(next) => {
+        setEngine(next);
+        setStack((prev) => (prev[prev.length - 1] === (next === "browser" ? "browser" : "chat") ? prev : [...prev.slice(0, -1), next === "browser" ? "browser" : "chat"]));
+      }}
+      onOpenDrawer={() => setDrawerOpen(true)}
+      drawerSlot={
+        <SessionDrawer
+          open={drawerOpen}
+          sessions={sessionViews}
+          workspaces={workspaces}
+          activeId={session.activeId}
+          busy={sending}
+          deletingId={deletingId}
+          onSelect={selectSession}
+          onCreate={(workspaceId) => {
+            setActiveWorkspace(workspaceId);
+            selectSession(null);
+          }}
+          onDelete={(sessionId) => void deleteSession(sessionId)}
+          onAddWorkspace={() => void addWorkspace()}
+          addingWorkspace={addingWorkspace}
+          onOpenSettings={() => openTab("settings")}
+          onClose={() => setDrawerOpen(false)}
+        />
+      }
+    >
+      {loadError ? (
+        <div className="app-load-error" onClick={() => setLoadError(null)}>
+          {loadError}
+        </div>
+      ) : null}
+
+      {/* 滑轨：Agent 与浏览器并排，靠 translateX 切换。
+          左=浏览器，右=Agent —— 与拨片左右一致，也让"滑动手势"与"点拨片"产生同一种位移。 */}
+      <div
+        className={"app-stage" + (tab === "browser" ? " is-browser" : "")}
+        style={{ display: tab === "chat" || tab === "browser" ? "flex" : "none" }}
+      >
+        <div className="app-page">
+          <ChatPage
+            sessionId={session.activeId}
+            kernel={kernel}
+            approvals={approvals}
+            todos={todos}
+            ask={ask}
+            sending={sending}
+            sendError={sendError}
+            lastUserTurn={lastUserTurn}
+            menuItems={composerMenu}
+            modelSlot={
+              <button type="button" className="composer-model-chip" onClick={() => openTab("model")}>
+                <span className="model-chip-dot" />
+                <span className="composer-model-name">
+                  {health.health?.llm?.configured ? health.health.llm.model || "默认模型" : "未配置模型"}
+                </span>
+              </button>
+            }
+            onSend={(text) => send(text, undefined, activeWorkspace === "default" ? undefined : activeWorkspace)}
+            onStop={() => void stop()}
+          />
+        </div>
+
+        <div className="app-page">
+          <BrowserPage
+            api={browseApi}
+            initialUrl={browserUrl}
+            mode={browserMode}
+            onModeChange={setBrowserMode}
+            onUrlChange={setBrowserUrl}
+            frameSrc={(url) => {
+              const current = tokenStoreRef.current.get() ?? "";
+              return "/api/browse?url=" + encodeURIComponent(url) + "&token=" + encodeURIComponent(current);
+            }}
+            onAskAboutPage={askAboutPage}
+            onOpenBrowserSettings={() => {
+              openTab("settings");
+              setSettingsSection("browser");
+            }}
+          />
+        </div>
+      </div>
+      <div className="app-tab-panel" style={{ display: tab === "terminal" ? "flex" : "none" }}>
+        <TerminalPage
+          send={terminalSocket.send}
+          connected={terminalSocket.connected}
+          subscribe={subscribeTerminalFrames}
+          activeSessionId={session.activeId}
+          runtimes={runtimes}
+          runtimesLoading={runtimesLoading}
+          runtimesError={runtimesError}
+          onReloadRuntimes={() => void loadRuntimes()}
+        />
+      </div>
+
+      {/* 文件面板按需挂载：它一进来就发 /api/fs/list，未配对时会撞 401（现在虽已不踢人，
+          但白跑一次请求也没必要）。 */}
+      {paired ? (
+        <div className="app-tab-panel" style={{ display: tab === "files" ? "flex" : "none" }}>
+          <FsPage api={fsApi} rootPath={workspaceRoot} />
+        </div>
+      ) : null}
+
+      <div className="app-tab-panel" style={{ display: tab === "settings" ? "flex" : "none" }}>
+        {settingsDetailBody ?? (
+          <SettingsPage
+            settings={settings}
+            toolsApi={toolsApi}
+            health={health.health}
+            workspaces={workspaces}
+            native={nativeActions}
+            onSelect={(id) => {
+              if (id === "model") {
+                openTab("model");
+                return;
+              }
+              setSettingsSection(id);
+            }}
+          />
+        )}
+      </div>
+
+      <div className="app-tab-panel" style={{ display: tab === "model" ? "flex" : "none" }}>
+        {providerEdit ? (
+          <ProviderFormPage
+            settings={settings}
+            modelsApi={modelsApi}
+            provider={
+              providerEdit.id
+                ? (settings.draft?.providers ?? []).find((p) => p.id === providerEdit.id) ?? null
+                : null
+            }
+            onDone={() => setProviderEdit(null)}
+          />
+        ) : (
+          <ModelPage
+            settings={settings}
+            health={health.health}
+            onAddProvider={() => setProviderEdit({ id: null })}
+            onOpenProvider={(providerId) => setProviderEdit({ id: providerId })}
+            onRefresh={() => void settings.reload()}
+          />
+        )}
+      </div>
+    </AppShell>
+  );
+}

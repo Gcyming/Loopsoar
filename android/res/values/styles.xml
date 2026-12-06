@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Loopsoar 的主题：近黑底 + 暖白字 + 余烬橙。
+  为什么要自定义而不是用 Theme.Material.NoActionBar：系统主题的窗口背景是浅色/深灰蓝，
+  启动那一瞬间会闪一下白（WebView 还没绘制），在黑底 App 上非常刺眼。
+  这里把 windowBackground 固定成品牌底色，启动就是黑的，和图标连成一体。
+-->
+<resources>
+    <style name="Loopsoar" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/loopsoar_ink</item>
+        <item name="android:colorBackground">@color/loopsoar_ink</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:statusBarColor">@color/loopsoar_ink</item>
+        <item name="android:navigationBarColor">@color/loopsoar_ink</item>
+        <item name="android:colorAccent">@color/loopsoar_ember</item>
+        <item name="android:colorPrimary">@color/loopsoar_ink</item>
+        <item name="android:colorPrimaryDark">@color/loopsoar_ink</item>
+        <item name="android:textColorPrimary">@color/loopsoar_paper</item>
+        <item name="android:textColorSecondary">@color/loopsoar_paper_dim</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

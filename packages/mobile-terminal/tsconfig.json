@@ -1,0 +1,14 @@
+{
+  // 继承 ROOT 的 tsconfig.base.json（strict/ES2023/NodeNext/skipLibCheck 等）。
+  // Lead 生成的骨架占位；负责人可按需补充选项。
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "declaration": true,
+    "sourceMap": true,
+    "skipLibCheck": true
+  },
+  "include": ["src"],
+  "exclude": ["node_modules", "dist"]
+}

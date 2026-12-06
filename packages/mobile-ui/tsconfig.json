@@ -1,0 +1,16 @@
+{
+  // 继承 ROOT 的 tsconfig.base.json；JSX 用自动运行时（与 packages/ui 一致）。
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    // base 未带 DOM lib（引擎包不需要）；渲染层按预审结论自配。
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "rootDir": "src",
+    "outDir": "dist",
+    "declaration": true,
+    "sourceMap": true,
+    "skipLibCheck": true
+  },
+  "include": ["src"],
+  "exclude": ["node_modules", "dist"]
+}

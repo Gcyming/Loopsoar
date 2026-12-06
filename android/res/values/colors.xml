@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 与 app icon/icon-1024.png 逐色对齐（取色：底色 #0A0A0B，米白 #FCF7F1，余烬橙 #FC972D）。 -->
+<resources>
+    <color name="loopsoar_ink">#FF0A0A0B</color>
+    <color name="loopsoar_ink_raised">#FF101013</color>
+    <color name="loopsoar_ink_line">#FF26262E</color>
+    <color name="loopsoar_ember">#FFFC972D</color>
+    <color name="loopsoar_ember_soft">#FFFFB562</color>
+    <color name="loopsoar_paper">#FFFCF7F1</color>
+    <color name="loopsoar_paper_dim">#FFA9A19A</color>
+    <color name="loopsoar_danger">#FFF4796B</color>
+</resources>
