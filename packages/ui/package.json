@@ -18,5 +18,9 @@
     "@vitejs/plugin-react": "^5",
     "@types/react": "^19.2",
     "@types/react-dom": "^19.2"
+  },
+  "exports": {
+    "./kernelStreamState": "./src/kernelStreamState.ts",
+    "./useKernelStream": "./src/useKernelStream.ts"
   }
 }

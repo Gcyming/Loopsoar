@@ -22,3 +22,4 @@ export * from "./goal.js";
 export * from "./eval.js";
 export * from "./liveEval.js";
 export * from "./recovery.js";
+export * from "./status.js";

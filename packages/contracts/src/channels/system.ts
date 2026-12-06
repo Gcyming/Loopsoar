@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AskRespondSchema, KernelBranchSchema, KernelEventsSchema, KernelRunLogSchema, KernelTreeSchema, KernelViewSchema, ChromePopoverActionSchema, LoopDeleteSchema, LoopGetSchema, LoopSaveSchema, LoopSetActiveSchema, MoveAgentWindowSchema, OpenAgentWindowSchema, OpenBrowserWindowSchema, OpenChromePopoverSchema, SetContextMenuSuppressedSchema, TerminalCloseSchema, TerminalHistorySchema, TerminalInputSchema, TerminalInterruptSchema, TerminalOpenSchema, TerminalRunSchema } from "../validators.js";
+import { AskRespondSchema, SoulStateSchema, KernelBranchSchema, KernelEventsSchema, KernelRunLogSchema, KernelTreeSchema, KernelViewSchema, ChromePopoverActionSchema, LoopDeleteSchema, LoopGetSchema, LoopSaveSchema, LoopSetActiveSchema, MoveAgentWindowSchema, OpenAgentWindowSchema, OpenBrowserWindowSchema, OpenChromePopoverSchema, SetContextMenuSuppressedSchema, TerminalCloseSchema, TerminalHistorySchema, TerminalInputSchema, TerminalInterruptSchema, TerminalOpenSchema, TerminalRunSchema } from "../validators.js";
 import type { ChannelBinding } from "../validators.js";
 
 /** 通道 system 域：按域拆分，键顺序由 ../channels/index.ts 统一恢复。 */
@@ -56,6 +56,25 @@ export const systemChannels: Record<string, ChannelBinding> = {
     domain: "kernel",
     method: "view",
     request: KernelViewSchema,
+    sensitive: true,
+  },
+  "soul:state": {
+    domain: "soul",
+    method: "state",
+    request: SoulStateSchema,
+    sensitive: true,
+  },
+  /**
+   * 核心引擎总览（只读）：内核事件、loop 运行时、工具面、会话、运行日志、写入统计 + 小芽摘要。
+   *
+   * 为什么单开一条通道而不是让 UI 分别去问五处：
+   * 这些数字必须来自**同一时刻**——分开取会出现"工具 48 个、会话 3 个"这种自相矛盾的快照，
+   * 用户据此判断"引擎是不是坏了"时会误判。
+   */
+  "engine:status": {
+    domain: "engine",
+    method: "status",
+    request: null,
     sensitive: true,
   },
   "boot:status": {

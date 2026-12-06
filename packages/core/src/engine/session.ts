@@ -30,6 +30,11 @@ export interface KernelSessionOptions {
   sessionId: string;
   log?: EventLog;
   now?: () => number;
+  /**
+   * 恢复用事件（journal / 落盘历史）。日志可能已被容量裁剪，或恢复事件先于会话对象入库；
+   * 构造时用它们把 turn/step 续上，避免重启后从第 1 轮重新计数（时间线串号）。
+   */
+  restoreEvents?: readonly KernelEvent[];
 }
 
 /** 收件箱：按投递时机分两条队列，保证「插话不丢、顺序可回放」。 */
@@ -120,10 +125,17 @@ export class KernelSession {
     this.log = opts.log ?? new EventLog();
     this.now = opts.now ?? (() => Date.now());
     this.inbox = new KernelInbox(this.now);
+    // journal 恢复事件可能滞后于本会话日志（恢复先落 journal、内存日志已推进）：
+    // 两边都扫（syncCounters 单调幂等），无论事件先落在哪份记录里都不丢号。
+    this.syncCounters(opts.restoreEvents ?? []);
+    this.syncCounters(this.log.since(0, this.sessionId));
   }
 
   /** 开启一轮：清空上一轮的工具与正文视图（投影按 turn/start 重置）。 */
   startTurn(userText: string, mode?: "build" | "plan"): KernelEvent {
+    // 懒建 / 重启：本会话可能已有历史事件（恢复先于 ChatService 第一次 session()）。
+    // 先按日志续号再 +1，保证同一进程内（以及重启后）轮次单调，不会出现两个 turn=1。
+    this.syncCounters(this.log.since(0, this.sessionId));
     this.turn += 1;
     this.step = 0;
     return this.log.append(
@@ -208,6 +220,34 @@ export class KernelSession {
   }
 
   /**
+   * 从事件续 turn/step（只增不减、幂等）：
+   *   · turn 取事件里出现过的最大值；
+   *   · step 取「最大 turn 内」的最大值（新一轮开始时 step 会归零）。
+   * 事件不带 turn/step（如 session/created）时忽略；不要用日志条数推断轮次。
+   */
+  private syncCounters(events: readonly KernelEvent[]): void {
+    let maxTurn = 0;
+    let maxStep = 0;
+    for (const event of events) {
+      if (event.sessionId !== this.sessionId) continue;
+      const turn = event.turn ?? 0;
+      if (turn > maxTurn) {
+        maxTurn = turn;
+        maxStep = event.step ?? 0;
+      } else if (turn === maxTurn) {
+        maxStep = Math.max(maxStep, event.step ?? 0);
+      }
+    }
+    if (maxTurn > this.turn) {
+      // 跳到更高的轮次：整轮重置，旧轮的 step 不跨轮泄漏（新一轮 step 从 0 起）。
+      this.turn = maxTurn;
+      this.step = maxStep;
+    } else if (maxTurn === this.turn) {
+      this.step = Math.max(this.step, maxStep);
+    }
+  }
+
+  /**
    * 事件归属的轮次/步骤。首次产生内容事件时自动进入 step 1：
    * loop 内部并不逐 step 回调（工具轮与文本轮都在同一轮里），若一律写 step=0，
    * UI 的时间线就永远是"第 0 步"，看起来像没在推进。
@@ -239,10 +279,23 @@ export class EngineKernel {
     this.now = opts.now ?? (() => Date.now());
   }
 
-  session(sessionId: string): KernelSession {
+  /**
+   * 懒建会话。restoreEvents 只在**首次创建**时生效：journal 快照可能滞后于内存日志，
+   * 构造器会把两边都扫一遍（见 KernelSession 构造注释）；缓存命中的会话早已续号完成。
+   *
+   * 为什么工厂要透传：干净收束（turn/end status=done）的会话重启后不走中断恢复，
+   * journal 里的历史不会回流内存 log；宿主（如 mobile-host）把 journal 事件喂进来，
+   * 会话才能接着旧轮次续号，而不是从 turn=1 重新开始、时间线出现两个 turn=1。
+   */
+  session(sessionId: string, restoreEvents?: readonly KernelEvent[]): KernelSession {
     const existing = this.sessions.get(sessionId);
     if (existing) return existing;
-    const created = new KernelSession({ sessionId, log: this.log, now: this.now });
+    const created = new KernelSession({
+      sessionId,
+      log: this.log,
+      now: this.now,
+      ...(restoreEvents ? { restoreEvents } : {}),
+    });
     this.sessions.set(sessionId, created);
     this.log.append("session/created", sessionId, { sessionId });
     return created;

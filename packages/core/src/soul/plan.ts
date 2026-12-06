@@ -70,7 +70,7 @@ export function shouldNarrow(decision: SoulDecision): boolean {
  */
 export function allowedToolNames(decision: SoulDecision): string[] {
   const open = new Set<LoopStageId>(decision.stages);
-  const names = new Set<string>();
+  const names = new Set<string>(decision.extraTools ?? []);
   for (const stage of LOOP_STAGE_CATALOG) {
     if (!open.has(stage.id)) continue;
     for (const tool of stage.tools) names.add(tool);
@@ -90,7 +90,11 @@ export function allowedToolNames(decision: SoulDecision): string[] {
  */
 export function blockedBySoul(decision: SoulDecision): Set<string> | null {
   if (!shouldNarrow(decision)) return null;
-  return new Set(blockedToolNames(decision));
+  const blocked = new Set(blockedToolNames(decision));
+  // 显式放行的工具必须从黑名单里摘掉：求索要能「问模型」，
+  // 而 delegate_research 属于未开启的 delegate 路——不放行的话它会被自己这一路封掉。
+  for (const name of decision.extraTools ?? []) blocked.delete(name);
+  return blocked;
 }
 
 /**

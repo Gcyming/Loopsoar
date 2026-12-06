@@ -1380,6 +1380,20 @@
       "hasRequest": true
     },
     {
+      "channel": "soul:state",
+      "domain": "soul",
+      "method": "state",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "engine:status",
+      "domain": "engine",
+      "method": "status",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
       "channel": "kernel:events",
       "domain": "kernel",
       "method": "events",

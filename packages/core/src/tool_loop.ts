@@ -8,6 +8,7 @@
  */
 
 import { BudgetUsage, budgetReason, clampLimits } from "./budget.js";
+import { ADVICE_MAX_ITEMS, dedupeAdvice, renderAdvice, type AdviceItem } from "./soul/advice.js";
 import { compressForLoop, estimateToolsTokens } from "./contextCompress.js";
 import { LoopEvent, EventSink } from "./events.js";
 import { LOOP_HEALTH, HEARTBEAT_MS } from "loopsoar-contracts/security-policy";
@@ -147,6 +148,16 @@ export interface ToolLoopOpts {
    * 为什么：只在最终收束时核验，「已保存」的假完成已经先呈现给用户了；每轮核验能在收束前
    * 逼模型用工具实际核实（ok=false 注入强制工具轮）。
    */
+  /**
+   * 器魂的「建议」环节：本轮第一次请求前取一批**可忽略**的提醒。
+   *
+   * 为什么由循环来问、而不是 ChatService 一次性拼进提示词：
+   * 建议依赖"现在"的状态（规则候选积压、上下文占用），而这些状态在轮次之间会变；
+   * 放在循环里问，才能保证"拿到的就是此刻真实的积压"。
+   *
+   * 约定：返回空数组 = 什么都不说（默认行为）。抛错也当空——提醒不该拖垮任务。
+   */
+  advice?: (info: { round: number; contextRatio?: number }) => Promise<readonly AdviceItem[]> | readonly AdviceItem[];
   verifyRound?: (info: {
     /** 本轮序号（从 1 开始）。 */
     round: number;
@@ -308,6 +319,12 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
   };
 
   try {
+    /** 本轮已说过的建议 key（跨轮去重：同一件事只说一次）。 */
+    const advisedKeys = new Set<string>();
+    /** 上一轮结束时的上下文占用（0–1）；没有实测时保持 null，不猜。 */
+    let lastContextRatio: number | null = null;
+    /** 本轮压缩估算出的占用比例（0–1）；未估算时为 undefined。 */
+    let roundRatio: number | undefined;
     for (let round = 0; round < maxRounds; round++) {
       await waitForPause();
       // 外部中止检查
@@ -393,6 +410,7 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
         ];
       }
       // 本轮要发出去的消息（非空引用）：压缩可能替换它，同时写回 conversation 供下一轮使用。
+      roundRatio = undefined;
       let roundMessages: LlmMessage[] = conversation ?? [];
       conversation = roundMessages;
       const toolList = tools().filter((tool) => !blockedTools.has(tool.name));
@@ -432,6 +450,9 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
             contextOverBudget: true,
           });
         }
+        // 记住本轮的占用：建议环节要用它判断"上下文快满了"。
+        lastContextRatio = compression.stats.ratio;
+        roundRatio = compression.stats.ratio;
         emit("progress", {
           context: {
             used: compression.stats.usedTokens,
@@ -440,6 +461,42 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
             source: "estimated",
           },
         });
+      }
+      /**
+       * 建议环节：只在第一轮、**压缩之后**注入一次。
+       *
+       * 为什么必须在压缩之后：判断"上下文快满"要的正是本轮估算出的占用比例；
+       * 放在压缩之前时这个数字还不存在（第一轮更是从来没有过），
+       * 于是那条最有用的提醒实际上永远发不出来——写好了但不可触发，等于没写。
+       *
+       * 为什么不每轮注入：提醒是背景噪音，每轮都说等于刷屏，还会把上下文撑大；
+       * 更糟的是模型会把重复提醒当成"任务没推进"，于是无谓地再调一次工具。
+       * 已说过的 key 记在 `advisedKeys` 里，跨轮去重。
+       */
+      if (opts.advice && round === 0) {
+        try {
+          // 本轮实测/估算优先；都没有才退回上一轮的值（null 时不猜，直接不传）。
+          const contextRatio = roundRatio ?? lastContextRatio ?? undefined;
+          const items = dedupeAdvice(
+            (await opts.advice({ round, ...(contextRatio !== undefined ? { contextRatio } : {}) })) ?? [],
+            advisedKeys,
+          );
+          const fresh = items.slice(0, ADVICE_MAX_ITEMS);
+          if (fresh.length > 0) {
+            for (const item of fresh) advisedKeys.add(item.key);
+            const text = renderAdvice(fresh);
+            if (text) {
+              // 注入到**这一轮真正要发的消息**上：写到 conversation 会被本轮压缩当成早期消息折叠掉。
+              roundMessages = [...roundMessages, { role: "user", content: text }];
+              conversation = roundMessages;
+              // 事件里带结构化条目：UI 可以只显示一句"器魂有 N 条提示"，不必展开全文。
+              emit("progress", { note: `小芽提示 ${fresh.length} 条（可忽略）`, advice: fresh });
+            }
+          }
+        } catch (err) {
+          // 建议是旁路：取不到就不提，绝不能因此中断任务。
+          opts.debug?.("advice-error", err instanceof Error ? err.message : String(err));
+        }
       }
       const request: LlmRequest = {
         messages: roundMessages,
@@ -507,6 +564,8 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
               // 上游实测 prompt token 是最权威的上下文占用：有它就用它覆盖估算值
               //（旧 UI 只按可见正文文字 / 4 估算，中文低估 ~3.5 倍，进度环长期失真）。
               if (chunk.inputTokens !== undefined && chunk.inputTokens > 0 && opts.context && opts.context.windowTokens > 0) {
+                // 上游实测的 prompt token 比估算准：用它覆盖比例。
+                lastContextRatio = chunk.inputTokens / opts.context.windowTokens;
                 emit("progress", {
                   context: {
                     used: chunk.inputTokens,

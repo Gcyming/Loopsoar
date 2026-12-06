@@ -283,6 +283,10 @@ export const BROWSER_I18N: Record<string, { zh: string; en: string }> = {
     zh: "已保留最近原文，早期内容为确定性摘要",
     en: "Recent messages kept verbatim; earlier content is a deterministic summary",
   },
+  "chat.verifyFailed": {
+    zh: "交付有 {count} 项未达到验收标准（悬停看依据）",
+    en: "{count} acceptance criteria not met (hover for evidence)",
+  },
   "chat.runningTool": { zh: "思考与工具调用进行中", en: "Thinking and running tools" },
   "chat.thinkingActive": { zh: "正在思考", en: "Thinking" },
   "chat.interrupted": { zh: "本轮已中断：{reason}", en: "Interrupted this round: {reason}" },

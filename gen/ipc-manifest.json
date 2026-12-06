@@ -1,0 +1,1480 @@
+{
+  "channels": [
+    {
+      "channel": "chat:stream",
+      "domain": "chat",
+      "method": "stream",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "chat:steer",
+      "domain": "chat",
+      "method": "steer",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "chat:steerCancel",
+      "domain": "chat",
+      "method": "steerCancel",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "chat:rollback",
+      "domain": "chat",
+      "method": "rollback",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "chat:renameSession",
+      "domain": "chat",
+      "method": "renameSession",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "chat:forkSession",
+      "domain": "chat",
+      "method": "forkSession",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "fs:readImage",
+      "domain": "fs",
+      "method": "readImage",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "documents:open",
+      "domain": "documents",
+      "method": "open",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "fs:saveImage",
+      "domain": "fs",
+      "method": "saveImage",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "chat:saveTimeline",
+      "domain": "chat",
+      "method": "saveTimeline",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "chat:stop",
+      "domain": "chat",
+      "method": "stop",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "chat:pause",
+      "domain": "chat",
+      "method": "pause",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "chat:resume",
+      "domain": "chat",
+      "method": "resume",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "perm:pending",
+      "domain": "perm",
+      "method": "pending",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "perm:respond",
+      "domain": "perm",
+      "method": "respond",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "agents:list",
+      "domain": "agents",
+      "method": "list",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "boot:status",
+      "domain": "runtime",
+      "method": "status",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "browser:navigate",
+      "domain": "browser",
+      "method": "navigate",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:screenshot",
+      "domain": "browser",
+      "method": "screenshot",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:snapshot",
+      "domain": "browser",
+      "method": "snapshot",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "browser:newTab",
+      "domain": "browser",
+      "method": "newTab",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:closeTab",
+      "domain": "browser",
+      "method": "closeTab",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:closeTabs",
+      "domain": "browser",
+      "method": "closeTabs",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:duplicateTab",
+      "domain": "browser",
+      "method": "duplicateTab",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:setTabMuted",
+      "domain": "browser",
+      "method": "setTabMuted",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:setTabPinned",
+      "domain": "browser",
+      "method": "setTabPinned",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:reopenClosedTab",
+      "domain": "browser",
+      "method": "reopenClosedTab",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "browser:listClosedTabs",
+      "domain": "browser",
+      "method": "listClosedTabs",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "browser:reopenClosedTabAt",
+      "domain": "browser",
+      "method": "reopenClosedTabAt",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:endTask",
+      "domain": "browser",
+      "method": "endTask",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:closeSessionTabs",
+      "domain": "browser",
+      "method": "closeSessionTabs",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:selectTab",
+      "domain": "browser",
+      "method": "selectTab",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:moveTab",
+      "domain": "browser",
+      "method": "moveTab",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:resolveFavicon",
+      "domain": "browser",
+      "method": "resolveFavicon",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:setCornerColor",
+      "domain": "browser",
+      "method": "setCornerColor",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:listTasks",
+      "domain": "browser",
+      "method": "listTasks",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "browser:showTask",
+      "domain": "browser",
+      "method": "showTask",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:showUserTabs",
+      "domain": "browser",
+      "method": "showUserTabs",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "browser:listTabs",
+      "domain": "browser",
+      "method": "listTabs",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "browser:setOverlay",
+      "domain": "browser",
+      "method": "setOverlay",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "ui:toast",
+      "domain": "ui",
+      "method": "toast",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "settings:listModels",
+      "domain": "settings",
+      "method": "listModels",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "dialog:pickPath",
+      "domain": "dialog",
+      "method": "pickPath",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:setSidebarWidth",
+      "domain": "browser",
+      "method": "setSidebarWidth",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:setBottomInset",
+      "domain": "browser",
+      "method": "setBottomInset",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "memory:list",
+      "domain": "memory",
+      "method": "list",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "memory:add",
+      "domain": "memory",
+      "method": "add",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "memory:update",
+      "domain": "memory",
+      "method": "update",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "memory:delete",
+      "domain": "memory",
+      "method": "delete",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "memory:graph",
+      "domain": "memory",
+      "method": "graph",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "memory:clear",
+      "domain": "memory",
+      "method": "clear",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "memory:consolidate",
+      "domain": "memory",
+      "method": "consolidate",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "memory:review",
+      "domain": "memory",
+      "method": "review",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "memory:merge",
+      "domain": "memory",
+      "method": "merge",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "memory:export",
+      "domain": "memory",
+      "method": "export",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "chat:history",
+      "domain": "chat",
+      "method": "history",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "settings:getProvider",
+      "domain": "settings",
+      "method": "getProvider",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "settings:setProvider",
+      "domain": "settings",
+      "method": "setProvider",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "window:minimize",
+      "domain": "window",
+      "method": "minimize",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "window:maximize",
+      "domain": "window",
+      "method": "maximize",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "window:close",
+      "domain": "window",
+      "method": "close",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "window:state",
+      "domain": "window",
+      "method": "state",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "settings:getPreferences",
+      "domain": "settings",
+      "method": "getPreferences",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "settings:setPreferences",
+      "domain": "settings",
+      "method": "setPreferences",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "settings:getPermissions",
+      "domain": "settings",
+      "method": "getPermissions",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "settings:setPermissions",
+      "domain": "settings",
+      "method": "setPermissions",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "settings:testProvider",
+      "domain": "settings",
+      "method": "testProvider",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "settings:getRules",
+      "domain": "settings",
+      "method": "getRules",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "settings:setRules",
+      "domain": "settings",
+      "method": "setRules",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "settings:getWorkspaceRule",
+      "domain": "settings",
+      "method": "getWorkspaceRule",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "rules:candidates",
+      "domain": "rules",
+      "method": "candidates",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "rules:reviewSession",
+      "domain": "rules",
+      "method": "reviewSession",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "rules:history",
+      "domain": "rules",
+      "method": "history",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "rules:rollback",
+      "domain": "rules",
+      "method": "rollback",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "rules:learnFromSession",
+      "domain": "rules",
+      "method": "learnFromSession",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "rules:acceptCandidate",
+      "domain": "rules",
+      "method": "acceptCandidate",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "rules:dismissCandidate",
+      "domain": "rules",
+      "method": "dismissCandidate",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "settings:diagnostics",
+      "domain": "settings",
+      "method": "diagnostics",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "settings:traces",
+      "domain": "settings",
+      "method": "traces",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "settings:about",
+      "domain": "settings",
+      "method": "about",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "settings:openDataDir",
+      "domain": "settings",
+      "method": "openDataDir",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "settings:openDoc",
+      "domain": "settings",
+      "method": "openDoc",
+      "sensitive": false,
+      "hasRequest": true
+    },
+    {
+      "channel": "update:status",
+      "domain": "update",
+      "method": "status",
+      "sensitive": false,
+      "hasRequest": false
+    },
+    {
+      "channel": "update:check",
+      "domain": "update",
+      "method": "check",
+      "sensitive": false,
+      "hasRequest": false
+    },
+    {
+      "channel": "update:download",
+      "domain": "update",
+      "method": "download",
+      "sensitive": false,
+      "hasRequest": false
+    },
+    {
+      "channel": "update:install",
+      "domain": "update",
+      "method": "install",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "settings:exportBackup",
+      "domain": "settings",
+      "method": "exportBackup",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "settings:exportDiagnostics",
+      "domain": "settings",
+      "method": "exportDiagnostics",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:back",
+      "domain": "browser",
+      "method": "back",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:forward",
+      "domain": "browser",
+      "method": "forward",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:reload",
+      "domain": "browser",
+      "method": "reload",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:setDevToolsPanel",
+      "domain": "browser",
+      "method": "setDevToolsPanel",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:toggleDevTools",
+      "domain": "browser",
+      "method": "toggleDevTools",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:listExtensions",
+      "domain": "browser",
+      "method": "listExtensions",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "browser:installExtension",
+      "domain": "browser",
+      "method": "installExtension",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:removeExtension",
+      "domain": "browser",
+      "method": "removeExtension",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:history",
+      "domain": "browser",
+      "method": "history",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:historyRemove",
+      "domain": "browser",
+      "method": "historyRemove",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:downloads",
+      "domain": "browser",
+      "method": "downloads",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "browser:downloadAction",
+      "domain": "browser",
+      "method": "downloadAction",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "settings:setApiKey",
+      "domain": "settings",
+      "method": "setApiKey",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "settings:clearApiKey",
+      "domain": "settings",
+      "method": "clearApiKey",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "settings:listProviders",
+      "domain": "settings",
+      "method": "listProviders",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "settings:upsertProvider",
+      "domain": "settings",
+      "method": "upsertProvider",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "settings:removeProvider",
+      "domain": "settings",
+      "method": "removeProvider",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "settings:setActiveProvider",
+      "domain": "settings",
+      "method": "setActiveProvider",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "chat:sessions",
+      "domain": "chat",
+      "method": "sessions",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "chat:newSession",
+      "domain": "chat",
+      "method": "newSession",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "chat:switchSession",
+      "domain": "chat",
+      "method": "switchSession",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "chat:deleteSession",
+      "domain": "chat",
+      "method": "deleteSession",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "chat:setBrowserControl",
+      "domain": "chat",
+      "method": "setBrowserControl",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "workspace:list",
+      "domain": "workspace",
+      "method": "list",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "workspace:create",
+      "domain": "workspace",
+      "method": "create",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "workspace:bindSession",
+      "domain": "workspace",
+      "method": "bindSession",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "workspace:select",
+      "domain": "workspace",
+      "method": "select",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "workspace:rename",
+      "domain": "workspace",
+      "method": "rename",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "workspace:openFolder",
+      "domain": "workspace",
+      "method": "openFolder",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "workspace:remove",
+      "domain": "workspace",
+      "method": "remove",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "workspace:status",
+      "domain": "workspace",
+      "method": "status",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "worktree:create",
+      "domain": "worktree",
+      "method": "create",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "worktree:remove",
+      "domain": "worktree",
+      "method": "remove",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "worktree:diff",
+      "domain": "worktree",
+      "method": "diff",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "worktree:merge",
+      "domain": "worktree",
+      "method": "merge",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "extensions:list",
+      "domain": "extensions",
+      "method": "list",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "extensions:setEnabled",
+      "domain": "extensions",
+      "method": "setEnabled",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "extensions:remove",
+      "domain": "extensions",
+      "method": "remove",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "extensions:start",
+      "domain": "extensions",
+      "method": "start",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "extensions:stop",
+      "domain": "extensions",
+      "method": "stop",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "extensions:openDir",
+      "domain": "extensions",
+      "method": "openDir",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "extensions:install",
+      "domain": "extensions",
+      "method": "install",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "extensions:rollback",
+      "domain": "extensions",
+      "method": "rollback",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "extensions:trustKey",
+      "domain": "extensions",
+      "method": "trustKey",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "extensions:untrustKey",
+      "domain": "extensions",
+      "method": "untrustKey",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "extensions:revokeKey",
+      "domain": "extensions",
+      "method": "revokeKey",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "extensions:setPolicy",
+      "domain": "extensions",
+      "method": "setPolicy",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "extensions:verify",
+      "domain": "extensions",
+      "method": "verify",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "extensions:catalog",
+      "domain": "extensions",
+      "method": "catalog",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "extensions:setRegistry",
+      "domain": "extensions",
+      "method": "setRegistry",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "extensions:installFromCatalog",
+      "domain": "extensions",
+      "method": "installFromCatalog",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "extensions:viewMessage",
+      "domain": "extensions",
+      "method": "viewMessage",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "skills:list",
+      "domain": "skills",
+      "method": "list",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "skills:reload",
+      "domain": "skills",
+      "method": "reload",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "skills:setEnabled",
+      "domain": "skills",
+      "method": "setEnabled",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "skills:remove",
+      "domain": "skills",
+      "method": "remove",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "skills:openDir",
+      "domain": "skills",
+      "method": "openDir",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "skills:import",
+      "domain": "skills",
+      "method": "import",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "mcp:list",
+      "domain": "mcp",
+      "method": "list",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "mcp:add",
+      "domain": "mcp",
+      "method": "add",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "mcp:remove",
+      "domain": "mcp",
+      "method": "remove",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "mcp:connect",
+      "domain": "mcp",
+      "method": "connect",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "mcp:disconnect",
+      "domain": "mcp",
+      "method": "disconnect",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "terminal:profiles",
+      "domain": "terminal",
+      "method": "profiles",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "terminal:list",
+      "domain": "terminal",
+      "method": "list",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "terminal:open",
+      "domain": "terminal",
+      "method": "open",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "terminal:input",
+      "domain": "terminal",
+      "method": "input",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "terminal:run",
+      "domain": "terminal",
+      "method": "run",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "terminal:interrupt",
+      "domain": "terminal",
+      "method": "interrupt",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "terminal:close",
+      "domain": "terminal",
+      "method": "close",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "ask:respond",
+      "domain": "ask",
+      "method": "respond",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "ui:openPopover",
+      "domain": "ui",
+      "method": "openPopover",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "ui:togglePopover",
+      "domain": "ui",
+      "method": "togglePopover",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "ui:closePopover",
+      "domain": "ui",
+      "method": "closePopover",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "ui:popoverAction",
+      "domain": "ui",
+      "method": "popoverAction",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "ui:setContextMenuSuppressed",
+      "domain": "ui",
+      "method": "setContextMenuSuppressed",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "ui:openAgentWindow",
+      "domain": "ui",
+      "method": "openAgentWindow",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "ui:openBrowserWindow",
+      "domain": "ui",
+      "method": "openBrowserWindow",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "ui:closeAgentWindow",
+      "domain": "ui",
+      "method": "closeAgentWindow",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "ui:minimizeAgentWindow",
+      "domain": "ui",
+      "method": "minimizeAgentWindow",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "ui:dragAgentWindow",
+      "domain": "ui",
+      "method": "dragAgentWindow",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "ui:restoreAgentWindow",
+      "domain": "ui",
+      "method": "restoreAgentWindow",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "ui:moveAgentWindow",
+      "domain": "ui",
+      "method": "moveAgentWindow",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "chat:compact",
+      "domain": "chat",
+      "method": "compact",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "loop:list",
+      "domain": "loop",
+      "method": "list",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "loop:setActive",
+      "domain": "loop",
+      "method": "setActive",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "loop:reload",
+      "domain": "loop",
+      "method": "reload",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "loop:get",
+      "domain": "loop",
+      "method": "get",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "loop:save",
+      "domain": "loop",
+      "method": "save",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "loop:delete",
+      "domain": "loop",
+      "method": "delete",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "schedule:list",
+      "domain": "schedule",
+      "method": "list",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "schedule:save",
+      "domain": "schedule",
+      "method": "save",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "schedule:delete",
+      "domain": "schedule",
+      "method": "delete",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "schedule:run",
+      "domain": "schedule",
+      "method": "run",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "bookmarks:list",
+      "domain": "bookmarks",
+      "method": "list",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "bookmarks:add",
+      "domain": "bookmarks",
+      "method": "add",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "bookmarks:remove",
+      "domain": "bookmarks",
+      "method": "remove",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "bookmarks:update",
+      "domain": "bookmarks",
+      "method": "update",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "shortcuts:list",
+      "domain": "shortcuts",
+      "method": "list",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "shortcuts:add",
+      "domain": "shortcuts",
+      "method": "add",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "shortcuts:update",
+      "domain": "shortcuts",
+      "method": "update",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "shortcuts:remove",
+      "domain": "shortcuts",
+      "method": "remove",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "shortcuts:pin",
+      "domain": "shortcuts",
+      "method": "pin",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:savePage",
+      "domain": "browser",
+      "method": "savePage",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "terminal:history",
+      "domain": "terminal",
+      "method": "history",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "terminal:diagnose",
+      "domain": "terminal",
+      "method": "diagnose",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "browser:grants",
+      "domain": "browser",
+      "method": "grants",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "browser:grantSite",
+      "domain": "browser",
+      "method": "grantSite",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "browser:revokeSite",
+      "domain": "browser",
+      "method": "revokeSite",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "soul:state",
+      "domain": "soul",
+      "method": "state",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "engine:status",
+      "domain": "engine",
+      "method": "status",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "kernel:events",
+      "domain": "kernel",
+      "method": "events",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "kernel:view",
+      "domain": "kernel",
+      "method": "view",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "kernel:runLog",
+      "domain": "kernel",
+      "method": "runLog",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "kernel:tree",
+      "domain": "kernel",
+      "method": "tree",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "kernel:branch",
+      "domain": "kernel",
+      "method": "branch",
+      "sensitive": true,
+      "hasRequest": true
+    }
+  ],
+  "events": [
+    "chat:stream:chunk",
+    "chat:stream:reasoning",
+    "chat:stream:tool",
+    "chat:stream:tool_start",
+    "chat:stream:progress",
+    "chat:stream:done",
+    "chat:stream:error",
+    "chat:stream:heartbeat",
+    "chat:running",
+    "chat:steer:applied",
+    "chat:pauseState",
+    "perm:request",
+    "perm:resolved",
+    "browser:tabs",
+    "chat:taskForked",
+    "browser:downloads",
+    "memory:updated",
+    "rules:updated",
+    "extensions:updated",
+    "extensions:viewMessage",
+    "skills:updated",
+    "mcp:updated",
+    "terminal:data",
+    "terminal:exit",
+    "terminal:state",
+    "ask:user",
+    "ask:resolved",
+    "loop:fallback",
+    "loop:changed",
+    "chrome:popoverAction",
+    "chrome:popoverClosed",
+    "chrome:dismissPopovers",
+    "chrome:devToolsPanel",
+    "browser:shortcut",
+    "chrome:agentActivity",
+    "chrome:agentWindowClosed",
+    "chrome:agentWindowIconMode",
+    "chrome:agentWindowTransition",
+    "chrome:applyLayout",
+    "kernel:push",
+    "chat:compacted",
+    "schedule:updated",
+    "ui:compose",
+    "ui:openSettings",
+    "ui:notice",
+    "update:state"
+  ]
+}

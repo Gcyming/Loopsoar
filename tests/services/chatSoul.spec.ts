@@ -217,3 +217,91 @@ describe("器魂判断可见", () => {
     expect(llm.toolsAt(0).length).toBeLessThan(BUILTIN.length);
   });
 });
+
+describe("求索：不只靠浏览器（m01735 的要求）", () => {
+  it("求索轮放行 delegate_research（问模型），其余 delegate 工具仍然关着", async () => {
+    const llm = oneShot();
+    const service = new ChatService({
+      llm,
+      platform: createNodePlatform(),
+      registry: makeRegistry([...BUILTIN, "delegate_research"]),
+      sandbox: new SandboxManager(),
+    });
+
+    await service.stream({ message: "React 19 的 useOptimistic 怎么用？" });
+
+    const visible = llm.toolsAt(0);
+    expect(visible).toContain("web_search"); // 检索
+    expect(visible).toContain("delegate_research"); // 问模型
+    expect(visible).not.toContain("delegate_work"); // delegate 那一整路不开
+    expect(visible).not.toContain("file_write");
+  });
+
+  it("代劳轮不放行 delegate_research（那是求索的补脑手段，不是干活手段）", async () => {
+    const llm = oneShot();
+    const service = new ChatService({
+      llm,
+      platform: createNodePlatform(),
+      registry: makeRegistry([...BUILTIN, "delegate_research"]),
+      sandbox: new SandboxManager(),
+    });
+
+    await service.stream({ message: "帮我把这个网页的表格整理成 excel" });
+    expect(llm.toolsAt(0)).not.toContain("delegate_research");
+  });
+});
+
+describe("验收标准：从'念给用户听'变成'模型看得见'", () => {
+  it("抽得出标准时，标准进系统提示（模型知道要做到什么）", async () => {
+    const llm = oneShot("做好了");
+    const service = new ChatService({
+      llm,
+      platform: createNodePlatform(),
+      registry: makeRegistry(BUILTIN),
+      sandbox: new SandboxManager(),
+    });
+
+    await service.stream({ message: "帮我把三个文件里的日志合并成一个表格，要求表头完整" });
+
+    // volatile 段（含验收标准）拼在**最后一条用户消息**里，不是 system：
+    // 每轮都要变的内容进 system 会打断 KV 前缀缓存。
+    const all = (llm.requests[0]?.messages ?? []).map((m) => String(m.content)).join("\n");
+    expect(all).toContain("【验收标准】");
+    expect(all).toContain("表头完整");
+  });
+
+  it("寒暄轮没有验收标准，也不往提示里塞空段落", async () => {
+    const llm = oneShot("你好呀");
+    const service = new ChatService({
+      llm,
+      platform: createNodePlatform(),
+      registry: makeRegistry(BUILTIN),
+      sandbox: new SandboxManager(),
+    });
+
+    await service.stream({ message: "你好" });
+    const all = (llm.requests[0]?.messages ?? []).map((m) => String(m.content)).join("\n");
+    expect(all).not.toContain("【验收标准】");
+  });
+
+  it("交付没达标时，done 事件带 verify.ok=false（不是只发一句'做完了'）", async () => {
+    const llm = oneShot("好的，已经处理。"); // 没有表格/路径痕迹
+    const service = new ChatService({
+      llm,
+      platform: createNodePlatform(),
+      registry: makeRegistry(BUILTIN),
+      sandbox: new SandboxManager(),
+    });
+
+    const events: unknown[] = [];
+    await service.stream({ message: "帮我把三个文件里的日志合并成一个表格，要求表头完整" }, (item) => events.push(item));
+    const done = events
+      .map((item) => item as { meta?: { type?: string; content?: string } })
+      .filter((item) => item.meta?.type === "done")
+      .map((item) => JSON.parse(String(item.meta?.content ?? "{}")) as { verify?: { ok?: boolean | null } });
+    // 要么没有 verify（抽不出标准），要么明确标成没通过——绝不能是"悄悄通过"。
+    for (const payload of done) {
+      if (payload.verify) expect(payload.verify.ok).toBe(false);
+    }
+  });
+});

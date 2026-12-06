@@ -77,6 +77,10 @@ import { registerPageSaveDomain } from "./domains/pageSave.js";
 import { registerMemoryDomain } from "./domains/memory.js";
 import { registerRuleLearningDomain } from "./domains/ruleLearning.js";
 import { RuleCandidateStore } from "./ruleCandidates.js";
+import { installSoulSignalsFrom, readSoulSignals } from "./soulSignals.js";
+import { soulGapsWiring } from "./soulGapsStore.js";
+import { praxisCardsStore } from "./praxisCards.js";
+import { praxisWiring } from "./soulLedger.js";
 import { RuleStatsStore } from "./ruleStats.js";
 import { RuleHistoryStore } from "./ruleHistory.js";
 import { ToolEvidence } from "./toolEvidence.js";
@@ -106,6 +110,9 @@ import { registerPlanTools } from "./planTools.js";
 import { registerFileTools } from "./fileTools.js";
 import { closeTurn, createRunStores } from "./runStores.js";
 import { registerTraceTools } from "./traceTools.js";
+import { registerSoulToolsFor } from "./soulToolsRuntime.js";
+import { registerSoulDomain } from "./domains/soul.js";
+import { installEngineDomain } from "./domains/engine.js";
 import { BackgroundTaskManager, registerBackgroundTerminalTools } from "./backgroundTasks.js";
 import { registerDocumentTools } from "./documentTools.js";
 import { registerPdfTools } from "./pdfTools.js";
@@ -346,7 +353,7 @@ app.whenReady().then(async () => {
   const {
     platform, registry, sandbox, secrets, providers, buildLlmFromActive, memory, askBus, loopRuntime,
     sessions, workspaces, worktreesRoot, bookmarks, shortcuts, resolveSessionRoot, terminals, extensions,
-    skills, subagentTasks, mcp, agents, defaultAgent, kernel, runLog, spills, trees, browserGrants,
+    skills, subagentTasks, mcp, agents, defaultAgent, kernel, runLog, spills, trees, browserGrants, soulLedger, soulGaps,
   } = core;
   // 扩展富 UI（沙箱 iframe）：协议处理器只读扩展目录，CSP/realpath 在处理器内校验。
   protocol.handle(EXTENSION_UI_SCHEME, makeExtensionProtocolHandler(extensions));
@@ -399,11 +406,7 @@ app.whenReady().then(async () => {
     // 偏好保存 → 应用工作区根 / 记忆库位置
     onPreferencesSaved: (prefs: { workspaceRoot?: string; memoryStorePath?: string }) => {
       const nextRoot = prefs.workspaceRoot?.trim() || process.cwd();
-      if (nextRoot !== workspaceRoot) {
-        workspaceRoot = nextRoot;
-        settingsDeps.workspaceRoot = nextRoot;
-        sandbox.setWorkspaceRoot(nextRoot);
-      }
+      if (nextRoot !== workspaceRoot) { workspaceRoot = nextRoot; settingsDeps.workspaceRoot = nextRoot; sandbox.setWorkspaceRoot(nextRoot); }
       const nextMemory = prefs.memoryStorePath?.trim() || path.join(dirs.dataDir, "memory", "memory.json");
       if (nextMemory !== memory.filePath) void memory.relocate(nextMemory);
     },
@@ -445,6 +448,10 @@ app.whenReady().then(async () => {
     loopDebug: process.env.LOOPSOAR_LOOP_DEBUG ? (event, detail) => console.log("[LOOP]", event, detail ?? "") : undefined, // 环境读取留在壳层
     // Agent-Loop 可插拔：统一经 LoopRegistry 运行（内置 loop 失败自动回退安全模式）
     runLoop: (input) => loopRuntime.run(input),
+    soulEnabled: () => loadPreferences(dirs.configDir).soulEnabled !== false, // 总开关：关了就不收窄工具面、不提建议
+    getSoulSignals: readSoulSignals, // 器魂建议：只读积压，不替 Agent 做事
+    ...praxisWiring(soulLedger, () => praxisCardsStore(dirs.dataDir).read()), // 外生卡：落盘 + 12h 过期
+    ...soulGapsWiring(soulGaps), // 求索闭环：查不到就攒着，查到就关掉
     agent: defaultAgent ? { name: defaultAgent.name, role: defaultAgent.role } : undefined,
     toolAllowlist: defaultAgent?.toolAllowlist,
     readImageAttachment: (filePath: string) => {
@@ -471,17 +478,11 @@ app.whenReady().then(async () => {
             workspaceRoot: resolveSessionRoot(sessionId),
           })
         : null;
-      if (decision) {
-        ruleStats.record({ text: decision.rule, toolName, target });
-        return decision;
-      }
+      if (decision) { ruleStats.record({ text: decision.rule, toolName, target }); return decision; }
       if (kind === "terminal" && commandGuards.length > 0) {
         const command = typeof args.command === "string" ? args.command : typeof args.cmd === "string" ? args.cmd : "";
         const commandDecision = checkCommandGuards(commandGuards, command);
-        if (commandDecision) {
-          ruleStats.record({ text: commandDecision.rule, toolName, target: command });
-          return commandDecision;
-        }
+        if (commandDecision) { ruleStats.record({ text: commandDecision.rule, toolName, target: command }); return commandDecision; }
       }
       return null;
     },
@@ -498,9 +499,7 @@ app.whenReady().then(async () => {
       void toolEvidence
         .observe({ ...event, ...(workspaceId ? { workspaceId } : {}) })
         .then((result) => {
-          if (result.lesson) {
-            pushToRenderer("memory:updated", { action: "tool-lesson", added: 1, total: memory.stats().total });
-          }
+          if (result.lesson) pushToRenderer("memory:updated", { action: "tool-lesson", added: 1, total: memory.stats().total });
         })
         .catch(() => {});
     },
@@ -527,11 +526,8 @@ app.whenReady().then(async () => {
         },
         skills,
       );
-      if (candidate) {
-        autoSkillLastAt.set(key, now);
-        // 设置页监听 skills:updated，自动候选无需重开设置即可出现
-        pushToRenderer("skills:updated", { action: "auto-candidate", id: candidate.id });
-      }
+      // 设置页监听 skills:updated：自动候选无需重开设置即可出现。
+      if (candidate) { autoSkillLastAt.set(key, now); pushToRenderer("skills:updated", { action: "auto-candidate", id: candidate.id }); }
     },
     // 扩展声明式指令：仅启用扩展，注入 volatile 段；不提供工具/代码执行
     getExtensionPrompt: () => extensions.instructionsPrompt(),
@@ -598,9 +594,7 @@ app.whenReady().then(async () => {
   // 浏览器宿主：会话级标签组，WebContentsView 懒创建 + 布局对齐；初始会话取最近一次使用。
   let initialSessionId = sessions.currentId() ?? sessions.newSession().sessionId;
   // 启动即把当前会话补绑活动工作区（旧会话/首启会话都落进"文件夹"）
-  if (!sessions.get(initialSessionId)?.workspaceId && workspaces.activeId()) {
-    sessions.setWorkspaceId(initialSessionId, workspaces.activeId());
-  }
+  if (!sessions.get(initialSessionId)?.workspaceId && workspaces.activeId()) sessions.setWorkspaceId(initialSessionId, workspaces.activeId());
   const tabSaveTimers = new Map<string, NodeJS.Timeout>();
   /** 用户标签 + 任务快照统一落盘（旧 browser-user-tabs.json 仅作迁移读取）。 */
   const browserStates = new BrowserStateStore(path.join(dirs.dataDir, "browser-state.json"));
@@ -625,10 +619,7 @@ app.whenReady().then(async () => {
       sessionId,
       setTimeout(() => {
         tabSaveTimers.delete(sessionId);
-        if (sessionId === USER_TABS_SESSION) {
-          browserStates.set(USER_TABS_SESSION, state);
-          return;
-        }
+        if (sessionId === USER_TABS_SESSION) { browserStates.set(USER_TABS_SESSION, state); return; }
         // 任务会话把页面关光（或只剩用户页）时，保留上一次的任务页快照：
         // 用户重新打开这个会话时，折叠工作区还能按原样回来（关页 ≠ 结束任务）。
         if (sessions.isTask(sessionId) && !state.tabs.some((tab) => tab.agentBound === true)) {
@@ -746,9 +737,7 @@ app.whenReady().then(async () => {
         lastViewRect = rect;
         syncPointerArea();
         // 页面加载完成/切到前台时，若这一轮还在跑，把常驻光标补上（克隆页往往晚于轮次开始才可见）。
-        if (rect && browserHost && agentTurnSessions.has(browserHost.currentSessionId())) {
-          holdPointerForAgent(browserHost.currentSessionId());
-        }
+        if (rect && browserHost && agentTurnSessions.has(browserHost.currentSessionId())) holdPointerForAgent(browserHost.currentSessionId());
       },
       // 广告/追踪拦截开关跟随偏好（默认开；设置里改动即时生效）
       isAdBlockEnabled: () => loadPreferences(dirs.configDir).adBlockEnabled ?? true,
@@ -772,9 +761,7 @@ app.whenReady().then(async () => {
   let bootUserState: PersistedBrowserState | null = null;
   try {
     bootUserState = browserStates.get(USER_TABS_SESSION);
-    if (!bootUserState && fs.existsSync(legacyUserTabsFile)) {
-      bootUserState = sanitizeBrowserState(JSON.parse(fs.readFileSync(legacyUserTabsFile, "utf8")));
-    }
+    if (!bootUserState && fs.existsSync(legacyUserTabsFile)) bootUserState = sanitizeBrowserState(JSON.parse(fs.readFileSync(legacyUserTabsFile, "utf8")));
   } catch {
     // 文件损坏：当作没有用户标签
   }
@@ -876,6 +863,9 @@ app.whenReady().then(async () => {
   registerPlanTools(registry);
   registerFileTools(registry, resolveSessionRoot, stores.checkpoints);
   registerTraceTools(registry, stores.traces);
+  registerSoulDomain({ ...deps, soulLedger }); // 小芽账本通道
+
+  registerSoulToolsFor({ registry, platform, resolveSessionRoot, ledger: soulLedger, executeInActiveTab: (c) => browserHost?.executeInActiveTab(c) ?? Promise.resolve(null) }); // praxis_check
   registerDocumentTools(registry);
   registerPdfTools(registry);
   registerOfficeTools(registry);
@@ -929,6 +919,9 @@ app.whenReady().then(async () => {
   registerAgentsDomain({ ...deps, agents });
   registerSettingsDomain(settingsDeps);
   const ruleCandidates = new RuleCandidateStore(path.join(dirs.dataDir, "rules", "candidates.json"));
+  installSoulSignalsFrom({ rules: ruleCandidates, skills, memory, gaps: soulGaps }); // 建议信号源（store 晚于 ChatService）
+  // 引擎总览：机器现状 + 小芽摘要（同一时刻采样；读不到就当没有）。
+  installEngineDomain({ ...deps, kernel, loopRuntime, registry, sessions, runLog, spills, soulLedger, soulGaps, memory, skills, providers, rules: ruleCandidates, dataDir: dirs.dataDir, soulSignals: readSoulSignals, version: APP_VERSION, hasKey: (id) => secrets.has(id), startElapsed: () => bootTrace.elapsed() });
   registerRuleLearningDomain({
     ...deps,
     dataDir: dirs.dataDir,
@@ -983,10 +976,7 @@ app.whenReady().then(async () => {
       taskForks.onTurnSettledStart(sessionId);
       agentTurnSessions.delete(sessionId);
       browserControls.release(sessionId);
-      if (pointerHeldSession === sessionId) {
-        pointerHeldSession = null;
-        agentPointer?.hold(false);
-      }
+      if (pointerHeldSession === sessionId) { pointerHeldSession = null; agentPointer?.hold(false); }
       // 首次动作的任务化延迟到回合结束：这时 append 刚把本轮回复写进原会话，
       // 分支能完整带上「Agent 控制发生时的会话阶段」，原会话则恢复为普通讨论。
       // 分支点、过户、落盘、状态搬运全部由 TaskForkCoordinator 负责（见 taskForks.ts）。
@@ -995,10 +985,8 @@ app.whenReady().then(async () => {
     // 会话即浏览器"文件夹"：切会话 = 切左侧标签组；先由 host 保存旧会话状态，再恢复目标会话
     onSessionOpened: async (sessionId, requestedWorkspaceId) => {
       // 用户切走正在操作的会话：覆盖层光标不该停在新会话的网页上（Agent 仍在后台跑）。
-      if (pointerHeldSession && pointerHeldSession !== sessionId) {
-        pointerHeldSession = null;
-        agentPointer?.hold(false);
-      }
+      // 换会话时松开指针：否则旧会话的光标会跟着新会话一起动。
+      if (pointerHeldSession && pointerHeldSession !== sessionId) { pointerHeldSession = null; agentPointer?.hold(false); }
       const sessionData = sessions.get(sessionId);
       if (requestedWorkspaceId === undefined) {
         // 旧会话补绑工作区：首次打开时归属当前活动工作区
@@ -1062,8 +1050,7 @@ app.whenReady().then(async () => {
       browserStates.delete(sessionId);
       if (!browserHost) return;
       await browserHost.deleteSession(sessionId).catch(() => undefined);
-      if (nextSessionId) {
-        // 同样只恢复任务会话的页面；普通会话只切会话，不拖出网页。
+      if (nextSessionId) { // 只恢复任务会话的页面；普通会话只切会话，不拖出网页。
         const nextSaved = browserStates.get(nextSessionId) ?? sessions.getBrowserState(nextSessionId) ?? undefined;
         const nextTask = sessions.isTask(nextSessionId) || nextSaved?.tabs.some((tab) => tab.agentBound === true) ? nextSaved : undefined;
         await browserHost.switchSession(nextSessionId, nextTask).catch(() => undefined);
@@ -1326,9 +1313,7 @@ app.whenReady().then(async () => {
     // backfill 只补缺失 URL（visitedAt=启动时刻、visitCount=1）；已存在条目不改计数/排序，只按需补标题。
     if (bootBrowserState && bootBrowserState.tabs.length > 0) {
       const backfill = browserHistory.backfill(bootBrowserState.tabs);
-      if (backfill.added > 0 || backfill.merged > 0 || backfill.skipped > 0) {
-        console.log(`[Loopsoar] 浏览器历史补记 ${JSON.stringify(backfill)}`);
-      }
+      if (backfill.added + backfill.merged + backfill.skipped > 0) console.log(`[Loopsoar] 浏览器历史补记 ${JSON.stringify(backfill)}`);
     }
     // 自动连接启用的 MCP（失败不阻断启动；UI 里可重试）
     for (const srv of mcp.list()) {

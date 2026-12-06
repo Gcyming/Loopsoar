@@ -6,7 +6,7 @@
 import type { LlmClient } from "loopsoar-core/llm";
 import type { EngineKernel, KernelSession } from "loopsoar-core/engine";
 import { ApprovalBroker, type PendingApproval } from "loopsoar-core/approval";
-import { applyCompaction, diffToolSurface, planCompaction, toolSurfaceNote } from "loopsoar-core/engine";
+import { diffToolSurface, toolSurfaceNote } from "loopsoar-core/engine";
 import type { LoopsoarPlatform } from "loopsoar-core/platform";
 import { buildSystemSegments, assertStableUnchanged } from "loopsoar-core/session";
 import { canUseTool } from "loopsoar-core/agent";
@@ -37,7 +37,11 @@ import {
   blockedBySoul,
   decide as decideSoul,
   explain as explainSoul,
+  shortExplain as shortExplainSoul,
+  decideAdvice as decideSoulAdvice,
+  verify as verifySoul,
   planQueries,
+  questEntryTerms,
   praxisDirective,
   questDirective,
   runPraxis,
@@ -49,6 +53,8 @@ import type {
   SoulDecision,
   SoulGaps,
 } from "loopsoar-core/soul";
+import { createSoulReview, reportQuestOutcome } from "./soulReview.js";
+import { assembleTurn } from "./turnAssembly.js";
 import { StreamChunkBatcher } from "./events.js";
 import type { ChunkBatch, ChunkItem } from "./events.js";
 
@@ -187,6 +193,8 @@ export interface ChatServiceOptions {
   agent?: ChatAgent;
   /** 权限确认超时（默认 300s，超时按拒绝）。 */
   permTimeoutMs?: number;
+  /** 投票端（默认 ["ui"]）；移动端传 ["ui","mobile"]，任一端可结算，超时仍拒绝。 */
+  permVoters?: readonly string[];
   /**
    * 敏感步骤（登录 / 支付 / 不可撤销操作）是否**写死确认**：默认 true。
    * 为什么是「写死」：类别策略（设置·权限）是长期授权，这类动作一旦误触发不可撤销，
@@ -223,6 +231,18 @@ export interface ChatServiceOptions {
    * services 不碰 IO。没注入时求索指令退化为"这一轮是补知识缺口"的通用版，仍可用。
    */
   getSoulGaps?: () => SoulGaps;
+  /** 器魂建议的信号源（规则候选积压 / 记忆重复 / 技能候选…）；不注入则永远不提。 */
+  getSoulSignals?: () => import("loopsoar-core/soul").AdviceSignals;
+  /**
+   * 求索闭环的回写口：这一轮查过哪些词、结果如何。
+   *
+   * answered = 带上了可核验来源（关闭缺口）；not-found = 诚实地说没查到（累积）；rejected = 来源不够格（累积）。
+   * 不注入就永远不累积缺口——求索会退化成每轮都问同一个问题。
+   */
+  onSoulQuestOutcome?: (input: {
+    terms: string[];
+    outcome: "answered" | "not-found" | "rejected";
+  }) => void;
   /**
    * 器魂的**外生场景卡**：宿主从外部观测拿到的「观测 → 应当结果」，加上她提的候选规则。
    *
@@ -311,18 +331,13 @@ type LoopRunStatus = ToolLoopOutcome["status"];
  * 为什么挂起：confirm 语义就是「等用户点」；超时按 deny 是 fail-closed 的必然选择。
  */
 export class PermRequestBus {
-  /**
-   * 实现委托给内核的 ApprovalBroker（多端一次结算 + eventId 幂等 + pass 语义）。
-   * 为什么保留这个类：上层（ChatService / domains/chat）已有稳定 API 与超时语义，
-   * 一次性替换会扩散改动面；这里是「单端 UI」的特化（投票端只有 ui）。
-   * 演进而非重写：移动端接入时把它换成 `{ voters: ["ui", "mobile"] }` 的 broker 即可。
-   */
+  /** 委托内核 ApprovalBroker（多端一次结算 + 幂等 + pass 语义）；投票端由构造参数给出。 */
   private readonly broker: ApprovalBroker;
 
-  constructor(timeoutMs = 300_000, onSettled?: (requestId: string) => void) {
+  constructor(timeoutMs = 300_000, onSettled?: (requestId: string) => void, voters: readonly string[] = ["ui"]) {
     this.broker = new ApprovalBroker({
       timeoutMs,
-      voters: ["ui"],
+      voters: voters.length > 0 ? voters : ["ui"],
       ...(onSettled ? { onSettled: (outcome) => onSettled(outcome.eventId) } : {}),
     });
   }
@@ -345,8 +360,8 @@ export class PermRequestBus {
   }
 
   /** 结算某请求（由 shell 的 perm:respond 调用）。已结算/未知一律 false（幂等）。 */
-  resolve(requestId: string, choice: "allow-once" | "allow-session" | "deny", customReason?: string): boolean {
-    return this.broker.respond(requestId, "ui", choice, customReason);
+  resolve(requestId: string, choice: "allow-once" | "allow-session" | "deny", customReason?: string, voter = "ui"): boolean {
+    return this.broker.respond(requestId, voter, choice, customReason);
   }
 
   /** 清理全部挂起请求（会话终止/应用退出）。 */
@@ -618,14 +633,16 @@ export class ChatService {
   private stableSegments = new Map<string, { key: string; stable: string }>();
 
   constructor(private opts: ChatServiceOptions = {}) {
-    this.permBus = new PermRequestBus(opts.permTimeoutMs ?? 300_000, (requestId) =>
-      this.opts.onPermissionResolved?.(requestId),
+    this.permBus = new PermRequestBus(
+      opts.permTimeoutMs ?? 300_000,
+      (requestId) => this.opts.onPermissionResolved?.(requestId),
+      opts.permVoters,
     );
   }
 
-  /** 供 shell 的 perm:respond 调用。 */
-  resolvePermission(requestId: string, choice: "allow-once" | "allow-session" | "deny", customReason?: string): boolean {
-    return this.permBus.resolve(requestId, choice, customReason);
+  /** 供 shell 的 perm:respond 与移动端 WS 调用（voter 缺省 "ui"）。 */
+  resolvePermission(requestId: string, choice: "allow-once" | "allow-session" | "deny", customReason?: string, voter = "ui"): boolean {
+    return this.permBus.resolve(requestId, choice, customReason, voter);
   }
 
   /** 停止某会话的进行中流（abort 后工具轮以 aborted 收束）。 */
@@ -880,6 +897,8 @@ export class ChatService {
     let soulDecision: SoulDecision | null = null;
     let soulBlocked: Set<string> | null = null;
     let soulQuestText = "";
+    /** 这一轮求索实际涉及的词（收尾时回写缺口账本用）。 */
+    let soulQuestTerms: string[] = [];
     let soulPraxisText = "";
     if (this.opts.soulEnabled?.() !== false) {
       try {
@@ -888,6 +907,8 @@ export class ChatService {
         if (shouldQuest(soulDecision, false)) {
           const qs = planQueries(this.opts.getSoulGaps?.() ?? {}, 4);
           soulQuestText = questDirective(qs);
+          // 记下这一轮要查什么（含账本为空时用本轮问题自举，否则闭环永远不启动）。
+          soulQuestTerms = questEntryTerms(qs.map((query) => query.term), input.message);
         }
         // 代码实践：宿主注入了外生场景卡时，让**解释器**判，不由她的叙述判。
         // 这一段优先于求索：卡是外部观测，比"去查一查"更接近世界。
@@ -926,8 +947,13 @@ export class ChatService {
           this.opts.loopDebug?.("soul-praxis-error", err instanceof Error ? err.message : String(err));
         }
         emit("progress", {
-          note: explainSoul(soulDecision),
+          // 气泡里只放一行短标签（「寒暄 · 不改动工具面」）；完整判断留在 soulExplain（日志/悬停）。
+          note: shortExplainSoul(soulDecision),
+          soulExplain: explainSoul(soulDecision),
           soul: {
+            // 没改动工具面的判断（寒暄/自省）属于审计信息，聊天界面不必播报；
+            // 事件日志已经完整记录（kernel progress），想看随时能查。
+            quiet: soulDecision.stages.length === 0,
             mode: soulDecision.mode,
             stages: soulDecision.stages,
             blocked: soulBlocked ? soulBlocked.size : 0,
@@ -951,12 +977,26 @@ export class ChatService {
 
     // 当前墙钟时间放 volatile 段（每轮刷新、不进 stable 前缀，不破坏 KV 缓存）
     const requestNow = Date.now();
+    /**
+     * 验收标准进 volatile。
+     *
+     * 为什么必须注入：以前 acceptance 只被发到 UI 当说明，**模型根本看不见**——
+     * 于是"验收标准"只是念给用户听的一句话，起不到任何约束作用。
+     * 放进 volatile（不是 stable）是因为它每轮随用户话变化，进 stable 会打断 KV 前缀缓存。
+     */
+    const soulAcceptanceText = soulDecision?.acceptance
+      ? [
+          "【验收标准】这一轮交付必须满足下面这几条（收束前我会据此核对；做不到就直说哪条没做到，不要含糊）：",
+          soulDecision.acceptance,
+        ].join("\n")
+      : "";
     const volatileContent = [
       currentWallClockLine(requestNow),
       segments.volatile,
       memoryText,
       skillText,
       extensionText,
+      soulAcceptanceText,
       soulPraxisText,
       soulQuestText,
     ]
@@ -980,50 +1020,40 @@ export class ChatService {
     const targetRatio = Math.max(0.35, compressRatio - 0.2);
     // 回合前压缩：Pi 语义的双阈值（reserve 给输出、keepRecent 保近期）+ 只在消息边界切 + 思考不进纪要。
     // 为什么不再按「字符预算」：字符口径对中文会低估 ~3.5 倍，压缩迟迟不触发直到上游 400。
-    const reserveTokens = Math.max(1_000, Math.floor(contextWindow * (1 - compressRatio)));
-    const keepRecentTokens = Math.max(2_000, Math.floor(contextWindow * Math.max(0.05, compressRatio - targetRatio)));
-    const compactionPlan = planCompaction(rawHistory, {
-      contextWindowTokens: contextWindow,
-      reserveTokens,
-      keepRecentTokens,
-      minKeepRecent: 6,
-    });
-    let compactedHistory = rawHistory;
-    if (compactionPlan.needed) {
-      const applied = applyCompaction(rawHistory, compactionPlan, { summaryItemChars: 240, toolResultChars: 2_000 });
-      compactedHistory = applied.messages as typeof rawHistory;
-      emit("progress", {
-        note: applied.summary || `上下文压缩：${compactionPlan.usedTokens} → ${compactionPlan.keptTokens} tokens`,
-        compressed: true,
-        dropped: applied.dropped,
-        beforeTokens: compactionPlan.usedTokens,
-        afterTokens: compactionPlan.keptTokens,
-      });
-      // 近期消息本身就超预留量（cut=0）：压缩无从下手，必须明说，
-      // 而不是让上游静默截断提示词、用户以为模型「忘事」（m02515：所有截断都要可见）。
-      if (compactionPlan.cut === 0) {
-        emit("progress", {
-          note: `近期消息自身已超出上下文预算（${compactionPlan.usedTokens} tokens / 窗口 ${contextWindow}），无法再压缩；建议 /compact 或新建会话`,
-          contextOverBudget: true,
-        });
-      }
-    }
+    // reserve/keepRecent 的实际换算在 turnAssembly 里（与 loop 内压缩同一套口径）。
     const userText = `${withWallClockPrefix(input.message, requestNow)}\n\n${volatileContent}`;
     const attachment = imageAttachmentParts(input.message, this.opts.readImageAttachment);
     // 图片附件失败不能静默：明确告诉用户「哪张图没发出去、为什么」，否则会以为模型看图答错。
     for (const skipped of attachment.skipped) {
       emit("progress", { note: `图片附件未发送（${skipped.reason}）：${skipped.path}` });
     }
-    const messages = [
-      { role: "system" as const, content: stableContent },
-      ...compactedHistory,
-      {
-        role: "user" as const,
-        content: attachment.parts.length > 0
-          ? [{ type: "text" as const, text: userText }, ...attachment.parts]
-          : userText,
+    const turn = assembleTurn({ // 装配与压缩见 turnAssembly（纯拼接不该长在 stream 里）
+      stableContent,
+      history: rawHistory,
+      userText,
+      attachment: { parts: attachment.parts },
+      contextWindow,
+      compressRatio,
+      targetRatio,
+      onCompact: (info) => {
+        emit("progress", {
+          note: info.summary || `上下文压缩：${info.beforeTokens} → ${info.afterTokens} tokens`,
+          compressed: true,
+          dropped: info.dropped,
+          beforeTokens: info.beforeTokens,
+          afterTokens: info.afterTokens,
+        });
+        // 近期消息本身就超预留量（cut=0）：压缩无从下手，必须明说，
+        // 而不是让上游静默截断提示词、用户以为模型「忘事」（m02515：所有截断都要可见）。
+        if (info.unstoppable) {
+          emit("progress", {
+            note: `近期消息自身已超出上下文预算（${info.beforeTokens} tokens / 窗口 ${contextWindow}），无法再压缩；建议 /compact 或新建会话`,
+            contextOverBudget: true,
+          });
+        }
       },
-    ];
+    });
+    const messages = turn.messages;
 
     const controller = new AbortController();
     // signal 只接受真正的 AbortSignal（来自子代理超时）；IPC 传入的普通对象直接忽略，
@@ -1065,6 +1095,9 @@ export class ChatService {
     let finalText = "";
     let usage = { rounds: 0, toolCalls: 0, totalTokens: 0, wallClockMs: 0 };
     let claims: ClaimFinding[] = [];
+    /** 器魂核验快照（验收 / 来源）；缺席表示这一轮没什么可核。 */
+    /** 器魂验收结果（null = 这一轮没有可核的标准，或不是代劳轮）。 */
+    let soulVerify: ReturnType<typeof verifySoul> | null = null;
 
     try {
       // 白名单收窄模型可见面：undefined=全部工具，否则只广播名单内的工具（P0-1）
@@ -1115,29 +1148,46 @@ export class ChatService {
       // 每轮声称核验：可疑声称（「已保存/已生成…」但文件不存在）且整段没用过工具 → ok=false，
       // tool_loop 会注入强制工具轮逼模型实际核实。为什么用 usedAnyTool 门控：已经用过工具说明
       // 模型有动手能力，避免对「工具执行后自然语言总结」的误伤（存在性仍由最终核验兜底）。
-      const verifyRound = platform
-        ? async (info: { round: number; finalText: string; usedAnyTool: boolean }): Promise<{ ok: boolean; note?: string }> => {
-            try {
-              const findings = await auditClaims(info.finalText, (p) => platform.fs.exists(p));
-              const suspicious = findings.filter(
-                (f) => f.verified && !f.exists && f.reason !== "跳过 URL/域名残片",
-              );
-              if (suspicious.length === 0 || info.usedAnyTool) return { ok: true };
-              const paths = suspicious
-                .slice(0, 3)
-                .map((f) => f.path)
-                .join("、");
-              return { ok: false, note: `第 ${info.round} 轮声称的文件不存在：${paths}` };
-            } catch (err) {
-              emit("progress", {
-                note: `声称核验异常（本轮已跳过）：${err instanceof Error ? err.message : String(err)}`,
-              });
-              return { ok: true };
+      // 三层核验（交付验收 / 来源核验 / 声称核验）的顺序与边界见 soulReview.ts。
+      const soulReview = createSoulReview({
+        decision: soulDecision,
+        hasPlatform: Boolean(platform),
+        onError: (note) => emit("progress", { note }),
+      });
+      const platformRef = platform;
+      const verifyRound =
+        soulReview && (soulReview.needed || platformRef)
+          ? async (info: { round: number; finalText: string; usedAnyTool: boolean }): Promise<{ ok: boolean; note?: string }> => {
+              const soulVerdict = soulReview.check(info);
+              if (soulVerdict) return soulVerdict;
+              if (!platformRef) return { ok: true };
+              try {
+                const findings = await auditClaims(info.finalText, (p) => platformRef.fs.exists(p));
+                const suspicious = findings.filter((f) => f.verified && !f.exists && f.reason !== "跳过 URL/域名残片");
+                if (suspicious.length === 0 || info.usedAnyTool) return { ok: true };
+                const paths = suspicious.slice(0, 3).map((f) => f.path).join("、");
+                return { ok: false, note: `第 ${info.round} 轮声称的文件不存在：${paths}` };
+              } catch (err) {
+                emit("progress", {
+                  note: `声称核验异常（本轮已跳过）：${err instanceof Error ? err.message : String(err)}`,
+                });
+                return { ok: true };
+              }
             }
-          }
-        : undefined;
+          : undefined;
 
       const loopInput = {
+        // 器魂建议：拿到此刻的真实积压才说，拿不到就什么都不说（默认空）。
+        ...(this.opts.getSoulSignals && this.opts.soulEnabled?.() !== false // 总开关同样管建议：关了还提醒等于开关是假的
+          ? {
+              // 循环实测的上下文比例优先于壳层估计：它才是真实用量。
+              advice: ({ contextRatio }: { contextRatio?: number }) =>
+                decideSoulAdvice({
+                  ...this.opts.getSoulSignals!(),
+                  ...(contextRatio !== undefined ? { contextRatio } : {}),
+                }),
+            }
+          : {}),
         llm,
         tools: () => toolList,
         executeTool: soulGatedExecutor,
@@ -1243,6 +1293,10 @@ export class ChatService {
           emit("progress", { note: `声称核验异常（已跳过）：${err instanceof Error ? err.message : String(err)}` });
         }
       }
+      // 器魂验收的最终快照：即使强制修正轮已用完，也要把「哪几条没过、依据是什么」交给 UI，
+      // 否则用户只看到一句"做完了"，不知道其实没达标。
+      // 最终快照：强制修正轮用完后仍不合规时也要让用户看见（不能只显示"做完了"）。
+      if (soulReview && finalText && outcome !== "aborted") soulVerify = soulReview.snapshot(finalText);
     } catch (err) {
       // 中止引发的中断（例如收尾阶段被 abort 打断的 IO）也按 aborted 收束，不当成编排异常
       if (controller.signal.aborted) {
@@ -1268,8 +1322,16 @@ export class ChatService {
       // 先把已缓冲的增量全部推出，再推 done：否则 UI 会先收到 done、随后才收到迟到 chunk
       //（那条 chunk 会在 activeId 已清空后新建一条幽灵消息）。
       batcher.flushNow();
-      emit("done", { status: outcome, reason, finalText, usage, claims });
+      emit("done", { status: outcome, reason, finalText, usage, claims, ...(soulVerify ? { verify: soulVerify } : {}) });
       batcher.close();
+      // 求索闭环：查到的关掉、没查到的攒着（否则每轮都在问同一件事）。
+      reportQuestOutcome({
+        terms: soulQuestTerms,
+        ok: soulVerify?.ok,
+        outcome,
+        ...(this.opts.onSoulQuestOutcome ? { onOutcome: this.opts.onSoulQuestOutcome } : {}),
+        onError: (message) => this.opts.loopDebug?.("soul-quest-outcome", message),
+      });
     }
 
     const result: ChatStreamResult = { status: outcome, reason, finalText, usage, chunks, claims };

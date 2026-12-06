@@ -36,6 +36,34 @@ export interface ChatMessage {
   compressStats?: { dropped: number; beforeChars: number; afterChars: number };
   /** 交错时间线（思考 / 穿插正文 / 工具 / 规划 / 播报 / 引导）。 */
   timeline?: TimelineStep[];
+  /** 展开后的完整说明（细提示行的 tooltip；正文仍是短句）。 */
+  hint?: string;
+  /** 器魂验收结果（只有代劳轮且抽得出标准才有）。ok=false 表示交付没达标。 */
+  verify?: VerifySummary;
+}
+
+/** 验收快照（与 core/soul/verify 的 SoulVerifyOutcome 同构，UI 只读展示）。 */
+export interface VerifySummary {
+  ok: boolean | null;
+  checks: { check: string; ok: boolean; evidence: string }[];
+  note: string;
+}
+
+/** 校验来自主进程的验收快照（IPC 内容不可信：旧版本可能没有、可能被截断）。 */
+export function normalizeVerify(raw: unknown): VerifySummary | null {
+  if (!raw || typeof raw !== "object") return null;
+  const value = raw as { ok?: unknown; checks?: unknown; note?: unknown };
+  const ok = value.ok === true ? true : value.ok === false ? false : null;
+  const checks = Array.isArray(value.checks)
+    ? value.checks
+        .filter((item): item is { check: string; ok: boolean; evidence: string } => {
+          if (!item || typeof item !== "object") return false;
+          const row = item as { check?: unknown; ok?: unknown; evidence?: unknown };
+          return typeof row.check === "string" && typeof row.ok === "boolean";
+        })
+        .map((item) => ({ check: item.check, ok: item.ok, evidence: typeof item.evidence === "string" ? item.evidence : "" }))
+    : [];
+  return { ok, checks, note: typeof value.note === "string" ? value.note : "" };
 }
 
 export interface DoneInfo {
@@ -48,6 +76,63 @@ export interface DoneInfo {
    * 最终展示与持久化文本也一定是完整的（m02515：截断必须根除，不能靠运气）。
    */
   finalText?: string;
+  /** 器魂验收快照（缺席 = 这一轮没有可核的标准）。 */
+  verify?: VerifySummary;
+}
+
+/**
+ * 追加一条「细提示」（role=system）：不占气泡、不带头像，只做一行旁注。
+ *
+ * 为什么要专门一个函数而不是 push 一条消息：
+ *   · 器魂播报/压缩提示这类内容是**诊断**，不是回复；以前它落进 assistant 分支，
+ *     被渲染成一个带头像的完整气泡 —— 用户看到的就是「怎么有一串多的文本」。
+ *   · 连续同文要合并（同一轮多个 progress 事件、刷新后重放），否则同样的句子刷屏。
+ */
+export function appendNotice(
+  messages: ChatMessage[],
+  input: { id: string; text: string; hint?: string; now?: number },
+): ChatMessage[] {
+  const text = typeof input.text === "string" ? input.text.trim() : "";
+  if (!text) return messages;
+  const last = messages[messages.length - 1];
+  /**
+   * 位置：正在生成的助手消息**之前**。
+   *
+   * 原因：旁注描述的是"这一轮开始时的判断"，而助手气泡在你按下发送那一刻就已经占了位
+   * （先占位才有"思考中"）。若直接 append，旁注会掉到回复下面，看起来像回复的尾巴。
+   */
+  const anchor = last && last.role === "assistant" && last.status === "streaming" ? messages.length - 1 : messages.length;
+  const previous = anchor > 0 ? messages[anchor - 1] : undefined;
+  // 连续同文合并：只刷新 hint（完整说明可能更具体），不新增一行。
+  if (previous && previous.role === "system" && previous.text === text) {
+    if (!input.hint || previous.hint === input.hint) return messages;
+    const next = messages.slice();
+    next[anchor - 1] = { ...previous, hint: input.hint };
+    return next;
+  }
+  const notice: ChatMessage = {
+    id: input.id,
+    role: "system",
+    text,
+    status: "done",
+    createdAt: input.now ?? Date.now(),
+    ...(input.hint ? { hint: input.hint } : {}),
+  };
+  return [...messages.slice(0, anchor), notice, ...messages.slice(anchor)];
+}
+
+/**
+ * 这条 progress 要不要出现在聊天界面（纯判据，便于单测与将来加"显示诊断"开关）。
+ *
+ * 规则：
+ *   · 没有 note → 不显示（纯数据事件，例如只有 context 占用）；
+ *   · 器魂标记 quiet（寒暄/自省，没改动工具面）→ 不显示，事件日志里仍有；
+ *   · 其余（压缩、工具面变化、附件被跳过、代劳/求索）→ 显示为一行旁注。
+ */
+export function shouldShowNotice(parsed: { note?: unknown; soul?: { quiet?: unknown } } | null | undefined): boolean {
+  const note = typeof parsed?.note === "string" ? parsed.note.trim() : "";
+  if (!note) return false;
+  return parsed?.soul?.quiet !== true;
 }
 
 /** 正文增量：不存在则创建助手消息（并开始时间线），存在则累加。 */
@@ -290,15 +375,17 @@ export function parseDone(raw: string | undefined): DoneInfo {
       finalText?: string;
     };
     const finalText = typeof parsed.finalText === "string" ? parsed.finalText : undefined;
+    const verify = normalizeVerify((parsed as { verify?: unknown }).verify);
     if (parsed.status && parsed.status !== "done") {
       return {
         usage: parsed.usage ?? {},
         interrupted: { status: parsed.status, reason: parsed.reason ?? "未提供原因" },
         statusText: `已中断（${parsed.status}）：${parsed.reason ?? ""}`,
         ...(finalText !== undefined ? { finalText } : {}),
+        ...(verify ? { verify } : {}),
       };
     }
-    return { usage: parsed.usage ?? {}, statusText: "完成", ...(finalText !== undefined ? { finalText } : {}) };
+    return { usage: parsed.usage ?? {}, statusText: "完成", ...(finalText !== undefined ? { finalText } : {}), ...(verify ? { verify } : {}) };
   } catch {
     return { usage: {}, statusText: "完成" };
   }
@@ -341,6 +428,7 @@ export function applyDone(
       ...(info.interrupted
         ? { interrupted: info.interrupted, timeline: settleAbortedTools(message.timeline) }
         : {}),
+      ...(info.verify ? { verify: info.verify } : {}),
     };
   });
 }

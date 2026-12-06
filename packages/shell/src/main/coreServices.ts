@@ -20,6 +20,8 @@ import { SpillStore } from "./spillStore.js";
 import { SessionTreeStore } from "./sessionTreeStore.js";
 import { recoverInterruptedRuns } from "./runRecovery.js";
 import { createBrowserGrantsStore } from "./browserGrants.js";
+import { createSoulLedgerStore } from "./soulLedger.js";
+import { createSoulGapsStore } from "./soulGapsStore.js";
 import { resolveApiKeyFromEnv } from "loopsoar-core/provider";
 import { renderHeaderTemplates } from "loopsoar-contracts/headerTemplate";
 import { loadPermissions, loadPreferences, loadProviderConfig, savePreferencesPatch } from "./domains/settings.js";
@@ -384,9 +386,15 @@ export async function createCoreServices(input: CoreServiceInput) {
   const defaultAgent = agents.defaultAgent();
   // 站点级授权账本：用户逐站点点的「这一次允许」，落盘在 dataDir，策略源每次动作前现取。
   const browserGrants = createBrowserGrantsStore({ dataDir: dirs.dataDir });
+  // 器魂成长账：规则历史 + 反预测（不落盘的话，"这条规则上次错了"重启即忘）。
+  const soulLedger = createSoulLedgerStore({ dataDir: dirs.dataDir });
+  // 求索缺口账本：她"还欠着哪些问题"。不落盘的话重启即失忆，求索永远问同一件事。
+  const soulGaps = createSoulGapsStore({ dataDir: dirs.dataDir });
   bootTrace.mark("stores");
   return {
     browserGrants,
+    soulLedger,
+    soulGaps,
     platform,
     registry,
     sandbox,

@@ -37,7 +37,9 @@ import {
   applyToolResult,
   applyToolStart,
   parseDone,
+  appendNotice,
   restoreMessages,
+  shouldShowNotice,
   settleAbortedTools,
   type ChatMessage,
   type SessionStreamMeta,
@@ -280,8 +282,14 @@ export function useChatStreamEvents(options: ChatStreamEventOptions): void {
       updateSessionMessages(sessionId, (prev) => applyChunk(prev, id, delta, { tailSeq }));
     };
 
-    const pushTransient = (sessionId: string, role: ChatMessage["role"], text: string): void => {
-      updateSessionMessages(sessionId, (prev) => [...prev, { id: nextId(role), role, text, status: "done" }]);
+    /**
+     * 旁注：一行细提示（器魂判断/工具面变化/图片跳过…），不进气泡、不带头像。
+     * 连续同文会被合并（见 appendNotice），避免同一句话在时间线上刷屏。
+     */
+    const pushNotice = (sessionId: string, text: string, hint?: string): void => {
+      updateSessionMessages(sessionId, (prev) =>
+        appendNotice(prev, { id: nextId("system"), text, ...(hint ? { hint } : {}) }),
+      );
     };
 
     const unsubscribers = [
@@ -342,6 +350,10 @@ export function useChatStreamEvents(options: ChatStreamEventOptions): void {
         let parsed: {
           note?: string;
           compressed?: boolean;
+          soul?: { quiet?: unknown };
+          soulExplain?: string;
+          /** 器魂建议（结构化）：旁注只显示条数，条目进悬停。 */
+          advice?: { text?: unknown }[];
           dropped?: number;
           beforeChars?: number;
           afterChars?: number;
@@ -393,7 +405,18 @@ export function useChatStreamEvents(options: ChatStreamEventOptions): void {
           });
           return;
         }
-        if (parsed.note) pushTransient(sid, "system", parsed.note);
+        if (shouldShowNotice(parsed)) {
+          // 器魂把完整判断放在 soulExplain（审计文本）；旁注只留短标签，完整内容进悬停。
+          // 建议同理：行上只说"有 N 条"，具体建议进悬停——它们本来就**可以忽略**，
+          // 摆成正文反而会让人以为要处理。
+          const hint =
+            typeof parsed.soulExplain === "string"
+              ? parsed.soulExplain
+              : Array.isArray(parsed.advice) && parsed.advice.length > 0
+                ? parsed.advice.map((item) => (typeof item?.text === "string" ? item.text : "")).filter(Boolean).join("\n")
+                : undefined;
+          pushNotice(sid, String(parsed.note), hint);
+        }
       }),
       api.on("chat:stream:heartbeat", () => {}),
       // 待发指令注入回执：主进程在轮次边界真正注入后才会发这个事件（旧 shell 未登记事件时降级不订阅）

@@ -44,6 +44,15 @@ export interface SoulDecision {
   reason: string;
   /** 这个判断的依据类型：目前只有规则，未来才谈学习。 */
   basis: "rules";
+  /**
+   * 阶段之外单独放行的工具（默认没有）。
+   *
+   * 为什么需要它：求索要「不只靠浏览器搜索」——查不到时应当能问另一个模型
+   *（delegate_research 起一个只读子代理，本质就是一次独立的模型调用）。
+   * 但 delegate 阶段整套 18 把（含写文件/终端）远超求索所需，整路打开等于把「查」变成「干」。
+   * 所以求索只额外放行「问模型」这一小组，其余仍然关着。
+   */
+  extraTools?: string[];
 }
 
 /** 招呼/感谢/告别/短确认 —— 这些明确不动器。 */
@@ -234,8 +243,12 @@ export function decide(rawText: string): SoulDecision {
   }
   confidence = Math.round(Math.min(0.95, Math.max(0, confidence)) * 100) / 100;
 
-  return done(mode, stages, reason, confidence, acceptance, acceptanceNote);
+  // 求索：除检索两把外，再放行「问模型」这一小组（用户 m01735 的明确要求：不要只局限在浏览器搜索）。
+  return done(mode, stages, reason, confidence, acceptance, acceptanceNote, mode === "quest" ? QUEST_ASK_TOOLS : undefined);
 }
+
+/** 求索时额外放行的「问模型」工具（只读子代理 + 回查它的记录）。 */
+const QUEST_ASK_TOOLS: readonly string[] = ["delegate_research", "subagent_tasks", "subagent_read"];
 
 function done(
   mode: SoulMode,
@@ -244,6 +257,7 @@ function done(
   confidence: number,
   acceptance: string | null,
   acceptanceNote: string,
+  extraTools?: readonly string[],
 ): SoulDecision {
   return {
     mode,
@@ -253,11 +267,33 @@ function done(
     confidence,
     reason,
     basis: "rules",
+    ...(extraTools && extraTools.length > 0 ? { extraTools: [...extraTools] } : {}),
   };
 }
 
+/** 模式的中文短名（界面标签用；「不动器」这类内部术语不进界面）。 */
+export const SOUL_MODE_LABEL: Readonly<Record<SoulMode, string>> = {
+  companion: "寒暄",
+  delegate: "代劳",
+  quest: "求索",
+  reflect: "自省",
+};
+
 /**
- * 决策的可读解释：把"开哪几路、能砍什么"摊开给用户/日志。
+ * 一行短说明（界面用）。
+ *
+ * 为什么不是 explain：explain 是**审计文本**，会把「哪几路、几把工具、验收标准」全摊开；
+ * 塞进聊天气泡就是噪音（用户第一反应是"这串是什么"）。界面只要一个能一眼扫过的标签，
+ * 详细判断留在日志与时间线里（explain 仍是它的唯一产地）。
+ */
+export function shortExplain(decision: SoulDecision): string {
+  const label = SOUL_MODE_LABEL[decision.mode] ?? decision.mode;
+  if (decision.stages.length === 0) return `${label} · 不改动工具面`;
+  return `${label} · 开 ${decision.stages.length} 路`;
+}
+
+/**
+ * 决策的可读解释：把「开哪几路、能砍什么」摊开给用户/日志（审计文本，不进聊天气泡）。
  * 用于 UI 时间线与审计——器魂的判断必须是可见的，不能只给结果。
  */
 export function explain(decision: SoulDecision): string {

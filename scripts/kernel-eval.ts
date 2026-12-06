@@ -26,6 +26,7 @@ import { decideToolCall } from "../packages/core/src/toolPolicy.ts";
 import { DEFAULT_PERMISSIONS } from "../packages/core/src/permissions.ts";
 import { LOOP_SUMMARY_MARKER } from "../packages/core/src/contextCompress.ts";
 import { check, formatEvalReport, runEvalSuite, type EvalScenario } from "../packages/core/src/engine/eval.ts";
+import { decideAdvice, dedupeAdvice, renderAdvice } from "../packages/core/src/soul/advice.ts";
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -323,6 +324,29 @@ const scenarios: EvalScenario[] = [
         check("白名单拒绝先于沙箱", denied.action === "deny" && denied.code === "agent-tool-denied", denied.code),
         check("未知工具在弹窗之前被拒", unknown.action === "deny" && unknown.code === "unknown-tool", unknown.code),
         check("无人值守仍拒绝敏感动作", autoConfirmSensitive.action === "deny", autoConfirmSensitive.code),
+      ];
+    },
+  },
+  {
+    name: "器魂建议：默认沉默 + 只建议不执行 + 同批去重",
+    about: "管家提醒的边界：没有积压就不说话；说了也标明可忽略；同一件事只说一次",
+    run() {
+      const silent = decideAdvice({ ruleCandidates: 1, memoryMergeable: 1 });
+      const noisy = decideAdvice({ ruleCandidates: 9, memoryMergeable: 9, skillCandidates: 9, contextRatio: 0.99 });
+      const text = renderAdvice(noisy);
+      // 同一 key 出现两次（provider 可能重复给）：只应留一条。
+      const dup = dedupeAdvice(
+        [
+          { kind: "rules", key: "rules-backlog", priority: 60, text: "A" },
+          { kind: "rules", key: "rules-backlog", priority: 50, text: "B" },
+        ],
+        new Set(),
+      );
+      return [
+        check("低于阈值 → 一个字都不说", silent.length === 0, `${silent.length} 条`),
+        check("超过阈值 → 最多三条", noisy.length === 3, `${noisy.length} 条`),
+        check("注入文本标明「不是指令」", text.includes("不是指令") && text.includes("忽略")),
+        check("同批重复 key 只留一条", dup.length === 1, `${dup.length} 条`),
       ];
     },
   },

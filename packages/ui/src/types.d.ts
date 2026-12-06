@@ -854,6 +854,13 @@ export interface LoopsoarAPI {
   };
   /** 内核引擎：事件续读 + 投影（渲染层据此复原/校正，不依赖瞬时的 chat:stream）。 */
   kernel: LoopsoarDomain & KernelDomain;
+  /** 小芽的成长账（只读）。 */
+  soul: LoopsoarDomain & { state(payload?: { limit?: number }): Promise<import("./SoulSection.js").SoulStateView> };
+  /** 核心引擎总览（只读）：引擎数字 + 小芽摘要，同一时刻采样。 */
+  engine: LoopsoarDomain & {
+    status(): Promise<import("./EngineSection.js").EngineStatusView>;
+  };
+  // 注：EngineStatusView 由 EngineSection 自己声明（UI 与 core 之间只走 IPC 契约）。
   perm: LoopsoarDomain;
   ask: LoopsoarDomain & {
     /** 回答/取消挂起中的 ask_user 问题；received=false 表示问题已过期或会话已结束。 */

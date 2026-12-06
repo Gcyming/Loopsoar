@@ -75,6 +75,24 @@ export default function ChatMessageView({
     minute: "2-digit",
   });
 
+  /**
+   * 旁注（器魂判断 / 工具面变化 / 附件被跳过…）：
+   * 既不带头像也不进气泡——它是这一轮的**状态说明**，不是 Loopsoar 说的话。
+   * 以前它落进下面的 assistant 分支，于是每条 progress 都长成一个"回复气泡"。
+   */
+  if (m.role === "system") {
+    const note = (m.text ?? "").trim();
+    if (!note) return <></>;
+    return (
+      <div className="msg-row msg-row-notice" style={styles.noticeRow} data-rail-role="notice" data-rail-label={note.slice(0, 40)}>
+        <span style={styles.noticeMark} aria-hidden>·</span>
+        <span style={styles.noticeText} title={m.hint ?? note}>
+          {note}
+        </span>
+      </div>
+    );
+  }
+
   if (m.role === "user") {
     const { body, docs } = splitAttachments(m.text);
     return (
@@ -166,6 +184,17 @@ export default function ChatMessageView({
                 : m.compressNote}
             </span>
             {m.compressStats ? <span style={styles.compressHint}>{tr("chat.compressHint")}</span> : null}
+          </div>
+        ) : null}
+
+        {/* 验收结果：只在「有标准且没通过」时出现——通过的轮次不需要额外噪音。
+            为什么必须显示：强制修正轮用完后仍可能没达标，不显示等于让用户以为做完了。 */}
+        {m.verify && m.verify.ok === false ? (
+          <div className="verify-note" title={m.verify.checks.filter((c) => !c.ok).map((c) => `${c.check}（${c.evidence}）`).join("\n")}>
+            <span className="verify-note-mark" aria-hidden>!</span>
+            <span style={styles.verifyText}>
+              {tr("chat.verifyFailed", { count: m.verify.checks.filter((c) => !c.ok).length })}
+            </span>
           </div>
         ) : null}
 
@@ -283,6 +312,23 @@ function AttachmentThumb({ path }: { path: string }): React.ReactElement {
 }
 
 const styles: Record<string, React.CSSProperties> = {
+  /** 旁注行：整行低调，缩进与助手正文左缘对齐（不抢视觉重心）。 */
+  noticeRow: {
+    display: "flex",
+    alignItems: "baseline",
+    gap: 6,
+    margin: "2px 0 2px 40px",
+    maxWidth: "min(720px, 100%)",
+  },
+  noticeMark: { color: BRAND.linenFaint, fontSize: 12, lineHeight: 1.5 },
+  verifyText: { color: BRAND.danger, fontSize: 11.5, lineHeight: 1.5 },
+  noticeText: {
+    color: BRAND.linenFaint,
+    fontSize: 11.5,
+    lineHeight: 1.5,
+    whiteSpace: "normal",
+    wordBreak: "break-word",
+  },
   msgRowUser: { display: "flex", flexDirection: "column", alignItems: "flex-end", marginBottom: 14 },
   msgRowAssistant: { display: "flex", alignItems: "flex-start", gap: 10, marginBottom: 18 },
   /** 助手流式输出中的小圆点（头部状态指示，避免 0/0 上下文环之外的空白）。 */

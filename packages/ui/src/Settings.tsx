@@ -21,6 +21,7 @@ import TerminalDiagnosticsSection from "./TerminalDiagnosticsSection.js";
 import SkillsSection from "./SkillsSection.js";
 import TraceSection from "./TraceSection.js";
 import MemorySettingsSection from "./MemorySettingsSection.js";
+import { AgentInsightSection } from "./AgentInsightSection.js";
 import AboutToolsSection from "./AboutToolsSection.js";
 import { setLanguage, useT } from "./i18n.js";
 import type {
@@ -156,17 +157,12 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
         if (dg.status === "fulfilled") setDiag(dg.value);
         if (ab.status === "fulfilled") setAbout(ab.value);
         if (pvList.status === "fulfilled") {
-          setProviderItems(pvList.value.items);
-          setActiveProviderId(pvList.value.activeId);
+          setProviderItems(pvList.value.items); setActiveProviderId(pvList.value.activeId);
           // 首次使用（无供应商）：直接展开添加表单，少一次点击
           if (pvList.value.items.length === 0) setEditingProviderId("new");
         }
-        if (sk.status === "fulfilled") {
-          setSkills(sk.value.skills); setSkillsDir(sk.value.dir); setSkillSkips(sk.value.skipped);
-        }
-        if (mc.status === "fulfilled") {
-          setMcpServers(mc.value.servers); setMcpConfigPath(mc.value.configPath);
-        }
+        if (sk.status === "fulfilled") { setSkills(sk.value.skills); setSkillsDir(sk.value.dir); setSkillSkips(sk.value.skipped); }
+        if (mc.status === "fulfilled") { setMcpServers(mc.value.servers); setMcpConfigPath(mc.value.configPath); }
       } catch (e) { bad(e); } finally { setLoading(false); }
     })();
   }, [api, bad]);
@@ -1135,6 +1131,8 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
       case "rules":
         return <RulesSettingsSection api={api} onNotice={ok} onError={bad} />;
 
+      // 引擎：Loopsoar 核心现状 + 小芽现状（同一时刻采样，合成一页看）。
+      case "engine": return <AgentInsightSection api={api} onOpen={setSection} />;
       case "memory":
         return (
           <MemorySettingsSection

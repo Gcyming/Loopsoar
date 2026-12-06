@@ -6,6 +6,8 @@ import { describe, expect, it, beforeEach } from "vitest";
 import { IPC_CHANNELS } from "../../packages/contracts/gen/ipc.ts";
 import { registerRuntimeDomain } from "../../packages/shell/src/main/domains/runtime.ts";
 import { registerKernelDomain } from "../../packages/shell/src/main/domains/kernel.ts";
+import { registerSoulDomain } from "../../packages/shell/src/main/domains/soul.ts";
+import { registerEngineDomain } from "../../packages/shell/src/main/domains/engine.ts";
 import { EngineKernel } from "../../packages/core/src/engine/index.ts";
 import { registerWorkspaceDomain } from "../../packages/shell/src/main/domains/workspace.ts";
 import { registerAgentsDomain } from "../../packages/shell/src/main/domains/agents.ts";
@@ -102,6 +104,17 @@ function assemble(): void {
   const deps = fakeDeps();
   registerRuntimeDomain(deps);
   registerKernelDomain({ ...deps, kernel: new EngineKernel() });
+  registerSoulDomain({ ...deps });
+  // 引擎总览：守卫只验"通道有 handler"，所以给最小假装配（真数据在 engineDomain.spec.ts 里验）。
+  registerEngineDomain({
+    ...deps,
+    kernel: { list: () => [], log: { lastSeq: () => 0, retainedFrom: () => 0 } },
+    loopRuntime: { list: () => ({ loops: [], activeId: null }) },
+    registry: { list: () => [] },
+    sessions: { list: () => [] },
+    runLog: { statsSnapshot: () => ({ written: 0, failed: 0 }) },
+    spills: { stats: () => ({ written: 0 }) },
+  } as never);
   registerWorkspaceDomain({
     ...deps,
     platform: {} as LoopsoarPlatform,

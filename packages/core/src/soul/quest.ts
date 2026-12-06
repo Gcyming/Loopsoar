@@ -239,6 +239,21 @@ export function acceptAnswer(query: SoulKnowledgeQuery, answer: SoulKnowledgeAns
 }
 
 /**
+ * 这一轮要记进缺口账本的词。
+ *
+ * 优先用排好的查询；**账本还空着时退回本轮自己的问题**——这是账本的入口。
+ *
+ * 为什么必须有这个回落：`planQueries` 只从账本取词，账本空 → 没词 → 收尾没 term 可记 →
+ * 账本永远空。整套闭环"通了但永远不启动"，看起来在跑，其实一次都不会触发。
+ */
+export function questEntryTerms(planned: readonly string[], message: string): string[] {
+  const fromPlan = planned.map((term) => (term ?? "").trim()).filter(Boolean);
+  if (fromPlan.length > 0) return fromPlan;
+  const own = termOf(message);
+  return own && worthQuerying(own) ? [own] : [];
+}
+
+/**
  * 这一轮该不该去求索。
  *
  * 与 `decide()` 的 quest 模式呼应：`delegate`（要干活）不顺手查资料，
@@ -269,6 +284,8 @@ export function questDirective(queries: SoulKnowledgeQuery[]): string {
   const rules = [
     "要求：",
     "· 先查再答：用 web_search / web_fetch 找到可核验的来源，不要凭记忆补全。",
+    "· 查不到、或需要另一种理解时，可以问模型：delegate_research 起一个只读子代理，它有自己的上下文与推理。",
+    "  它给的是「另一个模型的判断」，不是来源——引用时必须标明是模型说法，不能当成已核验事实。",
     "· 区分「页面这么说」与「已核验」；来源要给出来。",
     "· 查不到就说查不到，不要用一个像样的答案填空。",
   ];
@@ -306,8 +323,3 @@ export function questDirective(queries: SoulKnowledgeQuery[]): string {
   return parts.join("\n");
 }
 
-/** 求索失败时该怎么说（不许假装学到了）。 */
-export function questFailNote(term: string, reason?: string): string {
-  const tail = reason ? `（${reason}）` : "";
-  return `我查了「${term}」，但没找到能核验的说法${tail}。这个我先记着，不装作知道。`;
-}

@@ -17,3 +17,4 @@ export * from "./supersede.js";
 export * from "./markdown.js";
 export * from "./vault.js";
 export * from "./indexStore.js";
+export * from "./duplicates.js";

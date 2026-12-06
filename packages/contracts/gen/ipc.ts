@@ -207,6 +207,8 @@ export const IPC_CHANNELS = {
   "browser:grants": { domain: "browser", method: "grants", sensitive: true, hasRequest: false },
   "browser:grantSite": { domain: "browser", method: "grantSite", sensitive: true, hasRequest: true },
   "browser:revokeSite": { domain: "browser", method: "revokeSite", sensitive: true, hasRequest: true },
+  "soul:state": { domain: "soul", method: "state", sensitive: true, hasRequest: true },
+  "engine:status": { domain: "engine", method: "status", sensitive: true, hasRequest: false },
   "kernel:events": { domain: "kernel", method: "events", sensitive: true, hasRequest: true },
   "kernel:view": { domain: "kernel", method: "view", sensitive: true, hasRequest: true },
   "kernel:runLog": { domain: "kernel", method: "runLog", sensitive: true, hasRequest: true },

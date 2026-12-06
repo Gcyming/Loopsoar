@@ -27,6 +27,8 @@ export {
 export {
   decide,
   explain,
+  shortExplain,
+  SOUL_MODE_LABEL,
   extractAcceptance,
   type SoulMode,
   type SoulDecision,
@@ -40,6 +42,63 @@ export {
 } from "./verify.js";
 
 export {
+  addDoubt,
+  settleDoubts,
+  insightOf,
+  refutedRuleCount,
+  practiceNote,
+  rowNote,
+  emptyPractice,
+  noteObservation,
+  divergences,
+  parsePractice,
+  serializePractice,
+  EMPTY_PRACTICE,
+  type PendingDoubt,
+  type SettledDoubt,
+  type PracticeState,
+  type RuleObservation,
+  type Divergence,
+} from "./practice.js";
+
+export {
+  decideAdvice,
+  dedupeAdvice,
+  renderAdvice,
+  ADVICE_MAX_ITEMS,
+  ADVICE_THRESHOLDS,
+  type AdviceItem,
+  type AdviceKind,
+  type AdviceSignals,
+} from "./advice.js";
+
+export {
+  decodeText,
+  stripBom,
+  detectDelimiter,
+  normalizeNumberCell,
+  isBlankRow,
+  type DecodeResult,
+  type CsvDelimiter,
+} from "./dataset.js";
+
+export {
+  mineCandidates,
+  describeCandidate,
+  type MinedCandidate,
+  type MineOptions,
+} from "./mining.js";
+
+export {
+  verifySources,
+  extractSources,
+  domainOf,
+  needsSourceCheck,
+  type SoulSourceCheck,
+  type SoulSourceOutcome,
+} from "./sources.js";
+
+export {
   toLoopStages,
   allowedToolNames,
   blockedBySoul,
@@ -48,12 +107,25 @@ export {
 } from "./plan.js";
 
 export {
+  emptyGaps,
+  noteGap,
+  closeGap,
+  gapsToSoulGaps,
+  parseGaps,
+  serializeGaps,
+  MAX_GAP_COUNT,
+  MAX_GAPS,
+  type GapEntry,
+  type GapLedger,
+} from "./gaps.js";
+
+export {
   planQueries,
+  questEntryTerms,
   acceptAnswer,
   preferSource,
   shouldQuest,
   questDirective,
-  questFailNote,
   termOf,
   worthQuerying,
   type SoulGaps,
@@ -96,40 +168,3 @@ export {
   type CardGate,
 } from "./praxis.js";
 
-export {
-  HARD_CORE,
-  BASE_RELIABILITY,
-  REL_MIN,
-  REL_MAX,
-  DOUBT_STEP,
-  REVERT_STEP,
-  DOUBT_MIN,
-  INSIGHT_START,
-  INSIGHT_MIN,
-  INSIGHT_MAX,
-  emptyLedger,
-  reliability,
-  insight,
-  cardWeight,
-  usable,
-  locateDisagreement,
-  noteTrial,
-  conjecture,
-  doubtThreshold,
-  canDoubt,
-  doubt,
-  settlePredictions,
-  markLagging,
-  retractCard,
-  sayDoubt,
-  epistemeReport,
-  epistemeSelfCheck,
-  type SourceRow,
-  type CounterPrediction,
-  type DoubtRecord,
-  type EpistemeLedger,
-  type Disagreement,
-  type GateResult,
-  type EpistemeReport,
-  type SelfCheckRow,
-} from "./episteme.js";

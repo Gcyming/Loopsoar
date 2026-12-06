@@ -70,6 +70,12 @@ export const KernelViewSchema = z.object({
   sessionId: SessionIdSchema,
 });
 
+/** 器魂成长账（只读）：规则历史、待验证反预测、跨数据集分歧。 */
+export const SoulStateSchema = z.object({
+  /** 规则账里最多回传多少条（按验证次数取前 N）。 */
+  limit: z.number().int().min(1).max(200).optional(),
+});
+
 export const ChatStreamSchema = z.object({
   message: z.string(),
   sessionId: SessionIdSchema.optional(),
@@ -677,6 +683,13 @@ export const PreferencesSchema = z.object({
   extensionsRegistryPublicKey: z.string().max(2_000).optional(),
   /** 敏感步骤（登录/支付/不可撤销操作）是否始终强制人工确认（默认 true，写死规则兜底）。 */
   sensitiveAlwaysConfirm: z.boolean().optional(),
+  /**
+   * 器魂总开关（默认开）。
+   *
+   * 为什么需要一个开关：她不只是"说话"——她还会收窄本轮的**工具可见面**并拒绝不属于任何一路的调用。
+   * 那是实打实的能力削减，用户必须能关掉；否则「她判断错了一次」会变成「整个 Agent 不能用」。
+   */
+  soulEnabled: z.boolean().optional(),
 });
 
 /** 通用偏好的推断类型（契约单源）：core 的默认值/合并与 UI 的 types.d.ts 都消费这一份。 */

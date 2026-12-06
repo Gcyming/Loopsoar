@@ -14,6 +14,12 @@ export const root = path.dirname(fileURLToPath(import.meta.url));
 const packages: Record<string, { src: string; extra?: Record<string, string> }> = {
   "loopsoar-core": { src: path.join(root, "packages/core/src") },
   "loopsoar-services": { src: path.join(root, "packages/services/src") },
+  // 移动端三包 + shell-js：测试必须跑源码而不是 dist（同 PC 的假绿风险）。
+  "loopsoar-mobile-host": { src: path.join(root, "packages/mobile-host/src") },
+  "loopsoar-mobile-ui": { src: path.join(root, "packages/mobile-ui/src") },
+  "loopsoar-mobile-terminal": { src: path.join(root, "packages/mobile-terminal/src") },
+  "loopsoar-shell-js": { src: path.join(root, "packages/shell-js/src") },
+  "loopsoar-ui": { src: path.join(root, "packages/ui/src") },
   "loopsoar-contracts": {
     src: path.join(root, "packages/contracts/src"),
     extra: { ipc: path.join(root, "packages/contracts/gen/ipc.ts") },
@@ -28,6 +34,16 @@ export const aliases = [
   { find: /^loopsoar-core\/(.*)$/, replacement: `${path.join(root, "packages/core/src")}/$1` },
   { find: /^loopsoar-services$/, replacement: path.join(root, "packages/services/src/index.ts") },
   { find: /^loopsoar-services\/(.*)$/, replacement: `${path.join(root, "packages/services/src")}/$1` },
+  { find: /^loopsoar-shell-js$/, replacement: path.join(root, "packages/shell-js/src/index.ts") },
+  { find: /^loopsoar-shell-js\/(.*)$/, replacement: `${path.join(root, "packages/shell-js/src")}/$1` },
+  { find: /^loopsoar-mobile-host$/, replacement: path.join(root, "packages/mobile-host/src/index.ts") },
+  { find: /^loopsoar-mobile-host\/(.*)$/, replacement: `${path.join(root, "packages/mobile-host/src")}/$1` },
+  { find: /^loopsoar-mobile-ui$/, replacement: path.join(root, "packages/mobile-ui/src/index.ts") },
+  { find: /^loopsoar-mobile-ui\/(.*)$/, replacement: `${path.join(root, "packages/mobile-ui/src")}/$1` },
+  { find: /^loopsoar-mobile-terminal$/, replacement: path.join(root, "packages/mobile-terminal/src/index.ts") },
+  { find: /^loopsoar-mobile-terminal\/(.*)$/, replacement: `${path.join(root, "packages/mobile-terminal/src")}/$1` },
+  { find: /^loopsoar-ui$/, replacement: path.join(root, "packages/ui/src/index.ts") },
+  { find: /^loopsoar-ui\/(.*)$/, replacement: `${path.join(root, "packages/ui/src")}/$1` },
 ];
 
 export function resolveSource(specifier: string): string | null {

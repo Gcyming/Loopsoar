@@ -7,6 +7,7 @@
  * 所以这里锁死「每路都带 tools」这一点。
  */
 import { describe, expect, it } from "vitest";
+import { stageViews } from "../packages/core/src/soul/stages.ts";
 import {
   allowedToolNames,
   blockedBySoul,
@@ -90,12 +91,15 @@ describe("工具面自检（不是授权）", () => {
     }
   });
 
-  it("allowed 与 blocked 无交集，且并集等于六路全部工具", () => {
+  it("生效集合：allowed 与 blocked 无交集，且覆盖六路全部工具", () => {
     const decision = decide("搜一下 AI 新闻");
+    // 求索会额外放行「问模型」几个工具（extraTools）：它们不在任何一路里，
+    // 但会被从黑名单里摘掉——所以这里核的是**生效**集合，不是纯阶段划分。
+    const blocked = blockedBySoul(decision)!;
     const allowed = new Set(allowedToolNames(decision));
-    const blocked = new Set(blockedToolNames(decision));
     for (const name of allowed) expect(blocked.has(name)).toBe(false);
-    expect(allowed.size + blocked.size).toBe(50);
+    const covered = new Set([...allowed, ...blocked]);
+    for (const stage of stageViews()) for (const tool of stage.tools) expect(covered.has(tool), tool).toBe(true);
   });
 
   it("陪伴/自省不动器 → allowed 为空", () => {
@@ -157,6 +161,11 @@ describe("黑名单语义：不误伤自定义/MCP/扩展工具", () => {
     for (const name of blocked) {
       expect(openTools.has(name), `${name} 属于已开启的路，不该被关`).toBe(false);
     }
-    expect(blocked.size).toBe(50 - openTools.size);
+    // 求索额外放行的工具被摘掉了，所以上界是「未开启路的工具数」，实际只会更少。
+    const extra = new Set(decision.extraTools ?? []);
+    const expectedSize = LOOP_STAGE_CATALOG.filter((s) => !decision.stages.includes(s.id))
+      .flatMap((s) => s.tools)
+      .filter((name) => !extra.has(name)).length;
+    expect(blocked.size).toBe(expectedSize);
   });
 });

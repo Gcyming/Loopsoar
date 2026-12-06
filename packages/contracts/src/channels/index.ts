@@ -227,6 +227,8 @@ const CHANNEL_ORDER = [
   "browser:grants",
   "browser:grantSite",
   "browser:revokeSite",
+  "soul:state",
+  "engine:status",
   "kernel:events",
   "kernel:view",
   "kernel:runLog",

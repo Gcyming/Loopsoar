@@ -10,6 +10,7 @@ export type SectionId =
   | "schedules"
   | "skills"
   | "memory"
+  | "engine"
   | "extensions"
   | "browser-extensions"
   | "mcp"
@@ -37,6 +38,7 @@ export const SECTIONS: { id: SectionId; icon: string; group: SectionGroup }[] = 
   { id: "loop", group: "agent", icon: "agent" },
   { id: "skills", group: "agent", icon: "bulb" },
   { id: "memory", group: "agent", icon: "notes" },
+  { id: "engine", group: "agent", icon: "sparkle" },
   { id: "mcp", group: "integrations", icon: "terminal" },
   { id: "extensions", group: "integrations", icon: "extension-feature" },
   { id: "browser-extensions", group: "integrations", icon: "browser-plugin" },

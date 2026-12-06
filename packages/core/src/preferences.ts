@@ -41,6 +41,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   notificationsEnabled: true,
   notificationSoundEnabled: true,
   imageInputEnabled: true,
+  soulEnabled: true,
   contextCompressRatio: 0.75,
   sensitiveAlwaysConfirm: true,
 };

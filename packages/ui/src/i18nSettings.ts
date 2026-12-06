@@ -76,6 +76,8 @@ export const SETTINGS_I18N: Record<string, { zh: string; en: string }> = {
   "settings.nav.skills.hint": { zh: "SKILL.md 提示词", en: "SKILL.md prompts" },
   "settings.nav.memory.label": { zh: "记忆", en: "Memory" },
   "settings.nav.memory.hint": { zh: "会话记忆汇总", en: "Session memory" },
+  "settings.nav.engine.label": { zh: "引擎", en: "Engine" },
+  "settings.nav.engine.hint": { zh: "核心现状与小芽", en: "Core status and Sprout" },
   "settings.nav.extensions.label": { zh: "扩展", en: "Extensions" },
   "settings.nav.extensions.hint": { zh: "本地插件", en: "Local extensions" },
   "settings.nav.mcp.label": { zh: "MCP", en: "MCP" },

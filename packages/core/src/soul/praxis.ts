@@ -72,7 +72,14 @@ type Node =
   | { k: "and" | "or"; a: Node; b: Node }
   | { k: "if"; c: Node; a: Node; b: Node };
 
-const TOKEN = /\s*([A-Za-z_][A-Za-z_0-9]*|\d+|[(),])/y;
+/**
+ * 词法：标识符 / 数字 / 括号逗号。
+ *
+ * 允许任意非分隔符字符（含中文）：规则要引用**数据里的真实取值**，
+ * 而用户的数据几乎全是中文（`is(city,上海)`）。只认 ASCII 标识符时，
+ * 这些规则会在词法阶段就报"不认识的符号"，等于中文数据无法被验证。
+ */
+const TOKEN = /\s*([^\s(),]+|[(),])/y;
 
 function tokenize(expr: string): string[] {
   const out: string[] = [];
@@ -159,7 +166,16 @@ class Parser {
 
   private atom(): string {
     const t = this.take();
-    if (!/^[A-Za-z_0-9]+$/.test(t)) throw new ChxError("参数只能是简单标识符：" + t);
+    /**
+     * 参数是"取值"而不是"标识符"：数据里的值常常是中文（`is(city,上海)`），
+     * 只认 ASCII 标识符会让中文数据完全没法验证。
+     *
+     * 但**点号与双下划线必须拒**：`subject.__class__` 这类是在探属性链，
+     * 求值器虽然只查 features 表（不会真去访问对象），可一旦将来有人把
+     * "没有就用反射兜底"加进来，这里就成了任意属性读取的入口。零容忍比事后审计便宜。
+     */
+    if (/^[(),]+$/.test(t)) throw new ChxError("参数不能是分隔符：" + t);
+    if (t.includes(".") || t.includes("__")) throw new ChxError("参数不能含属性访问符：" + t);
     return t;
   }
 }

@@ -27,3 +27,6 @@ out/
 
 # 打包产物（release/ 由 pnpm package:win 生成；发布件从 release/dist 取）
 release/
+
+# 移动端签名密钥库（本地生成，不入库；换机重新签会导致无法覆盖安装）
+android/keystore/
