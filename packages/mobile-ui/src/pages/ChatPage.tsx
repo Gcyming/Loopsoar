@@ -46,9 +46,12 @@ export interface ChatPageProps {
   onStop: () => void;
   /** 消息动作：回滚到某条 / 从这里分叉 / 复制正文。 */
   messageActions?: MessageActions;
-  /** 回滚后要放回输入框的原文；消费后调 onPrefillConsumed 清空。 */
+  /** 回滚后要放回输入框的原文（**替换**现有草稿）；消费后调 onPrefillConsumed 清空。 */
   prefill?: string | null;
   onPrefillConsumed?: () => void;
+  /** 附件标记（**追加**到现有草稿）；消费后调 onAppendConsumed 清空。 */
+  appendText?: string | null;
+  onAppendConsumed?: () => void;
 }
 
 const PHASE_LABELS: Record<string, string> = {
@@ -62,6 +65,7 @@ export function ChatPage(props: ChatPageProps) {
   const {
     sessionId, kernel, approvals, todos, ask, sending, sendError, lastUserTurn,
     modelSlot, menuItems, onSend, onStop, messageActions, prefill, onPrefillConsumed,
+    appendText, onAppendConsumed,
   } = props;
   const [draft, setDraft] = useState("");
 
@@ -77,6 +81,18 @@ export function ChatPage(props: ChatPageProps) {
     setDraft(prefill);
     onPrefillConsumed?.();
   }, [prefill, onPrefillConsumed]);
+
+  /**
+   * 附件标记追加（不是替换）。
+   *
+   * 为什么必须分开：回滚是"把这句话放回来"（应该覆盖），
+   * 加附件是"再带上一张图"（用户已经打了一半的字不能被吃掉）。
+   */
+  useEffect(() => {
+    if (appendText === null || appendText === undefined || appendText.length === 0) return;
+    setDraft((prev) => (prev.trim().length > 0 ? prev.replace(/\s+$/, "") + "\n" + appendText : appendText));
+    onAppendConsumed?.();
+  }, [appendText, onAppendConsumed]);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const streamRef = useRef<HTMLDivElement | null>(null);
   /**

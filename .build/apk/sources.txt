@@ -1,1 +1,2 @@
+"D:/tool/AI/real-project/Loopsoar/Parent file/android/src/com/loopsoar/mobile/EngineService.java"
 "D:/tool/AI/real-project/Loopsoar/Parent file/android/src/com/loopsoar/mobile/MainActivity.java"

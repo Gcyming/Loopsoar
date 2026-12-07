@@ -4942,3 +4942,55 @@ html, body, #root {
 }
 .memory-item-reasons { color: var(--ember); }
 
+
+
+/* ── 终端快捷键条 ───────────────────────────────────────────────────── */
+.terminal-keys {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  overflow-x: auto;
+  background: var(--ink-1);
+  border-top: 1px solid var(--ink-3);
+  scrollbar-width: none;
+}
+.terminal-keys::-webkit-scrollbar { display: none; }
+.terminal-key {
+  flex: none;
+  min-width: 44px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--ink-3);
+  color: var(--paper);
+  font-size: 12.5px;
+  font-family: ui-monospace, Menlo, monospace;
+  cursor: pointer;
+}
+.terminal-key:active { background: var(--ember); color: var(--ink-0); }
+
+/* ── 供应商 / 模型删除 ───────────────────────────────────────────────── */
+.provider-row { display: flex; align-items: stretch; gap: 8px; }
+.provider-row .provider-item { flex: 1; min-width: 0; }
+.provider-delete {
+  flex: none;
+  width: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--ink-2);
+  color: var(--paper-mute);
+  cursor: pointer;
+}
+.provider-delete:active { background: rgba(211, 86, 63, .22); color: #e2775f; }
+.provider-model-del {
+  flex: none;
+  width: 34px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--paper-mute);
+  cursor: pointer;
+}
+.provider-model-del:active { background: rgba(211, 86, 63, .18); color: #e2775f; }
+

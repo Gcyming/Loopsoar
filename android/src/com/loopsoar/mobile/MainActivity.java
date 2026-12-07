@@ -83,7 +83,7 @@ public class MainActivity extends Activity {
     private static final String KEY_TOKEN = "token";
     private static final String KEY_PAIR_CODE = "pair_code";
     /** 运行时内容版本：改了 assets/runtime 就 +1，APP 升级后自动重新解压。 */
-    private static final String ASSET_VERSION = "13";
+    private static final String ASSET_VERSION = "14";
     private static final int HOST_PORT = 8787;
     private static final int DEMO_PORT = 4322;
 
@@ -410,6 +410,9 @@ public class MainActivity extends Activity {
 
         hostProcess = pb.start();
         pump(hostProcess, "engine");
+        // 内核已起：声明"我在干活"，否则切出界面后系统会在几十秒内回收整个进程，
+        // 正在跑的那一轮直接消失（用户看到的是"切出去回来，回复没了"）。
+        EngineService.start(this);
         appendLog("[engine] port=" + hostPort + " runtime=" + runtime);
 
         if (!waitForHost(hostPort, 120000)) {
@@ -494,6 +497,7 @@ public class MainActivity extends Activity {
     }
 
     private void stopEngine() {
+        EngineService.stop(this);
         kill(demoProcess);
         demoProcess = null;
         kill(hostProcess);
@@ -1279,6 +1283,13 @@ public class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------------ 生命周期
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // 回到前台：若内核还在跑，确保前台服务也活着（服务可能被系统杀过）。
+        if (engineReady) EngineService.start(this);
+    }
 
     @Override
     protected void onDestroy() {

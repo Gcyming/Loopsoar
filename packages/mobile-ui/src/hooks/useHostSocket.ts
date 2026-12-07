@@ -98,6 +98,24 @@ export function useHostSocket(options: UseHostSocketOptions): HostSocketHandle {
       timerRef.current = setTimeout(connect, delay);
     };
 
+    /**
+     * 回到前台时立刻重连，而不是等退避计时器。
+     *
+     * 为什么必须做：Android 把 WebView 挂到后台时，socket 往往已经半死
+     * （TCP 还在、对端已关），onclose 可能要几十秒后才到；而退避已经涨到 8s。
+     * 用户切回来看到的是"已断开、发消息没反应"——以为程序不工作了。
+     * 这里在可见性变化时直接重置退避并重连，切回来即恢复。
+     */
+    const onVisibility = (): void => {
+      if (disposed || typeof document === "undefined") return;
+      if (document.visibilityState !== "visible") return;
+      attemptsRef.current = 0;
+      const current = socketRef.current;
+      if (current && (current.readyState === WebSocket.OPEN || current.readyState === WebSocket.CONNECTING)) return;
+      connect();
+    };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+
     const connect = () => {
       if (disposed) return;
       clearTimer();
@@ -137,6 +155,7 @@ export function useHostSocket(options: UseHostSocketOptions): HostSocketHandle {
     connect();
     return () => {
       disposed = true;
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
       clearTimer();
       const ws = socketRef.current;
       socketRef.current = null;

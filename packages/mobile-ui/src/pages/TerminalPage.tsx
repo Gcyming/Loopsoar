@@ -278,6 +278,39 @@ export function TerminalPage(props: TerminalPageProps) {
       ) : null}
       {screen.error ? <div className="terminal-error">{screen.error}</div> : null}
       <div className="terminal-host" ref={xterm.containerRef} />
+      {/*
+        移动端软键盘没有 Ctrl / Esc / Tab / 方向键——没有这一行，终端在手机上只能跑
+        "一条命令 + 回车"，用不了 vim、补全、历史。这些都是标准 ANSI 序列，
+        直接写进终端输入即可（与真实按键完全等价）。
+      */}
+      <div className="terminal-keys">
+        {[
+          { label: "Esc", seq: "\u001b" },
+          { label: "Tab", seq: "\t" },
+          { label: "↑", seq: "\u001b[A" },
+          { label: "↓", seq: "\u001b[B" },
+          { label: "←", seq: "\u001b[D" },
+          { label: "→", seq: "\u001b[C" },
+          { label: "Ctrl-C", seq: "\u0003" },
+          { label: "Ctrl-D", seq: "\u0004" },
+          { label: "Ctrl-Z", seq: "\u001a" },
+          { label: "Ctrl-L", seq: "\u000c" },
+          { label: "Ctrl-R", seq: "\u0012" },
+        ].map((key) => (
+          <button
+            key={key.label}
+            type="button"
+            className="terminal-key"
+            onClick={() => {
+              const terminalId = terminalIdRef.current;
+              if (!terminalId) return;
+              for (const frame of encodeTerminalInputChunks(terminalId, key.seq)) send(frame);
+            }}
+          >
+            {key.label}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

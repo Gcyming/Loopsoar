@@ -144,14 +144,23 @@ export function useXterm(options: UseXtermOptions = {}): XtermHandle {
     const term = new Terminal({
       fontSize,
       fontFamily,
-      scrollback: 5000,
+      // 手机屏幕一次只看几十行：5000 行的回滚在低端机上光是维护缓冲区就要几十毫秒，
+      // 而用户几乎不会翻那么远。1000 行足够回溯，滚动明显更跟手。
+      scrollback: 1000,
       convertEol: false,
       cursorBlink: true,
       theme: TERMINAL_THEME,
       fontWeight: 400,
       fontWeightBold: 600,
-      lineHeight: 1.25,
+      lineHeight: 1.2,
       letterSpacing: 0,
+      // 移动端 WebView 没有硬件加速的 canvas 优化，DOM 渲染器在小屏上反而更稳。
+      // 关掉"平滑滚动"：它每帧都要重算滚动位置，流式输出时会和写屏抢主线程。
+      smoothScrollDuration: 0,
+      // 允许鼠标/触摸选中：长按复制命令输出是终端最常见的动作之一。
+      rightClickSelectsWord: false,
+      drawBoldTextInBrightColors: false,
+      minimumContrastRatio: 1,
     });
     term.open(container);
     termRef.current = term;
@@ -183,6 +192,8 @@ export function useXterm(options: UseXtermOptions = {}): XtermHandle {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       observer.disconnect();
       disposable.dispose();
+      // 待写内容直接丢弃：组件正在卸载，写进一个已 dispose 的终端只会抛错。
+      pendingRef.current = "";
       term.dispose();
       termRef.current = null;
     };
@@ -190,8 +201,37 @@ export function useXterm(options: UseXtermOptions = {}): XtermHandle {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /**
+   * 写屏合批。
+   *
+   * 为什么不能直接 write：终端输出是"每行一次"甚至"每几个字符一次"的高频流
+   * （`yes`、`pnpm install`、编译输出），每帧几十上百次 write 会把 xterm 的
+   * 解析器打满，主线程一卡，输入回显就延迟——这就是"性能一般"的来源。
+   * 这里用 rAF 把同一帧的写入合并成一次，并按 64KB 截断单帧积压（超长输出优先保最新）。
+   */
+  const pendingRef = useRef<string>("");
+  const rafRef = useRef<number | null>(null);
+  const flushWrite = () => {
+    rafRef.current = null;
+    const text = pendingRef.current;
+    if (!text) return;
+    pendingRef.current = "";
+    termRef.current?.write(text);
+  };
   const write = (chunk: string) => {
-    termRef.current?.write(chunk);
+    if (!chunk) return;
+    pendingRef.current += chunk;
+    // 单帧积压上限：超出就立刻冲一次，避免"攒了几百 KB 才画"导致长时间白屏
+    if (pendingRef.current.length > 64 * 1024) {
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      flushWrite();
+      return;
+    }
+    if (rafRef.current !== null) return;
+    rafRef.current = window.requestAnimationFrame(flushWrite);
   };
   const fit = () => {
     const container = containerRef.current;
@@ -206,6 +246,12 @@ export function useXterm(options: UseXtermOptions = {}): XtermHandle {
     };
   };
   const reset = () => {
+    // 先丢掉待写内容：reset 的语义是"清屏重来"，随后补写的旧积压会让画面倒退。
+    pendingRef.current = "";
+    if (rafRef.current !== null) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
     termRef.current?.reset();
   };
 

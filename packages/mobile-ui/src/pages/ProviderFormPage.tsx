@@ -374,6 +374,20 @@ export function ProviderFormPage({ settings, modelsApi, headersApi, provider, on
                       <span className="provider-model-name">{model.id}</span>
                       {isCurrent ? <span className="provider-model-tag">当前</span> : null}
                     </button>
+                    <button
+                      type="button"
+                      className="provider-model-del"
+                      aria-label={`删除模型 ${model.id}`}
+                      onClick={() => {
+                        // 删模型只动本地草稿，保存时整体提交——与其它字段一致。
+                        // 但若删的是"当前模型"，必须同时清掉 model，否则设置里留着
+                        // 一个已不存在的模型名，下一轮请求直接 400。
+                        patch({ models: form.models.filter((m) => m.id !== model.id) });
+                        if (isCurrent) void settings.saveNow({ model: "" });
+                      }}
+                    >
+                      <Icon name="trash" size={14} />
+                    </button>
                     {isCurrent ? null : (
                       <button
                         type="button"

@@ -8,6 +8,7 @@
  * 列表项显示供应商名 + Base URL + 模型数 + 当前标记；点进去是那一家的设置页。
  * 行内不画箭头（用户明确要求全应用禁止这类提示），整行可点用形状表达。
  */
+import { useState } from "react";
 import type { HealthInfo } from "../api/types.js";
 import { Icon } from "../icons/index.js";
 import type { SettingsHandle } from "../hooks/useSettings.js";
@@ -21,11 +22,14 @@ export interface ModelPageProps {
   onOpenProvider: (providerId: string) => void;
   /** 下拉刷新（重新读设置，不做网络请求）。 */
   onRefresh: () => void;
+  /** 删除某一家供应商（连同它的模型与 Key）。 */
+  onDeleteProvider: (providerId: string) => void;
 }
 
-export function ModelPage({ settings, health, onAddProvider, onOpenProvider, onRefresh }: ModelPageProps) {
+export function ModelPage({ settings, health, onAddProvider, onOpenProvider, onRefresh, onDeleteProvider }: ModelPageProps) {
   const providers = settings.draft?.providers ?? [];
   const active = settings.draft?.activeProviderId;
+  const [confirmId, setConfirmId] = useState<string | null>(null);
 
   return (
     <div className="settings-page model-page">
@@ -59,7 +63,7 @@ export function ModelPage({ settings, health, onAddProvider, onOpenProvider, onR
             const isActive = provider.id === active;
             const currentModel = isActive ? settings.draft?.model ?? "" : "";
             return (
-              <li key={provider.id}>
+              <li key={provider.id} className="provider-row">
                 <button
                   type="button"
                   className={"model-item provider-item" + (isActive ? " model-item-active" : "")}
@@ -75,11 +79,44 @@ export function ModelPage({ settings, health, onAddProvider, onOpenProvider, onR
                   </span>
                   {isActive ? <Icon name="check" size={15} className="text-ember" /> : null}
                 </button>
+                <button
+                  type="button"
+                  className="provider-delete"
+                  aria-label={`删除供应商 ${provider.name}`}
+                  onClick={() => setConfirmId(provider.id)}
+                >
+                  <Icon name="trash" size={15} />
+                </button>
               </li>
             );
           })}
         </ul>
       )}
+
+      {confirmId ? (
+        <div className="sheet-backdrop" onClick={() => setConfirmId(null)}>
+          <div className="sheet" onClick={(event) => event.stopPropagation()}>
+            <div className="sheet-title">删除「{providers.find((p) => p.id === confirmId)?.name}」？</div>
+            <div className="sheet-hint">
+              它的 API Key 与模型配置会一并删除，无法恢复。正在使用它的话，需要先切到别的供应商。
+            </div>
+            <button
+              type="button"
+              className="sheet-item sheet-item-danger"
+              onClick={() => {
+                const id = confirmId;
+                setConfirmId(null);
+                onDeleteProvider(id);
+              }}
+            >
+              删除
+            </button>
+            <button type="button" className="sheet-cancel" onClick={() => setConfirmId(null)}>
+              取消
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {health?.llm?.configured === false && providers.length > 0 ? (
         <div className="settings-muted">还没有选中模型：进入某一家，点一个模型即可生效。</div>

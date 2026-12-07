@@ -38,7 +38,7 @@ interface CompositionRoot {
  */
 const COMPOSITION_ROOTS: Record<string, CompositionRoot> = {
   "packages/mobile-host/src/server.ts": {
-    ceiling: 1481,
+    ceiling: 1479,
     reason:
       "移动端宿主的 HTTP 路由总表与装配根：鉴权、会话、工作区、聊天、审批、设置、文件、浏览器在同一条请求管线里按顺序判定，拆成多个 handler 会让「哪条路由先于哪条判定」变成隐式的。已把浏览器三条路由（browseRoutes.ts）、WebSocket 握手与订阅协议（kernelSocket.ts）外移。",
     target:

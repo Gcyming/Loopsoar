@@ -61,6 +61,7 @@ import { handleSessionRoutes } from "./sessionRoutes.js";
 import { handleContentRoutes } from "./contentRoutes.js";
 import { handleSessionOpsRoutes } from "./sessionOps.js";
 import { importContentFile } from "./contentImport.js";
+import { readImageAttachment } from "./attachment.js";
 import { allSessionIds, summarizeSession, titleFromEvents, type SessionViewDeps } from "./sessionView.js";
 import { MobileExtensionHost } from "./extensionHost.js";
 import { McpHost, resolveMcpCommand } from "./mcpHost.js";
@@ -361,15 +362,10 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
 
   const memory = new HostMemory(dataDir);
   const skills = new SkillHost(dataDir, workspaceRoot);
-  /**
-   * 扩展宿主：与桌面**同一份 worker**（extensionWorker.mjs）与同一套协议，
-   * 但裁掉了市场/信任/签名与贡献点——手机上没有安装渠道，也没有消费命令/主题的 UI。
-   * 保留主线：扩展注册的工具走与本地工具完全相同的权限链。
-   */
+  // 扩展宿主：与桌面同一份 worker 与协议；裁掉市场/信任/签名与贡献点（见 extensionHost.ts）。
   const extensions = new MobileExtensionHost({
     dir: path.join(dataDir, "extensions"),
     stateFile: path.join(dataDir, "extensions-state.json"),
-    // 候选路径由 extensionHost 自己算（APK / 开发 / 仓库三种形态各不相同）。
     workerScript: "auto",
     registry,
     onChange: () => broadcast({ type: "settings/updated" }),
@@ -618,6 +614,8 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     getContextCompressRatio: () => settings.read().compressRatio ?? 0.75,
     ...(maxOutputOf() ? { getMaxOutputTokens: () => maxOutputOf() } : {}),
     // 记忆召回 + 技能提示
+    // 图片附件：网页拿不到文件字节，只有宿主能读（见 attachment.ts）。
+    readImageAttachment: (filePath: string) => readImageAttachment({ workspaceRoot, dataDir }, filePath),
     getMemoryFor: (text) => memory.promptFor(text),
     getSkillPrompt: (text) => skills.promptFor(text),
     // 器魂：设置可关；账本落本机（不与桌面共用，这是明确的产品决定，health 里也写明）。

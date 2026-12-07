@@ -1,3 +1,4 @@
+D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mobile/EngineService.class
 D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mobile/MainActivity$1.class
 D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mobile/MainActivity$10.class
 D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mobile/MainActivity$11.class

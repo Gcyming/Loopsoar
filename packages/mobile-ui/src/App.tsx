@@ -269,6 +269,8 @@ export function App() {
 
   /** 回滚后放回输入框的原文（ChatPage 消费后清空）。 */
   const [prefill, setPrefill] = useState<string | null>(null);
+  /** 附件标记：追加到草稿（与 prefill 的"替换"语义区分开）。 */
+  const [appendText, setAppendText] = useState<string | null>(null);
   const chatApi = useMemo(() => createChatApi(http), [http]);
   const kernelApi = useMemo(() => createKernelApi(http), [http]);
   const approvalApi = useMemo(() => createApprovalApi(http), [http]);
@@ -833,6 +835,28 @@ export function App() {
   const sessionViews = useMemo(() => toSessionViews(session.sessions), [session.sessions]);
   const workspaceRoot = health.health?.workspace ?? settings.settings?.workspaceRoot ?? "";
 
+  /**
+   * 添加附件：原生选文件 → 把路径写成 `【附件】路径【/附件】` 追加到输入框。
+   *
+   * 为什么用这个标记而不是上传：内核与文件在同一个进程的文件系统里，
+   * 复制一份 base64 过 HTTP 只是白白多一次拷贝（几 MB 的图会明显卡）。
+   * 标记由 ChatService 的 imageAttachmentParts 解析成多模态 part，
+   * 与 PC 端完全同一套约定。
+   */
+  const attachFiles = useCallback(
+    async (kind: "image" | "file") => {
+      try {
+        const paths = await pickFiles(false);
+        if (paths.length === 0) return;
+        const marker = paths.map((filePath) => `【附件】${filePath}【/附件】`).join("\n");
+        setAppendText(marker);
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : "选择附件失败");
+      }
+    },
+    [],
+  );
+
   const composerMenu: ComposerMenuItem[] = useMemo(() => {
     const items: ComposerMenuItem[] = [];
     if (pendingPageRef.current) {
@@ -851,6 +875,21 @@ export function App() {
       });
     }
     items.push(
+      // 附件排最前：这是输入区最常用的动作，不该埋在"设置/待办"后面。
+      {
+        key: "attach-image",
+        icon: "attach",
+        label: "添加图片",
+        hint: "发送后模型能直接看到",
+        onSelect: () => void attachFiles("image"),
+      },
+      {
+        key: "attach-file",
+        icon: "file",
+        label: "添加文件",
+        hint: "文本文件会作为引用发给模型",
+        onSelect: () => void attachFiles("file"),
+      },
       { key: "toggle-engine", icon: "globe", label: engine === "agent" ? "切到浏览器" : "切回 Agent", onSelect: toggleEngine },
       { key: "files", icon: "files", label: "工作区文件", onSelect: () => openTab("files") },
       { key: "todos", icon: "todo", label: "刷新待办", onSelect: () => todos.refresh() },
@@ -858,7 +897,7 @@ export function App() {
       { key: "settings", icon: "settings", label: "设置", onSelect: () => openTab("settings") },
     );
     return items;
-  }, [engine, openTab, send, todos, toggleEngine]);
+  }, [attachFiles, engine, openTab, send, todos, toggleEngine]);
 
   if (!paired) {
     return <PairPage state={pairing} onSubmit={submitPairing} />;
@@ -966,6 +1005,8 @@ export function App() {
             lastUserTurn={lastUserTurn}
             prefill={prefill}
             onPrefillConsumed={() => setPrefill(null)}
+            appendText={appendText}
+            onAppendConsumed={() => setAppendText(null)}
             messageActions={{
               onRollback: (messageId) => void rollbackTo(messageId),
               onFork: (messageId) => void forkAtMessage(messageId),
@@ -1093,6 +1134,17 @@ export function App() {
             onAddProvider={() => setProviderEdit({ id: null })}
             onOpenProvider={(providerId) => setProviderEdit({ id: providerId })}
             onRefresh={() => void settings.reload()}
+            onDeleteProvider={(providerId) => {
+              // 删掉的是"配置"：若删的正好在用，把当前供应商一起清掉，
+              // 否则设置里会留下一个指向不存在供应商的 activeProviderId（下一轮 401 且看不出原因）。
+              const providers = (settings.draft?.providers ?? []).filter((p) => p.id !== providerId);
+              const patch: Record<string, unknown> = { providers };
+              if (settings.draft?.activeProviderId === providerId) {
+                patch.activeProviderId = null;
+                patch.model = "";
+              }
+              void settings.saveNow(patch);
+            }}
           />
         )}
       </div>
