@@ -83,7 +83,7 @@ public class MainActivity extends Activity {
     private static final String KEY_TOKEN = "token";
     private static final String KEY_PAIR_CODE = "pair_code";
     /** 运行时内容版本：改了 assets/runtime 就 +1，APP 升级后自动重新解压。 */
-    private static final String ASSET_VERSION = "12";
+    private static final String ASSET_VERSION = "13";
     private static final int HOST_PORT = 8787;
     private static final int DEMO_PORT = 4322;
 
@@ -98,6 +98,9 @@ public class MainActivity extends Activity {
     private static final int COLOR_DANGER = Color.rgb(255, 107, 107);
 
     private static final int REQ_FILE_CHOOSER = 4201;
+    /** 选文件并回传**真实路径**（与 REQ_FILE_CHOOSER 不同：那条路只回 content URI 给网页）。 */
+    private static final int REQ_FILE_PATH = 4202;
+    private static final int REQ_FILES_PATH = 4203;
     /** 目录选择器（ACTION_OPEN_DOCUMENT_TREE）的请求码。 */
     private static final int REQ_FOLDER_PICKER = 4202;
 
@@ -151,8 +154,27 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ 启动画面
 
+    /**
+     * 把 WebView 从它的父容器里摘下来。
+     *
+     * 为什么必须有这一步：重启内核时 showSplash() 会 root.removeAllViews()，
+     * 被摘掉的是装着 WebView 的那个 column——但 WebView 本身仍是 column 的孩子。
+     * 随后 showWeb() 新建一个 column 再 addView(webView)，Android 直接抛
+     * "The specified child already has a parent. You must call removeView() on the
+     * child's parent first."，而这句发生在 UI 线程的 Runnable 里 → 未捕获异常 → 进程退出。
+     * 用户看到的就是"点重启内核，App 直接没了"。
+     */
+    private void detachWebView() {
+        if (webView == null) return;
+        android.view.ViewParent parent = webView.getParent();
+        if (parent instanceof ViewGroup) {
+            ((ViewGroup) parent).removeView(webView);
+        }
+    }
+
     private void showSplash(String text) {
         engineReady = false;
+        detachWebView();
         root.removeAllViews();
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -236,6 +258,8 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 engineReady = false;
+                // 与 showSplash 同理：不先摘掉 WebView，恢复时 addView 会因"已有父容器"崩掉。
+                detachWebView();
                 root.removeAllViews();
                 ScrollView scroll = new ScrollView(MainActivity.this);
                 LinearLayout box = new LinearLayout(MainActivity.this);
@@ -717,6 +741,10 @@ public class MainActivity extends Activity {
             webView = new WebView(this);
             webView.setBackgroundColor(COLOR_INK);
             configureWebView(webView);
+        } else {
+            // 防御：正常路径已经在 showSplash 里摘过了，这里再兜一次，
+            // 免得以后有人加一条"不经过 showSplash 的 showWeb"又踩同一个坑。
+            detachWebView();
         }
         column.addView(webView, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -936,6 +964,26 @@ public class MainActivity extends Activity {
             }
             return;
         }
+        if (requestCode == REQ_FILE_PATH || requestCode == REQ_FILES_PATH) {
+            java.util.List<String> picked = new java.util.ArrayList<String>();
+            if (resultCode == RESULT_OK && data != null) {
+                // 多选走 ClipData，单选走 getData()——两者都要处理：
+                // 有些 ROM 在多选时只填 ClipData，单选时只填 Data。
+                android.content.ClipData clip = data.getClipData();
+                if (clip != null) {
+                    for (int i = 0; i < clip.getItemCount(); i++) {
+                        String path = pathFromUri(clip.getItemAt(i).getUri());
+                        if (path != null) picked.add(path);
+                    }
+                }
+                if (picked.isEmpty() && data.getData() != null) {
+                    String path = pathFromUri(data.getData());
+                    if (path != null) picked.add(path);
+                }
+            }
+            deliverPickedPaths(picked.toArray(new String[0]));
+            return;
+        }
         if (requestCode == REQ_FOLDER_PICKER) {
             String path = null;
             if (resultCode == RESULT_OK && data != null && data.getData() != null) {
@@ -979,6 +1027,146 @@ public class MainActivity extends Activity {
                 }
             });
         }
+
+        /**
+         * 选**单个文件**并返回它在设备上的真实路径。
+         *
+         * 为什么不复用 WebView 的 onShowFileChooser：那条路只能把文件作为
+         * content:// URI 交给网页，网页拿不到路径，也就没法让内核去读它
+         * （技能/规则/扩展的导入都要「读这个文件的字节」）。
+         */
+        @JavascriptInterface
+        public void pickFile() {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    openFilePickerForPath();
+                }
+            });
+        }
+
+        /** 选多个文件（批量导入记忆）。逐个回传路径数组。 */
+        @JavascriptInterface
+        public void pickFiles() {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    openFilePickerForPaths(true);
+                }
+            });
+        }
+    }
+
+    /**
+     * 打开系统文件选择器，结果在 onActivityResult 里按 URI 还原成真实路径。
+     *
+     * 为什么 ACTION_GET_CONTENT 而不是 ACTION_OPEN_DOCUMENT：前者在所有 ROM 上都有
+     * （包括没有 DocumentsUI 的裁剪系统），后者在个别 ROM 上会直接抛 ActivityNotFound。
+     * 代价是拿不到持久授权——但我们只要"读一次字节"，不需要长期持有。
+     */
+    private void openFilePickerForPath() {
+        openFilePickerForPaths(false);
+    }
+
+    private void openFilePickerForPaths(boolean multiple) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.setType("*/*");
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            if (multiple) intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+            startActivityForResult(Intent.createChooser(intent, "选择文件"), multiple ? REQ_FILES_PATH : REQ_FILE_PATH);
+        } catch (Exception err) {
+            appendLog("[picker] 打开文件选择器失败：" + err.getMessage());
+            deliverPickedPaths(new String[0]);
+        }
+    }
+
+    /**
+     * content:// URI → 设备真实路径。
+     *
+     * 两条路都试：
+     *   1) MediaStore / Download 这类 provider 的 `_data` 列（绝大多数文件管理器会给）；
+     *   2) 兜底：把内容复制到应用缓存目录，返回那个副本的路径。
+     * 第二条是必要的——Android 10+ 的分区存储下很多 provider 不再暴露 _data，
+     * 而没有路径内核就读不到文件。复制一份的代价（几 KB~几 MB）远小于"选了但用不了"。
+     */
+    private String pathFromUri(Uri uri) {
+        if (uri == null) return null;
+        String scheme = uri.getScheme();
+        if (scheme == null || "file".equals(scheme)) return uri.getPath();
+        // ① 查 _data 列
+        android.database.Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(uri, new String[]{"_data"}, null, null, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex("_data");
+                if (index >= 0) {
+                    String data = cursor.getString(index);
+                    if (data != null && data.length() > 0) return data;
+                }
+            }
+        } catch (Exception ignored) {
+            // provider 不支持 _data：走复制
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        // ② 复制到缓存目录
+        InputStream in = null;
+        OutputStream out = null;
+        try {
+            String name = queryDisplayName(uri);
+            File dir = new File(getCacheDir(), "picked");
+            mkdirs(dir);
+            File target = new File(dir, System.currentTimeMillis() + "-" + name);
+            in = getContentResolver().openInputStream(uri);
+            if (in == null) return null;
+            out = new FileOutputStream(target);
+            copy(in, out);
+            return target.getAbsolutePath();
+        } catch (Exception err) {
+            appendLog("[picker] 无法解析文件路径：" + err.getMessage());
+            return null;
+        } finally {
+            closeQuietly(in);
+            closeQuietly(out);
+        }
+    }
+
+    /** provider 里的显示名（复制到缓存时用来保留扩展名）。 */
+    private String queryDisplayName(Uri uri) {
+        android.database.Cursor cursor = null;
+        try {
+            cursor = getContentResolver().query(uri, null, null, null, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                int index = cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                if (index >= 0) {
+                    String name = cursor.getString(index);
+                    if (name != null && name.length() > 0) return name.replaceAll("[^A-Za-z0-9._-]", "_");
+                }
+            }
+        } catch (Exception ignored) {
+            // 拿不到就用时间戳命名
+        } finally {
+            if (cursor != null) cursor.close();
+        }
+        return "picked.bin";
+    }
+
+    /** 把选中的路径回给网页（一次性全局回调，与目录选择同一套约定）。 */
+    private void deliverPickedPaths(String[] paths) {
+        StringBuilder json = new StringBuilder("[");
+        for (int i = 0; i < paths.length; i++) {
+            if (i > 0) json.append(",");
+            json.append(paths[i] == null ? "null" : "\"" + paths[i].replace("\\", "\\\\").replace("\"", "\\\"") + "\"");
+        }
+        json.append("]");
+        final String script = "(function(){ var cb=window.__loopsoarFilesPicked; if(cb) cb(" + json + "); })()";
+        ui.post(new Runnable() {
+            @Override
+            public void run() {
+                if (webView != null) webView.evaluateJavascript(script, null);
+            }
+        });
     }
 
     private void openFolderPicker() {

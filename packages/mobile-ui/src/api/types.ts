@@ -151,6 +151,8 @@ export interface SessionSummary {
   messageCount?: number;
   /** v2：归属工作区（对话抽屉按它分组）；缺省视为 default。 */
   workspaceId?: string;
+  /** 置顶时间（毫秒）；有值 = 置顶。 */
+  pinnedAt?: number;
 }
 
 export interface SessionsResponse {
@@ -337,7 +339,12 @@ export interface MemoryItem {
   text: string;
   tags: string[];
   createdAt: number;
+  /** 分类（fact / preference / lesson …）。 */
+  category?: string;
+  /** 召回分数（仅搜索时）。 */
   score?: number;
+  /** 召回理由（仅搜索时）：词面/精确/常用/关联/冷启动/标签。 */
+  reasons?: string[];
 }
 
 export interface FsEntry {
@@ -498,4 +505,6 @@ export interface SessionView {
   messageCount?: number;
   /** v2：归属工作区（对话抽屉按它分组）；缺省视为 default。 */
   workspaceId?: string;
+  /** 置顶时间（毫秒）；有值 = 置顶。 */
+  pinnedAt?: number;
 }

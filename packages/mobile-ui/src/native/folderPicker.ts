@@ -21,12 +21,18 @@
 /** 原生桥对象；非 Android 壳（桌面浏览器、开发环境）里不存在。 */
 interface LoopsoarPickFolderBridge {
   pickFolder: () => void;
+  /** 选单个文件，回传真实路径（见 native/filePicker.ts）。 */
+  pickFile?: () => void;
+  /** 选多个文件。 */
+  pickFiles?: () => void;
 }
 
 declare global {
   interface Window {
     LoopsoarPickFolder?: LoopsoarPickFolderBridge;
     __loopsoarFolderPicked?: (path: string | null) => void;
+    /** 选文件的原生回调（见 native/filePicker.ts）。 */
+    __loopsoarFilesPicked?: (paths: string[]) => void;
   }
 }
 

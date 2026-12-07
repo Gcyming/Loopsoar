@@ -101,7 +101,17 @@ function formatStamp(ts: number | undefined): string {
   return day + " " + time;
 }
 
-export function MessageCard({ message }: { message: MobileChatMessage }) {
+/** 消息上的动作（对齐 PC 的 ChatMessageView）：回滚到这里 / 从这里分叉 / 复制。 */
+export interface MessageActions {
+  /** 回滚到这条用户消息（删掉它之后的对话，正文放回输入框）。生成中不可用。 */
+  onRollback?: (messageId: string) => void;
+  /** 从这条消息处开分支。 */
+  onFork?: (messageId: string) => void;
+  /** 复制正文。 */
+  onCopy?: (text: string) => void;
+}
+
+export function MessageCard({ message, actions }: { message: MobileChatMessage; actions?: MessageActions }) {
   const badge = statusLabel(message);
   const stamp = formatStamp(message.createdAt);
   // 正文权威（finalText / delta 累积）已由 message.text 渲染；timeline 的 body 步骤
@@ -129,7 +139,40 @@ export function MessageCard({ message }: { message: MobileChatMessage }) {
         </div>
       ) : null}
       {badge ? <span className="msg-card-badge">{badge}</span> : null}
-      {stamp ? <time className="msg-card-time" dateTime={new Date(message.createdAt ?? 0).toISOString()}>{stamp}</time> : null}
+      <div className="msg-card-foot">
+        {stamp ? <time className="msg-card-time" dateTime={new Date(message.createdAt ?? 0).toISOString()}>{stamp}</time> : null}
+        {actions && message.status !== "streaming" ? (
+          <div className="msg-card-actions">
+            {actions.onCopy && message.text ? (
+              <button type="button" className="msg-action" onClick={() => actions.onCopy!(message.text)} aria-label="复制">
+                <Icon name="copy" size={13} />
+              </button>
+            ) : null}
+            {message.role === "user" && actions.onRollback ? (
+              <button
+                type="button"
+                className="msg-action"
+                onClick={() => actions.onRollback!(message.id)}
+                aria-label="回滚到这里"
+                title="删掉这条之后的对话，正文放回输入框"
+              >
+                <Icon name="restore" size={13} />
+              </button>
+            ) : null}
+            {actions.onFork ? (
+              <button
+                type="button"
+                className="msg-action"
+                onClick={() => actions.onFork!(message.id)}
+                aria-label="从这里分叉"
+                title="保留当前会话，另开一条分支"
+              >
+                <Icon name="branch" size={13} />
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
     </article>
   );
 }

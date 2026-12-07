@@ -1,13 +1,28 @@
 /**
  * 移动端记忆库（宿主侧）：core 的 MemoryStore 是纯逻辑，落盘与 IO 在这里。
  *
- * 为什么不用桌面那套 MemoryService：它绑定了 platform/vector/sqlite 与桌面 dataDir；
- * 移动端第一版只要「记住 + 召回」，用同一份 MemoryStore 语义 + 一个 JSON 文件即可，
- * 不会因为少了向量库就降级成另一套行为（五闸/取代/合并照旧生效）。
+ * 与桌面 MemoryService 的差别只在**外围**：桌面还挂了向量库、rerank、审查任务、
+ * 定时复述（这些都是"更多 IO 与更多后台线程"）。五闸/去重/取代/合并/召回排序
+ * 全部来自同一个 MemoryStore，所以行为与 PC 一致——这一点是刻意的：
+ * 同一句"记住…"在两端应该得到同一条记忆，而不是两套语义。
+ *
+ * 本轮补齐（此前只有 list/add/remove，与 PC 差得远）：
+ *   · update —— 改内容/分类/标签/重要度（PC 的"编辑"）；
+ *   · merge —— 手工合并两条同义记忆（PC 的"合并"）；
+ *   · stats —— 总数/分类分布/访问量（PC 面板顶部的统计）；
+ *   · recallDetailed —— 召回带**理由**（为什么召回这条），PC 的搜索诊断；
+ *   · graph —— 记忆图（core 的 buildMemoryGraph + layoutMemoryGraph）。
  */
 import fs from "node:fs";
 import path from "node:path";
-import { MemoryStore, type MemoryFact, type MemoryStoreState } from "loopsoar-core/memory";
+import {
+  MemoryStore,
+  buildMemoryGraph,
+  layoutMemoryGraph,
+  type MemoryFact,
+  type MemoryStats,
+  type MemoryStoreState,
+} from "loopsoar-core/memory";
 
 const WORKSPACE = "default";
 const AGENT = "loopsoar-mobile";
@@ -15,10 +30,37 @@ const AGENT = "loopsoar-mobile";
 export interface MobileMemoryItem {
   id: string;
   text: string;
+  title?: string;
   tags: string[];
-  createdAt: number;
   category: string;
+  /** 1..10；PC 面板显示为"重要度"。 */
+  importance: number;
+  /** 写入时间。 */
+  createdAt: number;
+  /** 最后访问时间（列表按它倒序，与 PC 一致）。 */
+  updatedAt: number;
+  accessCount: number;
+  source: string;
+  layer: string;
+  status: string;
+  /** 召回分数（仅搜索时）。 */
   score?: number;
+  /** 召回理由（仅搜索时）：词面命中 / 精确命中 / 激活度 / 图扩展 / 冷启动。 */
+  reasons?: string[];
+}
+
+export interface MemoryListQuery {
+  query?: string;
+  category?: string;
+  sortBy?: "updated" | "value" | "importance";
+  includeArchived?: boolean;
+  limit?: number;
+}
+
+export interface MemoryGraphView {
+  nodes: { id: string; label: string; kind: string; importance: number; x: number; y: number; activation: number }[];
+  edges: { from: string; to: string; kind: string }[];
+  stats: { sessions: number; facts: number; orphanFacts: number; semanticLinks: number };
 }
 
 export class HostMemory {
@@ -63,7 +105,10 @@ export class HostMemory {
     }
   }
 
-  add(text: string, opts: { tags?: string[]; category?: string; importance?: number; source?: string } = {}): MemoryFact[] {
+  add(
+    text: string,
+    opts: { tags?: string[]; category?: string; importance?: number; source?: string } = {},
+  ): MemoryFact[] {
     const result = this.store.write([
       {
         content: text,
@@ -80,32 +125,119 @@ export class HostMemory {
     return result.added;
   }
 
+  /** 编辑：与 PC 的"编辑"同一入口（store.update 会重建索引/更新时间）。 */
+  update(
+    id: string,
+    patch: { text?: string; category?: string; tags?: string[]; importance?: number },
+  ): MobileMemoryItem | null {
+    const next = this.store.update(id, {
+      ...(patch.text !== undefined ? { content: patch.text } : {}),
+      ...(patch.category !== undefined ? { category: patch.category } : {}),
+      ...(patch.tags !== undefined ? { tags: patch.tags } : {}),
+      ...(patch.importance !== undefined ? { importance: patch.importance } : {}),
+    });
+    if (!next) return null;
+    this.scheduleSave();
+    return this.toItem(next);
+  }
+
   remove(id: string): boolean {
     const ok = this.store.remove(id);
     if (ok) this.scheduleSave();
     return ok;
   }
 
-  list(query: string | undefined, limit = 50): MobileMemoryItem[] {
-    if (query && query.trim()) {
-      return this.store
-        .recall(query, limit, { workspaceId: WORKSPACE })
-        .map(({ fact, score }) => this.toItem(fact, score));
-    }
-    return this.store
-      .list({ workspaceId: WORKSPACE })
-      .slice(0, limit)
-      .map((fact) => this.toItem(fact));
+  /** 合并：保留第一条，其余并入（store.mergeGroup 会写 mergeTrail 并归档被并条目）。 */
+  merge(ids: readonly string[], reason = "用户手工合并"): { kept: string; merged: string[] } | null {
+    const result = this.store.mergeGroup(ids, reason);
+    if (result) this.scheduleSave();
+    return result;
   }
 
-  private toItem(fact: MemoryFact, score?: number): MobileMemoryItem {
+  get(id: string): MobileMemoryItem | null {
+    const fact = this.store.get(id);
+    return fact ? this.toItem(fact) : null;
+  }
+
+  list(opts: MemoryListQuery = {}): MobileMemoryItem[] {
+    const limit = Math.min(200, Math.max(1, opts.limit ?? 50));
+    const query = opts.query?.trim();
+    if (query) {
+      // 搜索走召回（带理由），与"注入提示词"同一套排序：
+      // 用户在这里看到的顺序，就是模型实际看到的顺序——两处不一致会让人无法判断。
+      return this.store
+        .recallDetailed(query, limit, { workspaceId: WORKSPACE })
+        .map((hit) => this.toItem(hit.fact, hit.score, hit.reasons));
+    }
+    const rows = this.store
+      .list({
+        workspaceId: WORKSPACE,
+        sortBy: opts.sortBy ?? "updated",
+        ...(opts.includeArchived ? { includeArchived: true } : {}),
+      })
+      .filter((fact) => !opts.category || fact.category === opts.category)
+      .slice(0, limit);
+    return rows.map((fact) => this.toItem(fact));
+  }
+
+  private toItem(fact: MemoryFact, score?: number, reasons?: string[]): MobileMemoryItem {
     return {
       id: fact.id,
       text: fact.content,
+      ...(fact.title ? { title: fact.title } : {}),
       tags: [...fact.tags],
-      createdAt: fact.timestamp,
       category: fact.category,
+      importance: fact.importance,
+      createdAt: fact.timestamp,
+      updatedAt: fact.lastAccessed,
+      accessCount: fact.accessCount,
+      source: fact.source,
+      layer: fact.layer,
+      status: fact.status,
       ...(score !== undefined ? { score } : {}),
+      ...(reasons && reasons.length > 0 ? { reasons } : {}),
+    };
+  }
+
+  stats(): MemoryStats & { categories: string[] } {
+    const stats = this.store.stats(WORKSPACE);
+    return { ...stats, categories: Object.keys(stats.byCategory).sort() };
+  }
+
+  /**
+   * 记忆图：core 负责建模与布局，这里只做"取数 + 归一化"。
+   *
+   * 为什么值得有：列表看不出"哪些记忆是同一簇、哪些是孤岛"。
+   * 图上孤零零的点就是应该删/合并的候选——这是 PC 面板最有用的一个视图。
+   */
+  graph(): MemoryGraphView {
+    const facts = this.store.list({ workspaceId: WORKSPACE });
+    // 会话节点：移动端没有独立的会话标题库，用「记忆来源会话 id」即可——
+    // 图上会话节点的作用是"把这些事实归到一起"，标题只是装饰。
+    const sessionIds = [...new Set(facts.map((fact) => fact.provenance?.sessionId).filter((id): id is string => Boolean(id)))];
+    const model = buildMemoryGraph({
+      facts,
+      sessions: sessionIds.map((sessionId) => ({ sessionId, workspaceId: WORKSPACE })),
+      usage: this.store.usageSnapshot(),
+      now: Date.now(),
+    });
+    const points = layoutMemoryGraph(model, { width: 320, height: 320, padding: 24 });
+    const byId = new Map(points.map((point) => [point.id, point]));
+    return {
+      nodes: model.nodes.map((node) => {
+        const point = byId.get(node.id);
+        return {
+          id: node.id,
+          label: node.label,
+          kind: node.kind,
+          importance: node.importance,
+          activation: node.activation,
+          x: point?.x ?? 160,
+          y: point?.y ?? 160,
+        };
+      }),
+      edges: model.edges.map((edge) => ({ from: edge.from, to: edge.to, kind: edge.kind })),
+      stats: model.stats,
     };
   }
 
@@ -134,9 +266,5 @@ export class HostMemory {
     }
     if (lines.length === 0) return "";
     return `【记忆召回】与本轮相关的既往记忆（可能过时，需要时用 memory_search 复查）：\n${lines.join("\n")}`;
-  }
-
-  stats(): { total: number } {
-    return { total: this.store.size() };
   }
 }

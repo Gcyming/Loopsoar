@@ -1,14 +1,14 @@
 /**
  * 侧边栏：搜索 → 可折叠工作区分组 → 设置 → 增加工作区。
  *
- * 三处改动（用户 0.0.2 反馈）：
- *   · **删掉头部**（Logo + 标题 + ✕）。关闭不需要按钮：点遮罩或向右滑即可。
- *     头部那一行只是重复品牌，占掉 56dp 还把一个「关闭」动作变成了必看的干扰。
- *   · **删掉所有分隔线**。分组之间靠间距与分组标题的层级表达，不靠线。
- *   · 「设置」移到「增加工作区」**上面**：设置是"回到应用"，增加工作区是"新建"，
- *     新建类动作应该在列表末尾而不是夹在导航中间。
+ * 会话操作（对齐 PC 的 SessionListPanel）：置顶、重命名、分叉、复制 ID、
+ * 清空历史、导出 Markdown、删除。**全部**放在行尾「⋯」的底部操作单里，
+ * 不做长按直达——长按在手机上既没有提示也容易误触，而「⋯」是可见的入口。
  *
- * 分组数据来自 session.workspaceId；没给就归「默认」，旧会话不需要迁移。
+ * 三处布局决定（沿用 0.0.2 反馈）：
+ *   · 没有头部（Logo/标题/✕）：点遮罩或向右滑即可关闭；
+ *   · 没有分隔线：分组靠间距与层级表达；
+ *   · 设置与「增加工作区」在底部一行，设置靠右。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon } from "../icons/index.js";
@@ -49,6 +49,11 @@ export interface SessionDrawerProps {
   onSelect: (sessionId: string) => void;
   onCreate: (workspaceId: string) => void;
   onDelete: (sessionId: string) => void;
+  onRename: (sessionId: string, title: string) => void;
+  onPin: (sessionId: string, pinned: boolean) => void;
+  onFork: (sessionId: string) => void;
+  onClear: (sessionId: string) => void;
+  onExport: (sessionId: string) => void;
   onAddWorkspace: () => void;
   addingWorkspace?: boolean;
   onOpenSettings: () => void;
@@ -61,17 +66,29 @@ interface Group {
   sessions: SessionView[];
 }
 
+/** 底部操作单里的一项。 */
+interface Action {
+  key: string;
+  label: string;
+  icon: "pin" | "edit" | "branch" | "copy" | "trash" | "compact" | "download";
+  danger?: boolean;
+  run: () => void;
+}
+
 export function SessionDrawer(props: SessionDrawerProps) {
   const {
     open, sessions, workspaces, activeId, busy, deletingId,
-    onSelect, onCreate, onDelete, onAddWorkspace, addingWorkspace, onOpenSettings, onClose,
+    onSelect, onCreate, onDelete, onRename, onPin, onFork, onClear, onExport,
+    onAddWorkspace, addingWorkspace, onOpenSettings, onClose,
   } = props;
-  const [confirmId, setConfirmId] = useState<string | null>(null);
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [collapsed, setCollapsed] = useState<Set<string>>(() => readCollapsed());
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const suppressClickRef = useRef(false);
-  const touchRef = useRef<{ x: number; y: number } | null>(null);
   /**
    * 拖动位移与起点。
    *
@@ -85,8 +102,10 @@ export function SessionDrawer(props: SessionDrawerProps) {
 
   useEffect(() => {
     if (!open) {
-      setConfirmId(null);
+      setMenuId(null);
       setQuery("");
+      setConfirmDelete(null);
+      setRenaming(null);
       return;
     }
     return () => {
@@ -99,13 +118,26 @@ export function SessionDrawer(props: SessionDrawerProps) {
     writeCollapsed(collapsed);
   }, [collapsed]);
 
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 2200);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
   const groups: Group[] = useMemo(() => {
     const keyword = query.trim().toLowerCase();
     const filtered = keyword
       ? sessions.filter((row) => row.title.toLowerCase().includes(keyword) || row.id.toLowerCase().includes(keyword))
       : sessions;
+    // 置顶在最前，其余按更新时间倒序（与 PC 的 sortSessions 同一规则）。
+    const sorted = [...filtered].sort((a, b) => {
+      const pa = a.pinnedAt ?? 0;
+      const pb = b.pinnedAt ?? 0;
+      if (pa !== pb) return pb - pa;
+      return (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
+    });
     const byWorkspace = new Map<string, SessionView[]>();
-    for (const row of filtered) {
+    for (const row of sorted) {
       const id = row.workspaceId ?? DEFAULT_WORKSPACE;
       const bucket = byWorkspace.get(id);
       if (bucket) bucket.push(row);
@@ -138,7 +170,7 @@ export function SessionDrawer(props: SessionDrawerProps) {
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
       suppressClickRef.current = true;
-      setConfirmId(sessionId);
+      setMenuId(sessionId);
     }, LONG_PRESS_MS);
   };
 
@@ -147,7 +179,7 @@ export function SessionDrawer(props: SessionDrawerProps) {
       suppressClickRef.current = false;
       return;
     }
-    setConfirmId(null);
+    setMenuId(null);
     onSelect(sessionId);
   };
 
@@ -160,13 +192,48 @@ export function SessionDrawer(props: SessionDrawerProps) {
     });
   };
 
-  /**
-   * 抽屉跟手拖动。
-   *
-   * 为什么不做"滑一下触发"：那只是把点击换成滑动，面板仍然是"啪"地消失。
-   * PC 的侧栏是跟手推拉的——手指走多远、面板走多远，松手再按速度决定吸附到哪一侧。
-   * 这里用 transform 实时改位移（不触发重排），松手时按"越过 1/3"或"快速甩动"决定去留。
-   */
+  const copyId = (sessionId: string) => {
+    // navigator.clipboard 在 http 页面上不可用（非安全上下文）——手机上访问的是
+    // 127.0.0.1，Chrome 视为安全，但 WebView 未必。失败就退回临时 textarea。
+    const fallback = (): void => {
+      const area = document.createElement("textarea");
+      area.value = sessionId;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      try {
+        document.execCommand("copy");
+        setNotice("已复制会话 ID");
+      } catch {
+        setNotice("复制失败：" + sessionId);
+      }
+      document.body.removeChild(area);
+    };
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(sessionId).then(() => setNotice("已复制会话 ID"), fallback);
+      return;
+    }
+    fallback();
+  };
+
+  const actionsFor = (session: SessionView): Action[] => [
+    {
+      key: "pin",
+      label: session.pinnedAt ? "取消置顶" : "置顶",
+      icon: "pin",
+      run: () => onPin(session.id, !session.pinnedAt),
+    },
+    { key: "rename", label: "重命名", icon: "edit", run: () => setRenaming({ id: session.id, value: session.title }) },
+    { key: "fork", label: "创建分支", icon: "branch", run: () => onFork(session.id) },
+    { key: "copy", label: "复制会话 ID", icon: "copy", run: () => copyId(session.id) },
+    { key: "export", label: "导出 Markdown", icon: "download", run: () => onExport(session.id) },
+    { key: "clear", label: "清空历史", icon: "compact", run: () => onClear(session.id) },
+    { key: "delete", label: "删除会话", icon: "trash", danger: true, run: () => setConfirmDelete(session.id) },
+  ];
+
+  const menuSession = menuId ? sessions.find((session) => session.id === menuId) : undefined;
+
   const onPointerDown = (event: React.PointerEvent) => {
     dragStart.current = { x: event.clientX, t: Date.now() };
     setDragX(0);
@@ -247,7 +314,7 @@ export function SessionDrawer(props: SessionDrawerProps) {
                   <ul className="drawer-list">
                     {group.sessions.map((session) => {
                       const active = session.id === activeId;
-                      const confirming = confirmId === session.id;
+                      const pinned = Boolean(session.pinnedAt);
                       return (
                         <li key={session.id} className={"drawer-item" + (active ? " drawer-item-active" : "")}>
                           <div className="drawer-item-row">
@@ -260,11 +327,14 @@ export function SessionDrawer(props: SessionDrawerProps) {
                               onPointerCancel={cancelPress}
                               onContextMenu={(event) => {
                                 event.preventDefault();
-                                setConfirmId(session.id);
+                                setMenuId(session.id);
                               }}
                               onClick={() => handleSelect(session.id)}
                             >
-                              <span className="drawer-item-title">{session.title}</span>
+                              <span className="drawer-item-title">
+                                {pinned ? <Icon name="pin" size={11} className="drawer-item-pin" /> : null}
+                                {session.title}
+                              </span>
                               <span className="drawer-item-preview">
                                 <Icon name="history" size={11} />
                                 {sessionMeta(session.turn, session.updatedAt)}
@@ -274,28 +344,11 @@ export function SessionDrawer(props: SessionDrawerProps) {
                               type="button"
                               className="drawer-item-more"
                               aria-label="会话操作"
-                              onClick={() => setConfirmId(confirming ? null : session.id)}
+                              onClick={() => setMenuId(menuId === session.id ? null : session.id)}
                             >
                               <Icon name="more" size={15} />
                             </button>
                           </div>
-                          {confirming ? (
-                            <div className="drawer-item-confirm">
-                              <span>删除该会话？</span>
-                              <button
-                                type="button"
-                                className="drawer-item-danger"
-                                disabled={deletingId === session.id}
-                                onClick={() => {
-                                  setConfirmId(null);
-                                  onDelete(session.id);
-                                }}
-                              >
-                                {deletingId === session.id ? "删除中…" : "删除"}
-                              </button>
-                              <button type="button" onClick={() => setConfirmId(null)}>取消</button>
-                            </div>
-                          ) : null}
                         </li>
                       );
                     })}
@@ -307,7 +360,6 @@ export function SessionDrawer(props: SessionDrawerProps) {
               </section>
             );
           })}
-
         </div>
 
         {/* 底部一行：左边是"新建类"动作，右边是设置。
@@ -327,6 +379,90 @@ export function SessionDrawer(props: SessionDrawerProps) {
             <Icon name="settings" size={19} />
           </button>
         </div>
+
+        {notice ? <div className="drawer-notice">{notice}</div> : null}
+
+        {menuSession ? (
+          <div className="sheet-backdrop" onClick={() => setMenuId(null)}>
+            <div className="sheet" onClick={(event) => event.stopPropagation()}>
+              <div className="sheet-title">{menuSession.title}</div>
+              {actionsFor(menuSession).map((action) => (
+                <button
+                  key={action.key}
+                  type="button"
+                  className={"sheet-item" + (action.danger ? " sheet-item-danger" : "")}
+                  onClick={() => {
+                    setMenuId(null);
+                    action.run();
+                  }}
+                >
+                  <Icon name={action.icon} size={16} />
+                  {action.label}
+                </button>
+              ))}
+              <button type="button" className="sheet-cancel" onClick={() => setMenuId(null)}>
+                取消
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {renaming ? (
+          <div className="sheet-backdrop" onClick={() => setRenaming(null)}>
+            <div className="sheet" onClick={(event) => event.stopPropagation()}>
+              <div className="sheet-title">重命名会话</div>
+              <input
+                className="sheet-input"
+                value={renaming.value}
+                autoFocus
+                onChange={(event) => setRenaming({ ...renaming, value: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.key !== "Enter") return;
+                  const next = renaming.value.trim();
+                  if (next) onRename(renaming.id, next);
+                  setRenaming(null);
+                }}
+              />
+              <button
+                type="button"
+                className="sheet-item"
+                onClick={() => {
+                  const next = renaming.value.trim();
+                  if (next) onRename(renaming.id, next);
+                  setRenaming(null);
+                }}
+              >
+                保存
+              </button>
+              <button type="button" className="sheet-cancel" onClick={() => setRenaming(null)}>
+                取消
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {confirmDelete ? (
+          <div className="sheet-backdrop" onClick={() => setConfirmDelete(null)}>
+            <div className="sheet" onClick={(event) => event.stopPropagation()}>
+              <div className="sheet-title">删除该会话？</div>
+              <div className="sheet-hint">会话历史会一并删除，无法恢复。</div>
+              <button
+                type="button"
+                className="sheet-item sheet-item-danger"
+                disabled={deletingId === confirmDelete}
+                onClick={() => {
+                  onDelete(confirmDelete);
+                  setConfirmDelete(null);
+                }}
+              >
+                {deletingId === confirmDelete ? "删除中…" : "删除"}
+              </button>
+              <button type="button" className="sheet-cancel" onClick={() => setConfirmDelete(null)}>
+                取消
+              </button>
+            </div>
+          </div>
+        ) : null}
       </aside>
     </div>
   );

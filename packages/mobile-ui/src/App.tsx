@@ -24,10 +24,12 @@ import { createHeadersApi } from "./api/headersApi.js";
 import { createMcpApi } from "./api/mcpApi.js";
 import { createMemoryApi } from "./api/memoryApi.js";
 import { createContentApi } from "./api/contentApi.js";
+import { pickFiles } from "./native/filePicker.js";
 import { swipeAction, swipeDirection } from "./state/swipe.js";
 import { createPairApi } from "./api/pairApi.js";
 import { createRuntimesApi } from "./api/runtimesApi.js";
 import { createSessionsApi } from "./api/sessionsApi.js";
+import { createSessionOpsApi } from "./api/sessionOpsApi.js";
 import { createSettingsApi } from "./api/settingsApi.js";
 import { createTodosApi } from "./api/todosApi.js";
 import { createToolsApi } from "./api/toolsApi.js";
@@ -259,6 +261,14 @@ export function App() {
 
   const pairApi = useMemo(() => createPairApi(http), [http]);
   const sessionsApi = useMemo(() => createSessionsApi(http), [http]);
+  const sessionOpsApi = useMemo(() => createSessionOpsApi(http), [http]);
+  /** 回滚/分叉后强制重拉投影（历史被改写，缓存作废）。 */
+  const [kernelReloadToken, setKernelReloadToken] = useState(0);
+  /** 内容导入进行中（按钮禁用态）。 */
+  const [importing, setImporting] = useState(false);
+
+  /** 回滚后放回输入框的原文（ChatPage 消费后清空）。 */
+  const [prefill, setPrefill] = useState<string | null>(null);
   const chatApi = useMemo(() => createChatApi(http), [http]);
   const kernelApi = useMemo(() => createKernelApi(http), [http]);
   const approvalApi = useMemo(() => createApprovalApi(http), [http]);
@@ -275,6 +285,34 @@ export function App() {
   const mcpApi = useMemo(() => createMcpApi(http), [http]);
   const memoryApi = useMemo(() => createMemoryApi(http), [http]);
   const contentApi = useMemo(() => createContentApi(http), [http]);
+
+  /**
+   * 从设备文件导入内容。
+   *
+   * 两步走是必须的：原生选择器只能给出**路径**（它不知道这个文件是技能还是规则），
+   * 而"落到哪里"是宿主的知识。所以先选文件、再把路径交给宿主。
+   */
+  const importContent = useCallback(
+    async (kind: "skill" | "rule" | "extension" | "memory") => {
+      setImporting(true);
+      try {
+        const paths = await pickFiles(kind === "memory");
+        if (paths.length === 0) return;
+        let lastError: string | null = null;
+        for (const filePath of paths) {
+          const result = await contentApi.importFile(kind, filePath);
+          if (!result.ok) lastError = result.error ?? "导入失败";
+          else if (result.error) lastError = result.error;
+        }
+        setLoadError(lastError);
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : "导入失败");
+      } finally {
+        setImporting(false);
+      }
+    },
+    [contentApi],
+  );
 
   const kernelListenersRef = useRef(new Set<(frame: HostServerFrame) => void>());
   const terminalListenersRef = useRef(new Set<(frame: TerminalServerFrame) => void>());
@@ -336,6 +374,7 @@ export function App() {
     connected: kernelSocket.connected,
     sendRaw: kernelSocket.send,
     subscribeFrames: subscribeKernelFrames,
+    reloadToken: kernelReloadToken,
   });
 
   const health = useHealth({ api: settingsApi, enabled: paired });
@@ -482,6 +521,179 @@ export function App() {
       else if (frame.type === "session/updated") void refreshSessionsRef.current();
     });
   }, [paired, subscribeKernelFrames]);
+
+  /**
+   * 会话操作（对齐 PC 的 SessionListPanel）：
+   * 重命名 / 置顶 / 分叉 / 清空 / 导出。
+   *
+   * 全部走宿主接口而不是只改本地状态：这些动作改的是磁盘上的会话事实，
+   * 本地先改会让"界面看起来成功、重启后回来"。
+   */
+  const renameSession = useCallback(
+    async (sessionId: string, title: string) => {
+      try {
+        await sessionsApi.rename(sessionId, title);
+        await refreshSessions();
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : "重命名失败");
+      }
+    },
+    [sessionsApi, refreshSessions],
+  );
+
+  const pinSession = useCallback(
+    async (sessionId: string, pinned: boolean) => {
+      try {
+        await sessionOpsApi.pin(sessionId, pinned);
+        await refreshSessions();
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : "置顶失败");
+      }
+    },
+    [sessionOpsApi, refreshSessions],
+  );
+
+  const forkSession = useCallback(
+    async (sessionId: string) => {
+      try {
+        // 分叉点 = 当前全部轮次（"从这条会话开一条新路"）。要"从中间分叉"，
+        // 在消息上长按回滚到那一轮再分叉即可——两条路径覆盖了 PC 的同一能力。
+        // 分叉点 = 当前全部轮次。要"从中间分叉"，先在消息上回滚到那一轮再分叉——
+        // 两条路径合起来覆盖 PC 的同一能力，而不需要再造一个"选轮次"的弹窗。
+        const turns = session.sessions.find((row) => row.sessionId === sessionId)?.turn ?? 0;
+        const result = await sessionOpsApi.fork(sessionId, turns);
+        if (!result.ok || !result.sessionId) {
+          setLoadError("分叉失败：宿主没有返回新会话");
+          return;
+        }
+        await refreshSessions();
+        selectSession(result.sessionId);
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : "分叉失败");
+      }
+    },
+    [sessionOpsApi, session.sessions, refreshSessions, selectSession],
+  );
+
+  const clearSession = useCallback(
+    async (sessionId: string) => {
+      try {
+        await sessionOpsApi.clear(sessionId);
+        await refreshSessions();
+        dispatchSession({ type: "active_changed", sessionId });
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : "清空失败");
+      }
+    },
+    [sessionOpsApi, refreshSessions],
+  );
+
+  const exportSession = useCallback(
+    async (sessionId: string) => {
+      try {
+        const markdown = await sessionOpsApi.exportMarkdown(sessionId);
+        // 复制到剪贴板而不是"下载文件"：手机上分享 Markdown 最常用的落点就是粘贴板。
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(markdown);
+          setLoadError(null);
+          return;
+        }
+        const blob = new Blob([markdown], { type: "text/markdown" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = sessionId + ".md";
+        link.click();
+        URL.revokeObjectURL(url);
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : "导出失败");
+      }
+    },
+    [sessionOpsApi],
+  );
+
+  /**
+   * 回滚到某条用户消息：删掉它之后的全部轮次，正文放回输入框。
+   *
+   * 为什么按"轮"而不是"条"：手机上消息流是用户/助手成对出现的，按条切会把一轮
+   * 切成两半（助手消息还在、用户消息没了），下一轮模型看到的就是"回答了一个没问过的问题"。
+   */
+  const rollbackTo = useCallback(
+    async (messageId: string) => {
+      if (sending) {
+        setLoadError("正在生成回复，请先停止再回滚");
+        return;
+      }
+      const sessionId = session.activeId;
+      if (!sessionId) return;
+      // 消息 id 形如 u-turn-3 / a-turn-3：轮号直接从 id 里取，不必反查消息表。
+      const match = /^[ua]-turn-(\d+)$/.exec(messageId);
+      if (!match) {
+        setLoadError("只能回滚到某一轮的起点");
+        return;
+      }
+      const turn = Number(match[1]);
+      try {
+        const result = await sessionOpsApi.rollback(sessionId, Math.max(0, turn - 1));
+        if (!result.ok) {
+          setLoadError("回滚失败：宿主拒绝了这次操作");
+          return;
+        }
+        // 把用户原文放回输入框，用户改完就能重发
+        if (result.userText) setPrefill(result.userText);
+        setKernelReloadToken((token) => token + 1);
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : "回滚失败");
+      }
+    },
+    [session.activeId, sessionOpsApi, sending, kernel],
+  );
+
+  /**
+   * 从某条消息处分叉：复制到那一轮为止的历史，另开一个会话。
+   *
+   * 与"回滚"的差别是**原件保留**：回滚是"退回去重走"，分叉是"这条路留着，另开一条"。
+   * 所以分叉后自动切到新会话，原会话一个字节都不动。
+   */
+  const forkAtMessage = useCallback(
+    async (messageId: string) => {
+      const sessionId = session.activeId;
+      if (!sessionId) return;
+      const match = /^[ua]-turn-(\d+)$/.exec(messageId);
+      const turn = match ? Number(match[1]) : session.sessions.find((row) => row.sessionId === sessionId)?.turn ?? 0;
+      try {
+        const result = await sessionOpsApi.fork(sessionId, turn);
+        if (!result.ok || !result.sessionId) {
+          setLoadError("分叉失败：宿主没有返回新会话");
+          return;
+        }
+        await refreshSessions();
+        selectSession(result.sessionId);
+      } catch (err) {
+        setLoadError(err instanceof Error ? err.message : "分叉失败");
+      }
+    },
+    [session.activeId, session.sessions, sessionOpsApi, refreshSessions, selectSession],
+  );
+
+  const copyMessage = useCallback((text: string) => {
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text);
+      return;
+    }
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    try {
+      document.execCommand("copy");
+    } catch {
+      // 复制失败静默：这是便利功能，不该弹错
+    }
+    document.body.removeChild(area);
+  }, []);
 
   const deleteSession = useCallback(
     async (sessionId: string) => {
@@ -673,6 +885,8 @@ export function App() {
         mcpApi={mcpApi}
         memoryApi={memoryApi}
         contentApi={contentApi}
+        importContent={importContent}
+        importing={importing}
         browserPrefs={{
           mode: browserMode,
           onChangeMode: setBrowserMode,
@@ -716,6 +930,11 @@ export function App() {
             selectSession(null);
           }}
           onDelete={(sessionId) => void deleteSession(sessionId)}
+          onRename={(sessionId, title) => void renameSession(sessionId, title)}
+          onPin={(sessionId, pinned) => void pinSession(sessionId, pinned)}
+          onFork={(sessionId) => void forkSession(sessionId)}
+          onClear={(sessionId) => void clearSession(sessionId)}
+          onExport={(sessionId) => void exportSession(sessionId)}
           onAddWorkspace={() => void addWorkspace()}
           addingWorkspace={addingWorkspace}
           onOpenSettings={() => openTab("settings")}
@@ -745,6 +964,13 @@ export function App() {
             sending={sending}
             sendError={sendError}
             lastUserTurn={lastUserTurn}
+            prefill={prefill}
+            onPrefillConsumed={() => setPrefill(null)}
+            messageActions={{
+              onRollback: (messageId) => void rollbackTo(messageId),
+              onFork: (messageId) => void forkAtMessage(messageId),
+              onCopy: copyMessage,
+            }}
             menuItems={composerMenu}
             modelSlot={
               // 点它开弹窗，不是跳设置页：换模型 + 调思考深度在同一处完成。

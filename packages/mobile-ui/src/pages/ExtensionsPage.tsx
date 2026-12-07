@@ -11,6 +11,9 @@ import type { ContentApi, ExtensionView } from "../api/contentApi.js";
 export interface ExtensionsPageProps {
   api: ContentApi;
   onNotice?: (text: string) => void;
+  /** 从设备选一个 loopsoar.extension.json 导入。 */
+  onImport?: () => void;
+  importing?: boolean;
 }
 
 const STATE_LABEL: Record<ExtensionView["state"], string> = {
@@ -20,7 +23,7 @@ const STATE_LABEL: Record<ExtensionView["state"], string> = {
   error: "出错",
 };
 
-export function ExtensionsPage({ api, onNotice }: ExtensionsPageProps) {
+export function ExtensionsPage({ api, onNotice, onImport, importing }: ExtensionsPageProps) {
   const [items, setItems] = useState<ExtensionView[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -55,6 +58,17 @@ export function ExtensionsPage({ api, onNotice }: ExtensionsPageProps) {
   return (
     <div className="settings-page">
       {error ? <div className="settings-err" onClick={() => setError(null)}>{error}</div> : null}
+      {onImport ? (
+        <div className="settings-actions">
+          <button type="button" className="settings-btn settings-btn-primary" disabled={importing} onClick={onImport}>
+            <Icon name="upload" size={15} />
+            {importing ? "导入中…" : "从文件导入清单"}
+          </button>
+          <button type="button" className="settings-btn settings-btn-ghost" onClick={() => void load()} aria-label="刷新">
+            <Icon name="refresh" size={15} />
+          </button>
+        </div>
+      ) : null}
       <div className="settings-muted">
         扩展在独立子进程里运行，注册的工具与本地工具走同一条权限链。
         安装方式：把扩展目录放到数据目录的 <code>extensions/</code> 下（含

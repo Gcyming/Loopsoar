@@ -276,6 +276,8 @@ export interface MobileSessionSummary {
   messageCount: number;
   /** 归属工作区 id；"default" 或缺失都表示根目录。 */
   workspaceId?: string;
+  /** 置顶时间（毫秒）；有值 = 置顶。列表按它排在组内最前。 */
+  pinnedAt?: number;
 }
 
 export interface SessionsResponse { sessions: MobileSessionSummary[] }

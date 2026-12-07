@@ -45,6 +45,8 @@ export interface UseKernelSessionOptions {
   sendRaw: (raw: string) => boolean;
   /** 内核帧总线订阅（App 维护 Set，返回注销函数）。 */
   subscribeFrames: (listener: (frame: HostServerFrame) => void) => () => void;
+  /** 自增即可强制重拉投影（回滚/分叉后历史被改写时用）。 */
+  reloadToken?: number;
 }
 
 export interface KernelSessionHandle {
@@ -205,7 +207,10 @@ export function useKernelSession(options: UseKernelSessionOptions): KernelSessio
       cancelled = true;
       if (generationRef.current === generation) projectionLoadingRef.current = false;
     };
-  }, [api, sessionId, enabled, commit, takePending]);
+    // reloadToken：回滚/分叉后历史被改写，需要"重拉一次投影"。
+    // 用 token 而不是暴露一个 reload() 方法：effect 的清理逻辑（cancelled / generation）
+    // 已经处理好了并发，再手写一份必然漏掉某条路径。
+  }, [api, sessionId, enabled, commit, takePending, options.reloadToken ?? 0]);
 
   /* 2. 整表重拉（hello.needsResync）：单飞，替换状态后从新 cursor 重订阅 */
   const resync = useCallback(async () => {

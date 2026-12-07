@@ -70,6 +70,9 @@ export interface SettingsDetailProps {
   memoryApi: MemoryApi;
   /** 技能 / 规则 / 扩展（skills、rules、extensions 分区用）。 */
   contentApi: ContentApi;
+  /** 从设备文件导入（原生选择器 → 宿主落盘）；缺省时页面不显示导入按钮。 */
+  importContent?: (kind: "skill" | "rule" | "extension" | "memory") => Promise<void>;
+  importing?: boolean;
   /** 顶部轻提示（保存/连接成功等）。 */
   onNotice?: (text: string) => void;
 }
@@ -349,19 +352,32 @@ export function SettingsDetail(props: SettingsDetailProps) {
   }
 
   if (section === "memory") {
-    return <MemoryPage api={props.memoryApi} onNotice={props.onNotice} />;
+    return (
+      <MemoryPage
+        api={props.memoryApi}
+        onNotice={props.onNotice}
+        onImportFromFile={() => void props.importContent?.("memory")}
+      />
+    );
   }
 
   if (section === "skills") {
-    return <SkillsPage api={props.contentApi} />;
+    return <SkillsPage api={props.contentApi} onImport={() => void props.importContent?.("skill")} importing={props.importing} />;
   }
 
   if (section === "rules") {
-    return <RulesPage api={props.contentApi} />;
+    return <RulesPage api={props.contentApi} onImport={() => void props.importContent?.("rule")} importing={props.importing} />;
   }
 
   if (section === "extensions") {
-    return <ExtensionsPage api={props.contentApi} onNotice={props.onNotice} />;
+    return (
+      <ExtensionsPage
+        api={props.contentApi}
+        onNotice={props.onNotice}
+        onImport={() => void props.importContent?.("extension")}
+        importing={props.importing}
+      />
+    );
   }
 
   if (section === "mcp") {

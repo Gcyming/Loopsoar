@@ -10,9 +10,12 @@ import type { ContentApi, SkillView } from "../api/contentApi.js";
 
 export interface SkillsPageProps {
   api: ContentApi;
+  /** 从设备选一个 SKILL.md 导入（原生文件选择器 → 宿主落盘）。 */
+  onImport?: () => void;
+  importing?: boolean;
 }
 
-export function SkillsPage({ api }: SkillsPageProps) {
+export function SkillsPage({ api, onImport, importing }: SkillsPageProps) {
   const [skills, setSkills] = useState<SkillView[] | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const [body, setBody] = useState<string>("");
@@ -49,6 +52,17 @@ export function SkillsPage({ api }: SkillsPageProps) {
   return (
     <div className="settings-page">
       {error ? <div className="settings-err">{error}</div> : null}
+      {onImport ? (
+        <div className="settings-actions">
+          <button type="button" className="settings-btn settings-btn-primary" disabled={importing} onClick={onImport}>
+            <Icon name="upload" size={15} />
+            {importing ? "导入中…" : "从文件导入 SKILL.md"}
+          </button>
+          <button type="button" className="settings-btn settings-btn-ghost" onClick={() => void load()} aria-label="刷新">
+            <Icon name="refresh" size={15} />
+          </button>
+        </div>
+      ) : null}
       <div className="settings-muted">
         技能是给模型看的做法说明（SKILL.md）。系统只在相关时才把名字与一句话放进提示词，
         正文由模型按需读取——所以技能多也不会持续吃 token。

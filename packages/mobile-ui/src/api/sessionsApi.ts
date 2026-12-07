@@ -33,6 +33,8 @@ function asSummary(value: unknown): SessionSummary | null {
   if (updatedAt !== undefined) summary.updatedAt = updatedAt;
   if (messageCount !== undefined) summary.messageCount = messageCount;
   if (workspaceId && workspaceId.length > 0) summary.workspaceId = workspaceId;
+  const pinnedAt = asNumber(row.pinnedAt);
+  if (pinnedAt !== undefined) summary.pinnedAt = pinnedAt;
   return summary;
 }
 

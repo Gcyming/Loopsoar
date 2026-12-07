@@ -59,6 +59,9 @@ import { handleModelProbeRoutes } from "./modelProbeRoutes.js";
 import { handleMcpRoutes } from "./mcpRoutes.js";
 import { handleSessionRoutes } from "./sessionRoutes.js";
 import { handleContentRoutes } from "./contentRoutes.js";
+import { handleSessionOpsRoutes } from "./sessionOps.js";
+import { importContentFile } from "./contentImport.js";
+import { allSessionIds, summarizeSession, titleFromEvents, type SessionViewDeps } from "./sessionView.js";
 import { MobileExtensionHost } from "./extensionHost.js";
 import { McpHost, resolveMcpCommand } from "./mcpHost.js";
 import { installKernelUpgrade } from "./kernelSocket.js";
@@ -674,41 +677,12 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   /* ────────────────────────── 会话摘要 ────────────────────────── */
 
   /** 首屏标题：第一条用户文本前 24 个字；没有就「新会话」。 */
-  function titleFromEvents(events: readonly KernelEvent[]): string {
-    for (const event of events) {
-      if (event.type !== "turn/start") continue;
-      const text = (event.data as { userText?: unknown } | null)?.userText;
-      if (typeof text !== "string") continue;
-      const flat = text.replace(/\s+/g, " ").trim();
-      if (flat.length === 0) continue;
-      return flat.length > 24 ? flat.slice(0, 24) + "…" : flat;
-    }
-    return "";
-  }
+  /** 会话摘要所需的三处状态（磁盘 journal / 内核投影 / 元数据）。 */
+  const viewDeps: SessionViewDeps = { runLog, kernel, sessionMeta, journalViews };
 
-  function summarizeSession(sessionId: string): MobileSessionSummary {
-    const { events } = runLog.read(sessionId);
-    const view = events.length > 0 ? projectSession(events) : kernel.view(sessionId) ?? journalViews.get(sessionId);
-    const meta = sessionMeta.get(sessionId);
-    const last = events.length > 0 ? events[events.length - 1] : undefined;
-    const userTurns = events.filter((event) => event.type === "turn/start").length;
-    return {
-      sessionId,
-      turn: view?.turn ?? 0,
-      status: view?.status ?? "idle",
-      lastSeq: view?.lastSeq ?? 0,
-      title: (meta.title && meta.title.trim()) || titleFromEvents(events) || "新会话",
-      updatedAt: meta.updatedAt ?? last?.ts ?? 0,
-      messageCount: userTurns,
-      workspaceId: meta.workspaceId ?? DEFAULT_WORKSPACE_ID,
-    };
-  }
-
-  /** 会话 id 全集：磁盘 journal ∪ 内存内核，去掉已删除的。 */
-  function allSessionIds(): string[] {
-    const ids = new Set<string>([...runLog.sessionIds(), ...kernel.list()]);
-    return [...ids].filter((id) => !sessionMeta.get(id).deletedAt);
-  }
+  /** 外部文件导入（技能/规则/扩展）：落点规则见 contentImport.ts。 */
+  const importFile = (kind: string, filePath: string): { ok: boolean; kind: string; target?: string; error?: string } =>
+    importContentFile({ workspaceRoot, dataDir }, kind, filePath);
 
   /* ────────────────────────── HTTP ────────────────────────── */
 
@@ -741,7 +715,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
       // P2-5.4：配对需求是真实状态，不是硬编码 true（注入了固定 token 时前端不该显示配对页）。
       pairRequired: opts.token === undefined,
       paired,
-      sessions: allSessionIds().length,
+      sessions: allSessionIds(viewDeps).length,
       // 容量从内核日志读：重放阶段的容量计算已搬进 bootReplay，这里不该再存一份。
       eventCapacity: kernel.log.capacityValue(),
       llm: llmInfo(),
@@ -1101,6 +1075,9 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
       return;
     }
 
+    // 会话级操作（回滚/分叉/清空/置顶/导出）在 sessionOps.ts。
+    if (await dispatchSessionOps(pathname, method, url, req, res)) return;
+
     // 技能 / 记忆 / 规则 / 扩展：内容类路由统一在 contentRoutes.ts。
     if (
       await handleContentRoutes({
@@ -1115,6 +1092,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
         skills,
         // 每次重新读盘：规则文件是用户手改的，缓存会让人以为「改了没生效」。
         loadRules: () => loadRules(workspaceRoot),
+        importFile,
         extensions,
       })
     ) {
@@ -1226,6 +1204,21 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     sendJson(res, 404, { error: "未找到该接口" });
   }
 
+  /** 会话级操作路由（回滚/分叉/清空/置顶/导出）。 */
+  const dispatchSessionOps = (
+    pathname: string,
+    method: string,
+    url: URL,
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<boolean> =>
+    handleSessionOpsRoutes({
+      pathname, method, url, req, res, sendJson, kernel, runLog, sessionMeta, now, validSessionId,
+      readBody: async () => (await readJsonBody(req)) as Record<string, unknown>,
+      isActive: (sessionId: string) => activeSessions.has(sessionId),
+      broadcast,
+    });
+
   /** 会话/工作区/MCP 三组"元数据"路由的统一入口（实现见 sessionRoutes.ts 与 mcpRoutes.ts）。 */
   async function dispatchMetaRoutes(input: { pathname: string; method: string; url: URL; req: IncomingMessage; res: ServerResponse }): Promise<boolean> {
     const readBody = async (): Promise<Record<string, unknown>> => (await readJsonBody(input.req)) as Record<string, unknown>;
@@ -1236,8 +1229,8 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
       readBody,
       sendJson,
       res: input.res,
-      allSessionIds,
-      summarizeSession,
+      allSessionIds: () => allSessionIds(viewDeps),
+      summarizeSession: (sessionId: string) => summarizeSession(viewDeps, sessionId),
       validSessionId,
       isActive: (sessionId: string) => activeSessions.has(sessionId),
       deleteSession: (sessionId: string) => {

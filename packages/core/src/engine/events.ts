@@ -222,6 +222,19 @@ export class EventLog {
     };
   }
 
+  /**
+   * 按条件删除事件（回滚/分叉用）。返回删除条数。
+   *
+   * 为什么允许"删历史"：回滚的语义就是"这些轮次没发生过"。但 seq 计数器**不回退**——
+   * 全局单调是客户端续读游标的前提，复用旧 seq 会让各端把新事件当成"已读过"。
+   * 所以删除后新事件继续用更大的 seq，游标只会前跳，不会错位。
+   */
+  dropWhere(predicate: (event: KernelEvent) => boolean): number {
+    const before = this.events.length;
+    this.events = this.events.filter((event) => !predicate(event));
+    return before - this.events.length;
+  }
+
   /** 当前容量（环形缓冲上限）；供 /api/health 报告，不参与裁切决策。 */
   capacityValue(): number {
     return this.capacity;

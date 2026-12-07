@@ -50,6 +50,8 @@ export interface ContentApi {
   startExtension: (id: string) => Promise<void>;
   stopExtension: (id: string) => Promise<void>;
   toggleExtension: (id: string, enabled: boolean) => Promise<void>;
+  /** 从设备文件导入（kind: skill / rule / extension / memory）。 */
+  importFile: (kind: "skill" | "rule" | "extension" | "memory", path: string) => Promise<{ ok: boolean; target?: string; error?: string }>;
 }
 
 function asSkill(value: unknown): SkillView | null {
@@ -126,6 +128,14 @@ export function createContentApi(http: HostHttp): ContentApi {
     },
     async toggleExtension(id, enabled) {
       await http.postJson("/api/extension/toggle", { id, enabled });
+    },
+    async importFile(kind, path) {
+      const data = await http.postJson<{ ok?: boolean; target?: string; error?: string }>("/api/content/import", { kind, path });
+      return {
+        ok: data.ok === true,
+        ...(typeof data.target === "string" ? { target: data.target } : {}),
+        ...(typeof data.error === "string" ? { error: data.error } : {}),
+      };
     },
   };
 }

@@ -293,7 +293,7 @@ export function registerMobileTools(deps: ToolPackDeps): void {
     schema: z.object({ query: z.string().min(1).max(300), limit: z.number().int().min(1).max(20).optional() }),
     execute: async (ctx): Promise<ToolResult> => {
       const params = (ctx.params ?? {}) as { query?: string; limit?: number };
-      const items = memory.list(String(params.query ?? ""), params.limit ?? 8);
+      const items = memory.list({ query: String(params.query ?? ""), limit: params.limit ?? 8 });
       if (items.length === 0) return { ok: true, content: "没有命中记忆。" };
       return {
         ok: true,
@@ -305,7 +305,9 @@ export function registerMobileTools(deps: ToolPackDeps): void {
   registry.register({
     name: "memory_add",
     description: "把一条值得长期记住的事实写进本机记忆库",
-    permissions: { read: true },
+    // 写记忆不是"读"：权限必须如实声明 write，否则权限面板里会把它算成只读工具，
+    // 用户勾掉"写入"之后仍然能改记忆——那是一条看得见的假边界。
+    permissions: { write: true },
     schema: z.object({
       text: z.string().min(1).max(2000),
       tags: z.array(z.string().max(40)).max(8).optional(),
@@ -317,6 +319,53 @@ export function registerMobileTools(deps: ToolPackDeps): void {
       const added = memory.add(text, { tags: params.tags ?? [], source: "agent" });
       if (added.length === 0) return { ok: true, content: "已存在的相近记忆被更新（未新增条目）。" };
       return { ok: true, content: `已记住（${added[0]?.id ?? "?"}）：${text.slice(0, 200)}` };
+    },
+  });
+
+  registry.register({
+    name: "memory_update",
+    description: "修改已有记忆（按 id）：可改内容/分类/标签/重要度，至少给一个字段",
+    permissions: { write: true },
+    schema: z.object({
+      id: z.string().min(1).max(80),
+      text: z.string().min(1).max(2000).optional(),
+      category: z.string().min(1).max(40).optional(),
+      tags: z.array(z.string().max(40)).max(8).optional(),
+      importance: z.number().int().min(1).max(10).optional(),
+    }),
+    execute: async (ctx): Promise<ToolResult> => {
+      const params = (ctx.params ?? {}) as {
+        id?: string;
+        text?: string;
+        category?: string;
+        tags?: string[];
+        importance?: number;
+      };
+      const id = String(params.id ?? "").trim();
+      if (!id) return { ok: false, content: "[错误] 缺少 id" };
+      const item = memory.update(id, {
+        ...(params.text !== undefined ? { text: params.text.trim() } : {}),
+        ...(params.category !== undefined ? { category: params.category.trim() } : {}),
+        ...(params.tags !== undefined ? { tags: params.tags } : {}),
+        ...(params.importance !== undefined ? { importance: params.importance } : {}),
+      });
+      if (!item) return { ok: false, content: "没有这条记忆：" + id };
+      memory.flush();
+      return { ok: true, content: "已更新：" + item.text.slice(0, 200) };
+    },
+  });
+
+  registry.register({
+    name: "memory_delete",
+    description: "删除一条记忆（按 id，物理删除）。只在用户明确要求遗忘时使用；先 memory_search 确认 id。",
+    permissions: { write: true },
+    schema: z.object({ id: z.string().min(1).max(80) }),
+    execute: async (ctx): Promise<ToolResult> => {
+      const id = String((ctx.params as { id?: string })?.id ?? "").trim();
+      if (!id) return { ok: false, content: "[错误] 缺少 id" };
+      const ok = memory.remove(id);
+      memory.flush();
+      return ok ? { ok: true, content: "已删除 " + id } : { ok: false, content: "没有这条记忆：" + id };
     },
   });
 

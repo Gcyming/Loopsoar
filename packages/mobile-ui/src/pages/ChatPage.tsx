@@ -14,7 +14,7 @@ import { AskCard } from "../components/AskCard.js";
 import { Composer } from "../components/Composer.js";
 import type { ComposerMenuItem } from "../components/Composer.js";
 import { Icon } from "../icons/index.js";
-import { MessageCard } from "../components/MessageCard.js";
+import { MessageCard, type MessageActions } from "../components/MessageCard.js";
 import { TodoCard } from "../components/TodoCard.js";
 import { approvalsForSession } from "../state/approvalStore.js";
 import { ensureKnownUserMessage } from "../state/kernelSync.js";
@@ -44,6 +44,11 @@ export interface ChatPageProps {
   menuItems: ComposerMenuItem[];
   onSend: (text: string) => Promise<boolean>;
   onStop: () => void;
+  /** 消息动作：回滚到某条 / 从这里分叉 / 复制正文。 */
+  messageActions?: MessageActions;
+  /** 回滚后要放回输入框的原文；消费后调 onPrefillConsumed 清空。 */
+  prefill?: string | null;
+  onPrefillConsumed?: () => void;
 }
 
 const PHASE_LABELS: Record<string, string> = {
@@ -56,9 +61,22 @@ const PHASE_LABELS: Record<string, string> = {
 export function ChatPage(props: ChatPageProps) {
   const {
     sessionId, kernel, approvals, todos, ask, sending, sendError, lastUserTurn,
-    modelSlot, menuItems, onSend, onStop,
+    modelSlot, menuItems, onSend, onStop, messageActions, prefill, onPrefillConsumed,
   } = props;
   const [draft, setDraft] = useState("");
+
+  /**
+   * 回滚后把原文填回输入框。
+   *
+   * 为什么用 effect 而不是在父组件直接 setDraft：draft 是 ChatPage 的本地状态，
+   * 父组件改不了。用「传入 prefill + 消费后回调」是受控组件里最不容易出现
+   * "输入框自己又被清空"的一种写法（回调一执行就置空，不会反复覆盖用户输入）。
+   */
+  useEffect(() => {
+    if (prefill === null || prefill === undefined) return;
+    setDraft(prefill);
+    onPrefillConsumed?.();
+  }, [prefill, onPrefillConsumed]);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const streamRef = useRef<HTMLDivElement | null>(null);
   /**
@@ -260,7 +278,7 @@ export function ChatPage(props: ChatPageProps) {
         <TodoCard todos={todos.todos} loading={todos.loading} error={todos.error} onRefresh={todos.refresh} />
 
         {messages.map((message) => (
-          <MessageCard key={message.id} message={message} />
+          <MessageCard key={message.id} message={message} actions={messageActions} />
         ))}
 
         {messages.length === 0 && !sending ? (

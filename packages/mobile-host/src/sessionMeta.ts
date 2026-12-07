@@ -13,6 +13,8 @@ export interface SessionMeta {
   deletedAt?: number;
   /** 会话归属的工作区（= 根目录下的子目录名）；缺省视为默认根。 */
   workspaceId?: string;
+  /** 置顶时间（有值 = 置顶，值用于同组内排序）。置顶是呈现偏好，不进内核事件流。 */
+  pinnedAt?: number;
 }
 
 export class SessionMetaStore {

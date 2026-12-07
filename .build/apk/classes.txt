@@ -2,6 +2,7 @@ D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mob
 D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mobile/MainActivity$10.class
 D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mobile/MainActivity$11.class
 D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mobile/MainActivity$12.class
+D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mobile/MainActivity$13.class
 D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mobile/MainActivity$2.class
 D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mobile/MainActivity$3$1.class
 D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mobile/MainActivity$3.class
@@ -19,5 +20,7 @@ D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mob
 D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mobile/MainActivity$AuthBridge$4.class
 D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mobile/MainActivity$AuthBridge.class
 D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mobile/MainActivity$FolderBridge$1.class
+D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mobile/MainActivity$FolderBridge$2.class
+D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mobile/MainActivity$FolderBridge$3.class
 D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mobile/MainActivity$FolderBridge.class
 D:/tool/AI/real-project/Loopsoar/Parent file/.build/apk/classes/com/loopsoar/mobile/MainActivity.class
