@@ -21,6 +21,9 @@ import { createHostHttp } from "./api/http.js";
 import { createKernelApi } from "./api/kernelApi.js";
 import { createModelsApi } from "./api/modelsApi.js";
 import { createHeadersApi } from "./api/headersApi.js";
+import { createMcpApi } from "./api/mcpApi.js";
+import { createMemoryApi } from "./api/memoryApi.js";
+import { createContentApi } from "./api/contentApi.js";
 import { swipeAction, swipeDirection } from "./state/swipe.js";
 import { createPairApi } from "./api/pairApi.js";
 import { createRuntimesApi } from "./api/runtimesApi.js";
@@ -269,6 +272,9 @@ export function App() {
   const browseApi = useMemo(() => createBrowseApi(http), [http]);
   const modelsApi = useMemo(() => createModelsApi(http), [http]);
   const headersApi = useMemo(() => createHeadersApi(http), [http]);
+  const mcpApi = useMemo(() => createMcpApi(http), [http]);
+  const memoryApi = useMemo(() => createMemoryApi(http), [http]);
+  const contentApi = useMemo(() => createContentApi(http), [http]);
 
   const kernelListenersRef = useRef(new Set<(frame: HostServerFrame) => void>());
   const terminalListenersRef = useRef(new Set<(frame: TerminalServerFrame) => void>());
@@ -664,6 +670,9 @@ export function App() {
         health={health.health}
         workspaces={workspaces}
         native={nativeActions}
+        mcpApi={mcpApi}
+        memoryApi={memoryApi}
+        contentApi={contentApi}
         browserPrefs={{
           mode: browserMode,
           onChangeMode: setBrowserMode,

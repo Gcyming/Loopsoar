@@ -27,11 +27,31 @@ const EMPTY: RuleSet = { sources: [], guards: [], commandGuards: [], prompt: "" 
 /** 读取并编译；文件不存在返回空集（不是错误）。 */
 export function loadRules(workspaceRoot: string): RuleSet {
   const sources: { id: string; text: string }[] = [];
+  /**
+   * 已读过的**真实路径**。
+   *
+   * 为什么需要：候选里同时有 AGENTS.md 与 agents.md 两个写法，而 Windows / macOS
+   * 的文件系统不区分大小写——同一个文件会被读两遍，提示词里出现两份相同规则、
+   * 守卫也会被编译两次（同一条件判两遍）。Linux 上它们是两个不同文件，去重不会误伤。
+   */
+  const seen = new Set<string>();
   for (const relative of RULE_FILES) {
     const file = path.resolve(workspaceRoot, relative);
     try {
       const stat = fs.statSync(file);
       if (!stat.isFile() || stat.size > MAX_RULE_BYTES) continue;
+      const real = (() => {
+        try {
+          return fs.realpathSync(file);
+        } catch {
+          return file;
+        }
+      })();
+      // realpathSync 在 Windows 上会**保留传入的大小写**，所以同一个文件
+      // 以 AGENTS.md / agents.md 两次进来时 real 字符串不同，去重要再做一层。
+      const key = process.platform === "win32" || process.platform === "darwin" ? real.toLowerCase() : real;
+      if (seen.has(key)) continue;
+      seen.add(key);
       const text = fs.readFileSync(file, "utf8");
       if (text.trim().length === 0) continue;
       sources.push({ id: relative, text });

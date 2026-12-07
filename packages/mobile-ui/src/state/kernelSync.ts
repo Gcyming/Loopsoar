@@ -57,7 +57,7 @@ export function stateFromProjection(projection: KernelProjectionSource): MobileK
  */
 export function mergeTurnsIntoProjection(
   projection: KernelProjectionSource,
-  turns: readonly { turn: number; user: string; assistant: string }[],
+  turns: readonly { turn: number; user: string; assistant: string; ts?: number }[],
 ): KernelStreamState {
   const base = stateFromProjection(projection).stream;
   // 当前轮的助手正文以投影为准（它就在 projection.finalText 里），
@@ -70,6 +70,8 @@ export function mergeTurnsIntoProjection(
       role: "user",
       text: entry.user,
       status: "done",
+      // 时间戳来自 journal 的 turn/start.ts：消息卡据此显示"什么时候说的"。
+      ...(entry.ts !== undefined ? { createdAt: entry.ts } : {}),
     };
     if (entry.turn >= projection.turn || !entry.assistant) return [user];
     return [

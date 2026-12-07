@@ -171,6 +171,8 @@ export interface ViewTurn {
   turn: number;
   user: string;
   assistant: string;
+  /** 该轮用户消息的墙钟时间（毫秒）；旧宿主没有。 */
+  ts?: number;
 }
 
 export interface ViewResponse {

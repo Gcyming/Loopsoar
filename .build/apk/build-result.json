@@ -1,15 +1,15 @@
 {
   "ok": true,
   "apk": "D:\\tool\\AI\\real-project\\Loopsoar\\_mobile-build\\out\\Loopsoar-0.0.2-x86_64.apk",
-  "bytes": 69047159,
-  "sha256": "b134e5b916ae26227f8a9641e9032e59b3cb7408620c99cc3f95fa3beebb2921",
+  "bytes": 69067719,
+  "sha256": "c18aaa650daac78d6a8c9aa3292c795f70248544bb0d461aef4bd9332c2695af",
   "versionName": "0.0.2",
-  "versionCode": 16,
+  "versionCode": 17,
   "minSdk": 23,
   "targetSdk": 28,
   "package": "com.loopsoar.mobile",
   "badging": [
-    "package: name='com.loopsoar.mobile' versionCode='16' versionName='0.0.2' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'",
+    "package: name='com.loopsoar.mobile' versionCode='17' versionName='0.0.2' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'",
     "sdkVersion:'23'",
     "targetSdkVersion:'28'",
     "launchable-activity: name='com.loopsoar.mobile.MainActivity'  label='' icon=''",
@@ -29,5 +29,5 @@
   "platform": "android-36",
   "java": "D:\\tool\\jdk-21",
   "runtimeDir": "D:\\tool\\AI\\real-project\\Loopsoar\\_mobile-build\\runtime-x86_64",
-  "assetFiles": 719
+  "assetFiles": 720
 }

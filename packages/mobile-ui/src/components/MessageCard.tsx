@@ -79,8 +79,31 @@ function TimelineItem({ step }: { step: MobileTimelineStep }) {
   }
 }
 
+/**
+ * 消息时间：只在**今天之前**显示日期，今天的只显示时刻。
+ *
+ * 为什么不全显示日期：手机屏幕窄，每条都顶一行 "2026-12-07 18:47" 会把正文推下去，
+ * 而今天的对话里具体几点往往比哪天更有用。
+ */
+function formatStamp(ts: number | undefined): string {
+  if (!ts || !Number.isFinite(ts)) return "";
+  const date = new Date(ts);
+  const now = new Date();
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  const pad = (n: number): string => (n < 10 ? "0" + n : String(n));
+  const time = pad(date.getHours()) + ":" + pad(date.getMinutes());
+  if (sameDay) return time;
+  const sameYear = date.getFullYear() === now.getFullYear();
+  const day = (sameYear ? "" : date.getFullYear() + "-") + pad(date.getMonth() + 1) + "-" + pad(date.getDate());
+  return day + " " + time;
+}
+
 export function MessageCard({ message }: { message: MobileChatMessage }) {
   const badge = statusLabel(message);
+  const stamp = formatStamp(message.createdAt);
   // 正文权威（finalText / delta 累积）已由 message.text 渲染；timeline 的 body 步骤
   // 只是流式中间态镜像，有正文时跳过以免出现两份相同内容。
   const hasText = Boolean(message.text && message.text.trim());
@@ -106,6 +129,7 @@ export function MessageCard({ message }: { message: MobileChatMessage }) {
         </div>
       ) : null}
       {badge ? <span className="msg-card-badge">{badge}</span> : null}
+      {stamp ? <time className="msg-card-time" dateTime={new Date(message.createdAt ?? 0).toISOString()}>{stamp}</time> : null}
     </article>
   );
 }

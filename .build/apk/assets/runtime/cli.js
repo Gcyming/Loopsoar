@@ -3785,9 +3785,9 @@ module.exports = __toCommonJS(cli_exports);
 
 // packages/mobile-host/src/server.ts
 var import_node_crypto4 = require("node:crypto");
-var import_node_fs20 = __toESM(require("node:fs"), 1);
+var import_node_fs22 = __toESM(require("node:fs"), 1);
 var import_node_http2 = require("node:http");
-var import_node_path22 = __toESM(require("node:path"), 1);
+var import_node_path24 = __toESM(require("node:path"), 1);
 
 // node_modules/.pnpm/ws@8.23.1/node_modules/ws/wrapper.mjs
 var import_stream = __toESM(require_stream(), 1);
@@ -4148,11 +4148,11 @@ async function auditClaims(text, exists) {
     const windowText = text.slice(windowStart, windowEnd);
     const pathMatches = windowText.match(PATH_RE) || [];
     for (const rawPath of pathMatches) {
-      const path22 = rawPath.trim();
-      if (looksLikeUrlFragment(path22)) {
+      const path24 = rawPath.trim();
+      if (looksLikeUrlFragment(path24)) {
         findings.push({
           claim: text.slice(Math.max(0, verbIndex - 50), Math.min(text.length, verbIndex + 100)),
-          path: path22,
+          path: path24,
           verb,
           exists: false,
           verified: false,
@@ -4160,7 +4160,7 @@ async function auditClaims(text, exists) {
         });
         continue;
       }
-      const absPathIndex = text.indexOf(path22, Math.max(0, verbIndex - 200));
+      const absPathIndex = text.indexOf(path24, Math.max(0, verbIndex - 200));
       if (absPathIndex !== -1 && inFencedCodeBlock(text, absPathIndex)) {
         continue;
       }
@@ -4168,7 +4168,7 @@ async function auditClaims(text, exists) {
       let verified = false;
       let reason;
       try {
-        existsResult = await exists(path22);
+        existsResult = await exists(path24);
         verified = true;
       } catch (err) {
         existsResult = false;
@@ -4177,7 +4177,7 @@ async function auditClaims(text, exists) {
       }
       findings.push({
         claim: text.slice(Math.max(0, verbIndex - 50), Math.min(text.length, verbIndex + 100)),
-        path: path22,
+        path: path24,
         verb,
         exists: existsResult,
         verified,
@@ -7213,11 +7213,11 @@ function readDef(schema) {
 function isZodLike(value) {
   return typeof value === "object" && value !== null;
 }
-function warn(ctx, path22, typeName, reason) {
-  ctx.warnings.push({ path: path22, typeName, reason });
+function warn(ctx, path24, typeName, reason) {
+  ctx.warnings.push({ path: path24, typeName, reason });
 }
-function fallbackObject(ctx, path22, typeName, reason) {
-  warn(ctx, path22, typeName, reason);
+function fallbackObject(ctx, path24, typeName, reason) {
+  warn(ctx, path24, typeName, reason);
   return { type: "object" };
 }
 function readLengthValue(raw) {
@@ -7225,23 +7225,23 @@ function readLengthValue(raw) {
     return null;
   return raw.value;
 }
-function readShape(def, path22, ctx) {
+function readShape(def, path24, ctx) {
   const raw = def.shape;
   if (typeof raw === "function") {
     try {
       const shape = raw();
       if (shape && typeof shape === "object")
         return shape;
-      warn(ctx, path22, "ZodObject", "shape() \u672A\u8FD4\u56DE\u5BF9\u8C61\uFF0Cproperties \u7F6E\u7A7A");
+      warn(ctx, path24, "ZodObject", "shape() \u672A\u8FD4\u56DE\u5BF9\u8C61\uFF0Cproperties \u7F6E\u7A7A");
       return {};
     } catch (err) {
-      warn(ctx, path22, "ZodObject", `shape() \u629B\u9519\uFF08\u5DF2\u7F6E\u7A7A properties\uFF09\uFF1A${err instanceof Error ? err.message : String(err)}`);
+      warn(ctx, path24, "ZodObject", `shape() \u629B\u9519\uFF08\u5DF2\u7F6E\u7A7A properties\uFF09\uFF1A${err instanceof Error ? err.message : String(err)}`);
       return {};
     }
   }
   if (raw && typeof raw === "object")
     return raw;
-  warn(ctx, path22, "ZodObject", "\u7F3A\u5C11 shape\uFF0Cproperties \u7F6E\u7A7A");
+  warn(ctx, path24, "ZodObject", "\u7F3A\u5C11 shape\uFF0Cproperties \u7F6E\u7A7A");
   return {};
 }
 function isRequiredSchema(schema, depth = 0) {
@@ -7358,12 +7358,12 @@ function convertNumber(def) {
     node.exclusiveMaximum = exclusiveMaximum;
   return node;
 }
-function convertObject(def, path22, depth, ctx) {
-  const shape = readShape(def, path22, ctx);
+function convertObject(def, path24, depth, ctx) {
+  const shape = readShape(def, path24, ctx);
   const properties = {};
   const required = [];
   for (const [key, child] of Object.entries(shape)) {
-    const childPath = path22 === "$" ? key : `${path22}.${key}`;
+    const childPath = path24 === "$" ? key : `${path24}.${key}`;
     properties[key] = convertNode(child, childPath, depth + 1, ctx);
     if (isRequiredSchema(child))
       required.push(key);
@@ -7373,11 +7373,11 @@ function convertObject(def, path22, depth, ctx) {
     node.required = required;
   return node;
 }
-function convertArray(def, path22, depth, ctx) {
+function convertArray(def, path24, depth, ctx) {
   const itemSchema = isZodLike(def.type) ? def.type : null;
   const node = {
     type: "array",
-    items: itemSchema ? convertNode(itemSchema, `${path22}[]`, depth + 1, ctx) : fallbackObject(ctx, `${path22}[]`, "ZodArray", '\u7F3A\u5C11\u5143\u7D20 schema\uFF0Citems \u964D\u7EA7\u4E3A {type:"object"}')
+    items: itemSchema ? convertNode(itemSchema, `${path24}[]`, depth + 1, ctx) : fallbackObject(ctx, `${path24}[]`, "ZodArray", '\u7F3A\u5C11\u5143\u7D20 schema\uFF0Citems \u964D\u7EA7\u4E3A {type:"object"}')
   };
   const exact = readLengthValue(def.exactLength);
   const min = readLengthValue(def.minLength);
@@ -7393,47 +7393,47 @@ function convertArray(def, path22, depth, ctx) {
   }
   return node;
 }
-function convertUnion(def, path22, depth, ctx) {
+function convertUnion(def, path24, depth, ctx) {
   const options = Array.isArray(def.options) ? def.options.filter(isZodLike) : [];
   if (options.length === 0) {
-    return fallbackObject(ctx, path22, "ZodUnion", 'union \u65E0\u53EF\u7528\u9009\u9879\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
+    return fallbackObject(ctx, path24, "ZodUnion", 'union \u65E0\u53EF\u7528\u9009\u9879\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
   }
   return {
-    anyOf: options.map((option, index) => convertNode(option, `${path22}|${index + 1}`, depth + 1, ctx))
+    anyOf: options.map((option, index) => convertNode(option, `${path24}|${index + 1}`, depth + 1, ctx))
   };
 }
-function convertRecord(def, path22, depth, ctx) {
+function convertRecord(def, path24, depth, ctx) {
   const valueSchema = isZodLike(def.valueType) ? def.valueType : null;
   return {
     type: "object",
-    additionalProperties: valueSchema ? convertNode(valueSchema, `${path22}.*`, depth + 1, ctx) : true
+    additionalProperties: valueSchema ? convertNode(valueSchema, `${path24}.*`, depth + 1, ctx) : true
   };
 }
-function convertLazy(schema, def, path22, depth, ctx) {
+function convertLazy(schema, def, path24, depth, ctx) {
   if (ctx.lazyStack.has(schema)) {
-    return fallbackObject(ctx, path22, "ZodLazy", '\u68C0\u6D4B\u5230\u9012\u5F52\u5F15\u7528\uFF0C\u5DF2\u622A\u65AD\u4E3A {type:"object"}');
+    return fallbackObject(ctx, path24, "ZodLazy", '\u68C0\u6D4B\u5230\u9012\u5F52\u5F15\u7528\uFF0C\u5DF2\u622A\u65AD\u4E3A {type:"object"}');
   }
   let target = null;
   try {
     target = typeof def.getter === "function" ? def.getter() : null;
   } catch (err) {
-    warn(ctx, path22, "ZodLazy", `getter() \u629B\u9519\uFF1A${err instanceof Error ? err.message : String(err)}`);
+    warn(ctx, path24, "ZodLazy", `getter() \u629B\u9519\uFF1A${err instanceof Error ? err.message : String(err)}`);
     return { type: "object" };
   }
   if (!isZodLike(target)) {
-    return fallbackObject(ctx, path22, "ZodLazy", 'getter() \u672A\u8FD4\u56DE schema\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
+    return fallbackObject(ctx, path24, "ZodLazy", 'getter() \u672A\u8FD4\u56DE schema\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
   }
   ctx.lazyStack.add(schema);
   try {
-    return convertNode(target, path22, depth + 1, ctx);
+    return convertNode(target, path24, depth + 1, ctx);
   } finally {
     ctx.lazyStack.delete(schema);
   }
 }
-function convertByType(schema, def, typeName, path22, depth, ctx) {
+function convertByType(schema, def, typeName, path24, depth, ctx) {
   switch (typeName) {
     case "ZodObject":
-      return convertObject(def, path22, depth, ctx);
+      return convertObject(def, path24, depth, ctx);
     case "ZodString":
       return convertString(def);
     case "ZodNumber":
@@ -7443,7 +7443,7 @@ function convertByType(schema, def, typeName, path22, depth, ctx) {
     case "ZodEnum": {
       const values = Array.isArray(def.values) ? def.values.filter((v) => typeof v === "string") : [];
       if (values.length === 0) {
-        return fallbackObject(ctx, path22, "ZodEnum", 'enum \u503C\u4E3A\u7A7A\u6216\u975E\u5B57\u7B26\u4E32\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
+        return fallbackObject(ctx, path24, "ZodEnum", 'enum \u503C\u4E3A\u7A7A\u6216\u975E\u5B57\u7B26\u4E32\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
       }
       return { type: "string", enum: [...values] };
     }
@@ -7459,46 +7459,46 @@ function convertByType(schema, def, typeName, path22, depth, ctx) {
       else if (value === null)
         node.type = "null";
       else
-        warn(ctx, path22, "ZodLiteral", "literal \u503C\u975E\u539F\u59CB\u7C7B\u578B\uFF0C\u4EC5\u8F93\u51FA enum");
+        warn(ctx, path24, "ZodLiteral", "literal \u503C\u975E\u539F\u59CB\u7C7B\u578B\uFF0C\u4EC5\u8F93\u51FA enum");
       return node;
     }
     case "ZodArray":
-      return convertArray(def, path22, depth, ctx);
+      return convertArray(def, path24, depth, ctx);
     case "ZodOptional":
     case "ZodDefault": {
       const inner = isZodLike(def.innerType) ? def.innerType : null;
-      return inner ? convertNode(inner, path22, depth + 1, ctx) : fallbackObject(ctx, path22, typeName, '\u7F3A\u5C11 innerType\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
+      return inner ? convertNode(inner, path24, depth + 1, ctx) : fallbackObject(ctx, path24, typeName, '\u7F3A\u5C11 innerType\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
     }
     case "ZodNullable": {
       const inner = isZodLike(def.innerType) ? def.innerType : null;
       if (!inner)
-        return fallbackObject(ctx, path22, "ZodNullable", '\u7F3A\u5C11 innerType\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
-      return { anyOf: [convertNode(inner, path22, depth + 1, ctx), { type: "null" }] };
+        return fallbackObject(ctx, path24, "ZodNullable", '\u7F3A\u5C11 innerType\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
+      return { anyOf: [convertNode(inner, path24, depth + 1, ctx), { type: "null" }] };
     }
     case "ZodUnion":
-      return convertUnion(def, path22, depth, ctx);
+      return convertUnion(def, path24, depth, ctx);
     case "ZodRecord":
-      return convertRecord(def, path22, depth, ctx);
+      return convertRecord(def, path24, depth, ctx);
     case "ZodLazy":
-      return convertLazy(schema, def, path22, depth, ctx);
+      return convertLazy(schema, def, path24, depth, ctx);
     case "ZodEffects": {
       const inner = isZodLike(def.schema) ? def.schema : null;
-      return inner ? convertNode(inner, path22, depth + 1, ctx) : fallbackObject(ctx, path22, "ZodEffects", '\u7F3A\u5C11 schema\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
+      return inner ? convertNode(inner, path24, depth + 1, ctx) : fallbackObject(ctx, path24, "ZodEffects", '\u7F3A\u5C11 schema\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
     }
     default:
-      return fallbackObject(ctx, path22, typeName, `\u4E0D\u652F\u6301\u7684 zod \u7C7B\u578B ${typeName}\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}`);
+      return fallbackObject(ctx, path24, typeName, `\u4E0D\u652F\u6301\u7684 zod \u7C7B\u578B ${typeName}\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}`);
   }
 }
-function convertNode(schema, path22, depth, ctx) {
+function convertNode(schema, path24, depth, ctx) {
   if (depth > MAX_DEPTH) {
-    return fallbackObject(ctx, path22, "depth", `\u5D4C\u5957\u8D85\u8FC7 ${MAX_DEPTH} \u5C42\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}`);
+    return fallbackObject(ctx, path24, "depth", `\u5D4C\u5957\u8D85\u8FC7 ${MAX_DEPTH} \u5C42\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}`);
   }
   const def = readDef(schema);
   if (!def) {
-    return fallbackObject(ctx, path22, "unknown", '\u4E0D\u662F\u53EF\u8BC6\u522B\u7684 zod schema\uFF08\u7F3A\u5C11 _def\uFF09\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
+    return fallbackObject(ctx, path24, "unknown", '\u4E0D\u662F\u53EF\u8BC6\u522B\u7684 zod schema\uFF08\u7F3A\u5C11 _def\uFF09\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
   }
   const typeName = typeof def.typeName === "string" ? def.typeName : "unknown";
-  const node = convertByType(schema, def, typeName, path22, depth, ctx);
+  const node = convertByType(schema, def, typeName, path24, depth, ctx);
   if (typeof def.description === "string" && def.description.trim() && node.description === void 0) {
     node.description = def.description.trim();
   }
@@ -7951,8 +7951,8 @@ function getErrorMap() {
   return overrideErrorMap;
 }
 var makeIssue = (params) => {
-  const { data, path: path22, errorMaps, issueData } = params;
-  const fullPath = [...path22, ...issueData.path || []];
+  const { data, path: path24, errorMaps, issueData } = params;
+  const fullPath = [...path24, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -8074,11 +8074,11 @@ var errorUtil;
 var _ZodEnum_cache;
 var _ZodNativeEnum_cache;
 var ParseInputLazyPath = class {
-  constructor(parent, value, path22, key) {
+  constructor(parent, value, path24, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path22;
+    this._path = path24;
     this._key = key;
   }
   get path() {
@@ -15411,6 +15411,32 @@ var ExtensionManifestSchema = z.object({
   keywords: z.array(z.string().max(80)).max(50).optional()
 });
 
+// packages/core/dist/extension.js
+function resolveExtensionToolPermissions(manifestPermissions, declared) {
+  const granted = new Set(manifestPermissions ?? []);
+  const errors = [];
+  if (granted.size === 0) {
+    errors.push("manifest \u672A\u58F0\u660E permissions\uFF0C\u6269\u5C55\u5DE5\u5177\u4E00\u5F8B\u62D2\u7EDD");
+  }
+  const declaredTrue = Object.entries(declared ?? {}).filter(([, value]) => value === true);
+  if (declaredTrue.length === 0) {
+    errors.push("\u5DE5\u5177\u672A\u58F0\u660E\u4EFB\u4F55 permissions");
+  }
+  const permissions = {};
+  for (const [key] of declaredTrue) {
+    if (!EXTENSION_TOOL_PERMISSION_KEYS.includes(key)) {
+      errors.push(key === "events" ? "\u5DE5\u5177\u4E0D\u80FD\u58F0\u660E events\uFF08\u4E8B\u4EF6\u8BA2\u9605\u8BF7\u5728 manifest.events \u58F0\u660E\uFF09" : `\u5DE5\u5177\u58F0\u660E\u4E86\u672A\u77E5\u6743\u9650\uFF1A${key}`);
+      continue;
+    }
+    if (!granted.has(key)) {
+      errors.push(`\u5DE5\u5177\u58F0\u660E\u4E86 manifest \u672A\u6388\u6743\u7684\u6743\u9650\uFF1A${key}`);
+      continue;
+    }
+    permissions[key] = true;
+  }
+  return errors.length > 0 ? { permissions: {}, errors } : { permissions, errors };
+}
+
 // packages/core/dist/skill.js
 var SKILL_MAX_BYTES = 2 * 1024 * 1024;
 var SKILL_DESCRIPTION_LIMIT = 120;
@@ -15511,7 +15537,175 @@ function parseFrontmatter(block2) {
 }
 
 // packages/core/dist/mcp.js
+var MCP_PROTOCOL_VERSION = "2024-11-05";
 var McpTransportSchema = z.enum(["stdio", "http"]);
+var McpServerConfigSchema = McpServerSchema;
+function byteLen(text) {
+  return new TextEncoder().encode(text).length;
+}
+function sliceByBytes(text, maxBytes) {
+  let bytes = 0;
+  let index = 0;
+  for (const ch of text) {
+    const size = byteLen(ch);
+    if (bytes + size > maxBytes)
+      break;
+    bytes += size;
+    index += ch.length;
+  }
+  return { head: text.slice(0, index), rest: text.slice(index) };
+}
+function encodeHeaderFrame(payload) {
+  const body = JSON.stringify(payload);
+  return `Content-Length: ${byteLen(body)}\r
+\r
+${body}`;
+}
+var McpFrameDecoder = class {
+  mode = "unknown";
+  buffer = "";
+  push(chunk) {
+    this.buffer += chunk;
+    const out = [];
+    if (this.mode === "unknown") {
+      const head = this.buffer.replace(/^\uFEFF/, "");
+      if (!head)
+        return out;
+      if (/^Content-Length:/i.test(head))
+        this.mode = "header";
+      else if (head.trimStart().startsWith("{") || head.trimStart().startsWith("["))
+        this.mode = "newline";
+      else if (head.includes("\n"))
+        this.mode = "newline";
+      else
+        return out;
+    }
+    if (this.mode === "header") {
+      for (; ; ) {
+        const sep = this.buffer.indexOf("\r\n\r\n");
+        const sep2 = this.buffer.indexOf("\n\n");
+        const breakAt = sep >= 0 ? sep : sep2;
+        if (breakAt < 0)
+          break;
+        const headerEnd = breakAt + (sep >= 0 ? 4 : 2);
+        const header = this.buffer.slice(0, breakAt);
+        const lenMatch = /Content-Length:\s*(\d+)/i.exec(header);
+        if (!lenMatch) {
+          this.buffer = this.buffer.slice(headerEnd);
+          continue;
+        }
+        const len = Number(lenMatch[1]);
+        const bodyStart = headerEnd;
+        const remainder = this.buffer.slice(bodyStart);
+        if (byteLen(remainder) < len)
+          break;
+        const { head: body, rest } = sliceByBytes(remainder, len);
+        this.buffer = rest;
+        const parsed = tryParse(body);
+        if (parsed)
+          out.push(parsed);
+      }
+      return out;
+    }
+    let idx = this.buffer.indexOf("\n");
+    while (idx >= 0) {
+      const line = this.buffer.slice(0, idx).trim();
+      this.buffer = this.buffer.slice(idx + 1);
+      if (line.startsWith("{")) {
+        const parsed = tryParse(line);
+        if (parsed)
+          out.push(parsed);
+      }
+      idx = this.buffer.indexOf("\n");
+    }
+    return out;
+  }
+};
+function tryParse(text) {
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === "object" && "jsonrpc" in parsed)
+      return parsed;
+    return null;
+  } catch {
+    return null;
+  }
+}
+function hasCapability(capabilities, key) {
+  const caps = capabilities;
+  return Boolean(caps && typeof caps === "object" && key in caps);
+}
+function mcpToolName(serverId, toolName) {
+  const safeServer = serverId.replace(/[^a-zA-Z0-9_]/g, "_");
+  const safeTool = toolName.replace(/[^a-zA-Z0-9_]/g, "_");
+  return `mcp__${safeServer}__${safeTool}`;
+}
+function uniqueToolName(base, exists) {
+  if (!exists(base))
+    return base;
+  let n = 2;
+  while (exists(`${base}_${n}`))
+    n += 1;
+  return `${base}_${n}`;
+}
+function bindMcpTools(serverId, listed) {
+  const tools = listed?.tools;
+  if (!Array.isArray(tools))
+    return [];
+  const out = [];
+  for (const raw of tools) {
+    const tool = raw;
+    if (!tool || typeof tool.name !== "string" || tool.name.length === 0)
+      continue;
+    out.push({
+      serverId,
+      toolName: tool.name,
+      registryName: mcpToolName(serverId, tool.name),
+      description: typeof tool.description === "string" ? tool.description : `MCP \u5DE5\u5177\uFF1A${tool.name}`,
+      inputSchema: tool.inputSchema,
+      readOnly: tool.annotations?.readOnlyHint === true
+    });
+  }
+  return out;
+}
+var MCP_ENV_ALLOWLIST = [
+  "PATH",
+  "PATHEXT",
+  "SystemRoot",
+  "SYSTEMROOT",
+  "windir",
+  "TEMP",
+  "TMP",
+  "HOME",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "PROGRAMDATA",
+  "PROGRAMFILES",
+  "OS",
+  "LANG",
+  "LC_ALL",
+  "SHELL",
+  "TERM"
+];
+function sanitizeMcpEnv(source, explicit) {
+  const out = {};
+  for (const key of MCP_ENV_ALLOWLIST) {
+    const value = source[key];
+    if (typeof value === "string")
+      out[key] = value;
+  }
+  for (const [key, value] of Object.entries(explicit ?? {}))
+    out[key] = value;
+  return out;
+}
+function describeMcpError(kind, detail) {
+  if (kind === "timeout")
+    return `MCP \u8BF7\u6C42\u8D85\u65F6${detail ? `\uFF1A${detail}` : ""}`;
+  if (kind === "rpc")
+    return `MCP RPC \u9519\u8BEF${detail ? `\uFF1A${detail}` : ""}`;
+  return `MCP \u4F20\u8F93\u5931\u8D25${detail ? `\uFF1A${detail}` : ""}`;
+}
 
 // packages/core/dist/engine/events.js
 var DEFAULT_EVENT_LOG_CAPACITY = 5e3;
@@ -15585,6 +15779,10 @@ var EventLog = class {
     return () => {
       this.listeners.delete(wrapped);
     };
+  }
+  /** 当前容量（环形缓冲上限）；供 /api/health 报告，不参与裁切决策。 */
+  capacityValue() {
+    return this.capacity;
   }
   /** 当前保留窗口的第一条 seq（0 = 还没有任何事件）。 */
   retainedFrom() {
@@ -18496,63 +18694,6 @@ function inferModelCapabilities(modelId, options = {}) {
   };
   return capabilities;
 }
-function parseUpstreamCapabilities(raw) {
-  const num = (v) => typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : void 0;
-  const limit = raw.limit;
-  const opencodeCaps = raw.capabilities;
-  const contextWindow = num(raw.context_length) ?? num(raw.context_window) ?? num(raw.max_context_length) ?? num(raw.context_size) ?? num(raw.top_provider?.context_length) ?? num(raw.model_info?.context_length) ?? num(limit?.context);
-  const maxOutput = num(raw.max_output) ?? num(raw.max_output_tokens) ?? num(raw.max_completion_tokens) ?? num(raw.max_tokens) ?? num(raw.top_provider?.max_completion_tokens) ?? num(limit?.output);
-  const modalitiesRaw = Array.isArray(raw.input_modalities) ? raw.input_modalities : Array.isArray(raw.architecture?.input_modalities) ? raw.architecture.input_modalities : Array.isArray(raw.modalities?.input) ? raw.modalities.input : [];
-  const normalizeModality = (m) => {
-    if (typeof m !== "string")
-      return void 0;
-    const value = m.trim().toLowerCase();
-    if (value === "text")
-      return "text";
-    if (value.startsWith("image"))
-      return "image";
-    if (value.startsWith("audio"))
-      return "audio";
-    if (value.startsWith("video"))
-      return "video";
-    return void 0;
-  };
-  const inputModalities = [...new Set(modalitiesRaw.map(normalizeModality).filter((m) => m !== void 0))].slice(0, 4);
-  const reasoning = raw.reasoning;
-  const effortsRaw = Array.isArray(raw.thinking_efforts) ? raw.thinking_efforts : Array.isArray(reasoning?.supported_efforts) ? reasoning.supported_efforts : Array.isArray(opencodeCaps?.reasoning?.effort) ? opencodeCaps.reasoning.effort : void 0;
-  const thinkingEfforts = effortsRaw?.filter((x) => typeof x === "string").slice(0, 10);
-  const vision = raw.vision === true || raw.supports_vision === true || inputModalities.includes("image");
-  const thinking = raw.thinking === true || Boolean(reasoning) || (thinkingEfforts?.length ?? 0) > 0;
-  const functionCalling = raw.supports_function_calling === true || raw.supports_tool_calling === true || raw.function_calling === true || raw.tool_call === true || opencodeCaps?.tools?.supported === true;
-  const structuredOutput = raw.supports_structured_output === true || raw.structured_output === true || raw.response_format === true || opencodeCaps?.structured_output === true;
-  return {
-    ...contextWindow !== void 0 ? { contextWindow } : {},
-    ...maxOutput !== void 0 ? { maxOutput } : {},
-    ...inputModalities.length > 0 ? { inputModalities } : {},
-    ...vision ? { vision: true } : {},
-    ...thinking ? { thinking: true } : {},
-    ...thinkingEfforts && thinkingEfforts.length > 0 ? { thinkingEfforts } : {},
-    ...functionCalling ? { functionCalling: true } : {},
-    ...structuredOutput ? { structuredOutput: true } : {}
-  };
-}
-function enrichModelSpec(raw, options = {}) {
-  const id = typeof raw.id === "string" ? raw.id.trim() : "";
-  if (!id)
-    return { id: "" };
-  const upstream = parseUpstreamCapabilities(raw);
-  const inferred = inferModelCapabilities(id, options);
-  const { source: _source, vendor: _vendor, nonChat: _nonChat, ...inferredCaps } = inferred;
-  void _source;
-  void _vendor;
-  void _nonChat;
-  const merged = { ...inferredCaps, ...upstream };
-  if (merged.vision === void 0 && merged.inputModalities?.includes("image"))
-    merged.vision = true;
-  if (merged.vision === true && !merged.inputModalities)
-    merged.inputModalities = ["text", "image"];
-  return { id, ...merged };
-}
 
 // packages/services/dist/events.js
 var StreamChunkBatcher = class {
@@ -18959,22 +19100,22 @@ function imageAttachmentParts(text, read) {
   const collect = (regex, trimClosingMarker) => {
     let match;
     while ((match = regex.exec(text)) !== null) {
-      let path22 = match[1]?.trim() ?? "";
-      if (!path22)
+      let path24 = match[1]?.trim() ?? "";
+      if (!path24)
         continue;
       if (trimClosingMarker) {
-        const index = path22.indexOf("\u3010/\u9644\u4EF6\u3011");
+        const index = path24.indexOf("\u3010/\u9644\u4EF6\u3011");
         if (index >= 0)
-          path22 = path22.slice(0, index).trim();
+          path24 = path24.slice(0, index).trim();
       }
-      if (!path22 || found.has(path22))
+      if (!path24 || found.has(path24))
         continue;
-      found.add(path22);
-      const image = read(path22);
+      found.add(path24);
+      const image = read(path24);
       if (!image)
         continue;
       if ("error" in image)
-        skipped.push({ path: path22, reason: image.error });
+        skipped.push({ path: path24, reason: image.error });
       else
         parts.push({ type: "image", mime: image.mime, base64: image.base64 });
     }
@@ -21572,596 +21713,1329 @@ async function handleBrowseRoutes(deps, res) {
   return true;
 }
 
-// packages/mobile-host/src/settings.ts
-var import_node_fs3 = __toESM(require("node:fs"), 1);
-var import_node_path5 = __toESM(require("node:path"), 1);
-var import_node_crypto2 = require("node:crypto");
-
-// packages/mobile-host/src/headerTemplates.ts
-var HEADER_TEMPLATE_VARIABLES = ["sessionId", "provider", "model", "requestId", "timestamp"];
-var PLACEHOLDER = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
-function providerDefaultHeaders(provider, baseUrl) {
-  const defaults = {};
-  if (/(^|\/\/)opencode\.ai\/inference\//i.test(baseUrl) || /^opencode-?(go|zen)$/i.test(provider.trim())) {
-    defaults["User-Agent"] = "Loopsoar/1.0";
-    defaults["x-opencode-session"] = "{{sessionId}}";
-  }
-  return defaults;
-}
-function renderHeaderValue(value, vars) {
-  return value.replace(PLACEHOLDER, (match, rawName) => {
-    const name = rawName;
-    if (!HEADER_TEMPLATE_VARIABLES.includes(name)) return match;
-    return vars[name] ?? "";
-  });
-}
-function renderHeaderTemplates(headers, vars) {
-  if (!headers) return {};
-  const output = {};
-  for (const [key, value] of Object.entries(headers)) {
-    output[key] = renderHeaderValue(value, vars);
-  }
-  return output;
-}
-
-// packages/mobile-host/src/settings.ts
-function newProviderId() {
-  return "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-}
-function normalizeProviders(raw) {
-  if (!Array.isArray(raw)) return [];
-  const out = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    const row = item;
-    const baseUrl = typeof row.baseUrl === "string" ? row.baseUrl.trim() : "";
-    const name = typeof row.name === "string" && row.name.trim() ? row.name.trim() : "";
-    if (!baseUrl || !name) continue;
-    const models = [];
-    if (Array.isArray(row.models)) {
-      for (const m of row.models) {
-        const rec = typeof m === "string" ? { id: m } : m;
-        const id = rec && typeof rec.id === "string" ? rec.id.trim() : "";
-        if (!id) continue;
-        models.push({
-          id,
-          ...typeof rec?.contextWindow === "number" ? { contextWindow: rec.contextWindow } : {},
-          ...typeof rec?.maxOutputTokens === "number" ? { maxOutputTokens: rec.maxOutputTokens } : {},
-          ...typeof rec?.vision === "boolean" ? { vision: rec.vision } : {},
-          ...typeof rec?.thinking === "boolean" ? { thinking: rec.thinking } : {},
-          ...Array.isArray(rec?.thinkingEfforts) ? { thinkingEfforts: rec.thinkingEfforts.filter((x) => typeof x === "string") } : {}
-        });
-      }
+// packages/mobile-host/src/mcpRoutes.ts
+async function handleMcpRoutes(deps) {
+  const { pathname, method, url, readBody, sendJson: sendJson2, res, mcp } = deps;
+  if (!pathname.startsWith("/api/mcp")) return false;
+  if (pathname === "/api/mcp") {
+    if (method === "GET") {
+      sendJson2(res, 200, { ok: true, servers: mcp.list() });
+      return true;
     }
-    out.push({
-      id: typeof row.id === "string" && row.id ? row.id : newProviderId(),
-      name,
-      baseUrl,
-      apiFormat: normalizeFormat(row.apiFormat),
-      apiKey: typeof row.apiKey === "string" ? row.apiKey : "",
-      models
-    });
-  }
-  return out;
-}
-var DEFAULT_HEADERS = [
-  "User-Agent: Loopsoar-Mobile/0.0.2",
-  "Accept: application/json",
-  "X-Title: Loopsoar"
-].join("\n");
-function parseHeaders(raw) {
-  const out = {};
-  for (const line of (raw ?? "").split("\n")) {
-    const text = line.trim();
-    if (!text || text.startsWith("#")) continue;
-    const at = text.indexOf(":");
-    if (at <= 0) continue;
-    const name = text.slice(0, at).trim();
-    const value = text.slice(at + 1).trim();
-    if (name) out[name] = value;
-  }
-  return out;
-}
-var DEFAULTS = {
-  version: 1,
-  llm: { mode: "demo", baseUrl: "", model: "", apiFormat: "auto", headers: DEFAULT_HEADERS, modelProfiles: {} },
-  apiKey: "",
-  permissions: { ...DEFAULT_PERMISSIONS },
-  contextWindow: null,
-  maxOutputTokens: null,
-  compressRatio: null,
-  searchEngine: "bing",
-  soulEnabled: true
-};
-function cloneDefaults() {
-  return {
-    ...DEFAULTS,
-    llm: { ...DEFAULTS.llm },
-    permissions: { ...DEFAULTS.permissions, workspaceRoots: [] }
-  };
-}
-function normalizeMode(raw) {
-  return raw === "openai" || raw === "anthropic" || raw === "demo" ? raw : "demo";
-}
-function normalizeFormat(raw) {
-  return raw === "openai" || raw === "anthropic" ? raw : "auto";
-}
-function normalizeEngine(raw) {
-  return raw === "duckduckgo" ? "duckduckgo" : "bing";
-}
-function normalizePositive(raw, min, max) {
-  if (raw === null || raw === void 0) return null;
-  const n = typeof raw === "number" ? raw : Number(raw);
-  if (!Number.isFinite(n) || n <= 0) return null;
-  return Math.min(max, Math.max(min, Math.floor(n)));
-}
-function normalizeRatio(raw) {
-  if (raw === null || raw === void 0) return null;
-  const n = typeof raw === "number" ? raw : Number(raw);
-  if (!Number.isFinite(n)) return null;
-  return Math.min(0.95, Math.max(0.3, Math.round(n * 100) / 100));
-}
-var SettingsStore = class {
-  constructor(dataDir, seed = {}) {
-    this.dataDir = dataDir;
-    this.file = import_node_path5.default.join(dataDir, "settings.json");
-    this.cache = this.load(seed);
-  }
-  file;
-  cache;
-  cacheKey = "";
-  listeners = /* @__PURE__ */ new Set();
-  seedFromEnv(seed) {
-    const base = cloneDefaults();
-    const baseUrl = (seed.baseUrl ?? process.env.LOOPSOAR_LIVE_BASE_URL ?? "").trim();
-    const model = (seed.model ?? process.env.LOOPSOAR_LIVE_MODEL ?? "").trim();
-    const apiKey = (seed.apiKey ?? process.env.LOOPSOAR_LIVE_API_KEY ?? "").trim();
-    const format = seed.format ?? "auto";
-    if (baseUrl || model) {
-      base.llm = {
-        mode: baseUrl.includes("127.0.0.1") || baseUrl.includes("localhost") ? "demo" : "openai",
-        baseUrl,
-        model,
-        apiFormat: format
-      };
-      base.apiKey = apiKey;
-    }
-    return base;
-  }
-  load(seed) {
-    try {
-      const stat2 = import_node_fs3.default.statSync(this.file);
-      const raw = import_node_fs3.default.readFileSync(this.file, "utf8");
-      this.cacheKey = stat2.size + ":" + stat2.mtimeMs;
-      const parsed = JSON.parse(raw);
-      return this.validate(parsed, this.seedFromEnv(seed));
-    } catch {
-      const seeded = this.seedFromEnv(seed);
-      this.cacheKey = "";
-      return seeded;
-    }
-  }
-  validate(parsed, fallback) {
-    const merged = {
-      version: 1,
-      llm: {
-        mode: normalizeMode(parsed.llm?.mode ?? fallback.llm.mode),
-        baseUrl: String(parsed.llm?.baseUrl ?? fallback.llm.baseUrl ?? "").trim(),
-        model: String(parsed.llm?.model ?? fallback.llm.model ?? "").trim(),
-        apiFormat: normalizeFormat(parsed.llm?.apiFormat ?? fallback.llm.apiFormat),
-        headers: typeof parsed.llm?.headers === "string" ? parsed.llm.headers : fallback.llm.headers,
-        modelProfiles: parsed.llm?.modelProfiles && typeof parsed.llm.modelProfiles === "object" ? parsed.llm.modelProfiles : fallback.llm.modelProfiles,
-        providers: normalizeProviders(parsed.llm?.providers),
-        ...typeof parsed.llm?.activeProviderId === "string" ? { activeProviderId: parsed.llm.activeProviderId } : {}
-      },
-      apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : fallback.apiKey,
-      permissions: fallback.permissions,
-      contextWindow: normalizePositive(parsed.contextWindow ?? fallback.contextWindow, 1024, 4e6),
-      maxOutputTokens: normalizePositive(parsed.maxOutputTokens ?? fallback.maxOutputTokens, 64, 2e5),
-      compressRatio: normalizeRatio(parsed.compressRatio ?? fallback.compressRatio),
-      searchEngine: normalizeEngine(parsed.searchEngine ?? fallback.searchEngine),
-      soulEnabled: typeof parsed.soulEnabled === "boolean" ? parsed.soulEnabled : fallback.soulEnabled
-    };
-    try {
-      merged.permissions = parsed.permissions ? mergePermissions(parsed.permissions) : fallback.permissions;
-    } catch {
-      merged.permissions = fallback.permissions;
-    }
-    return merged;
-  }
-  /** 当前设置（带 mtime 缓存；外部改文件也能被感知）。 */
-  read() {
-    try {
-      const stat2 = import_node_fs3.default.statSync(this.file);
-      const key = stat2.size + ":" + stat2.mtimeMs;
-      if (key !== this.cacheKey) {
-        this.cacheKey = key;
-        this.cache = this.validate(
-          JSON.parse(import_node_fs3.default.readFileSync(this.file, "utf8")),
-          cloneDefaults()
-        );
-      }
-    } catch {
-    }
-    return this.cache;
-  }
-  onChange(listener) {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  }
-  persist(next) {
-    import_node_fs3.default.mkdirSync(this.dataDir, { recursive: true });
-    const tmp = this.file + ".tmp";
-    import_node_fs3.default.writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", { mode: 384 });
-    import_node_fs3.default.renameSync(tmp, this.file);
-    try {
-      import_node_fs3.default.chmodSync(this.file, 384);
-    } catch {
-    }
-    this.cache = next;
-    try {
-      const stat2 = import_node_fs3.default.statSync(this.file);
-      this.cacheKey = stat2.size + ":" + stat2.mtimeMs;
-    } catch {
-      this.cacheKey = "";
-    }
-  }
-  /** 局部更新；返回落盘后的完整设置。 */
-  patch(patch) {
-    const current = this.read();
-    const next = {
-      ...current,
-      llm: { ...current.llm },
-      permissions: { ...current.permissions }
-    };
-    if (patch.llm) {
-      if (patch.llm.mode !== void 0) next.llm.mode = normalizeMode(patch.llm.mode);
-      if (patch.llm.baseUrl !== void 0) next.llm.baseUrl = String(patch.llm.baseUrl).trim();
-      if (patch.llm.model !== void 0) next.llm.model = String(patch.llm.model).trim();
-      if (patch.llm.apiFormat !== void 0) next.llm.apiFormat = normalizeFormat(patch.llm.apiFormat);
-      if (patch.llm.headers !== void 0) next.llm.headers = String(patch.llm.headers);
-      if (patch.llm.modelProfiles !== void 0) next.llm.modelProfiles = patch.llm.modelProfiles;
-      if (patch.llm.providers !== void 0) {
-        const previous = new Map((current.llm.providers ?? []).map((p) => [p.id, p.apiKey]));
-        next.llm.providers = normalizeProviders(patch.llm.providers).map(
-          (provider) => provider.apiKey.length > 0 ? provider : { ...provider, apiKey: previous.get(provider.id) ?? "" }
-        );
-      }
-      if ("activeProviderId" in patch.llm) {
-        if (typeof patch.llm.activeProviderId === "string") next.llm.activeProviderId = patch.llm.activeProviderId;
-        else delete next.llm.activeProviderId;
-      }
-    }
-    if (patch.clearApiKey === true) next.apiKey = "";
-    else if (typeof patch.apiKey === "string" && patch.apiKey.length > 0) next.apiKey = patch.apiKey.trim();
-    if (patch.permissions) {
-      next.permissions = mergePermissions({ ...next.permissions, ...patch.permissions });
-    }
-    if (patch.contextWindow !== void 0) next.contextWindow = normalizePositive(patch.contextWindow, 1024, 4e6);
-    if (patch.maxOutputTokens !== void 0) next.maxOutputTokens = normalizePositive(patch.maxOutputTokens, 64, 2e5);
-    if (patch.compressRatio !== void 0) next.compressRatio = normalizeRatio(patch.compressRatio);
-    if (patch.searchEngine !== void 0) next.searchEngine = normalizeEngine(patch.searchEngine);
-    if (patch.soulEnabled !== void 0) next.soulEnabled = patch.soulEnabled === true;
-    this.persist(next);
-    for (const listener of this.listeners) {
+    if (method === "POST") {
+      const body = await readBody();
       try {
-        listener(next);
-      } catch {
-      }
-    }
-    return next;
-  }
-  /** 对外公开视图（绝不含密钥明文）。 */
-  toPublic(workspaceRoot) {
-    const current = this.read();
-    const providers = (current.llm.providers ?? []).map((p) => ({
-      id: p.id,
-      name: p.name,
-      baseUrl: p.baseUrl,
-      apiFormat: p.apiFormat,
-      hasKey: p.apiKey.length > 0,
-      models: p.models
-    }));
-    return {
-      llm: {
-        ...current.llm,
-        // Key 永不回传：ProviderConfig.apiKey 换成 hasKey 布尔。
-        providers
-      },
-      secretSet: current.apiKey.length > 0,
-      workspaceRoot,
-      permissions: {
-        read: current.permissions.read,
-        write: current.permissions.write,
-        terminal: current.permissions.terminal,
-        network: current.permissions.network,
-        confirmDangerousAlways: current.permissions.confirmDangerousAlways
-      },
-      contextWindow: current.contextWindow,
-      maxOutputTokens: current.maxOutputTokens,
-      compressRatio: current.compressRatio,
-      searchEngine: current.searchEngine,
-      soulEnabled: current.soulEnabled
-    };
-  }
-  /** 真实端点是否已配齐（demo 模式由启动参数指向内置假上游，同样走这里）。 */
-  isConfigured() {
-    const current = this.read();
-    const provider = (current.llm.providers ?? []).find((p) => p.id === current.llm.activeProviderId);
-    if (provider) return provider.models.some((m) => m.id === current.llm.model);
-    return current.llm.baseUrl.length > 0 && current.llm.model.length > 0;
-  }
-  /** 按设置构建 LLM 客户端；未配置返回 undefined（由 ChatService 回可读错误）。 */
-  /**
-   * 实际发出去的请求头（三处共用：对话、测试连接、拉模型列表）。
-   *
-   * 合并顺序：内置默认头 → 该供应商的已知必需头 → 用户自定义头。
-   * 后写覆盖前写，所以用户永远能压掉任何一条。
-   * 最后统一过一遍模板渲染：`{{sessionId}}` 这类占位替换成运行时值。
-   *
-   * 为什么要"供应商必需头"这一层：OpenCode Go 缺 `x-opencode-session` 直接 400，
-   * 而用户不可能凭空知道要填这个模板——PC 端早就把它做成默认值了，这里对齐。
-   */
-  headersFor(providerName, baseUrl, sessionId) {
-    const current = this.read();
-    const merged = {
-      ...parseHeaders(DEFAULT_HEADERS),
-      ...providerDefaultHeaders(providerName, baseUrl),
-      ...parseHeaders(current.llm.headers)
-    };
-    return renderHeaderTemplates(merged, {
-      ...sessionId ? { sessionId } : {},
-      provider: providerName,
-      model: current.llm.model,
-      requestId: (0, import_node_crypto2.randomUUID)(),
-      timestamp: (/* @__PURE__ */ new Date()).toISOString()
-    });
-  }
-  /**
-   * 构建对话客户端。
-   *
-   * `sessionId` 用来渲染 `{{sessionId}}` 这类模板头——同一台设备上两个会话
-   * 不能共用同一个 session 头，否则上游会把它们当成同一个连接而互相顶掉。
-   */
-  buildClient(sessionId) {
-    const current = this.read();
-    const provider = (current.llm.providers ?? []).find((p) => p.id === current.llm.activeProviderId);
-    if (provider) {
-      const headers2 = this.headersFor(provider.name, provider.baseUrl, sessionId);
-      const format2 = provider.apiFormat === "auto" ? inferApiFormat(provider.baseUrl) : provider.apiFormat;
-      const root = provider.baseUrl.replace(/\/+$/, "");
-      const key = provider.apiKey || current.apiKey;
-      if (format2 === "anthropic") {
-        const baseUrl = /\/v1$/.test(root) ? root : root + "/v1";
-        return createAnthropicClient({
-          baseUrl,
-          apiKey: key,
-          model: current.llm.model,
-          maxRetries: 0,
-          headers: headers2
+        const info = mcp.add(body);
+        void mcp.connect(info.id).catch(() => {
         });
+        sendJson2(res, 200, { ok: true, server: info });
+      } catch (err) {
+        sendJson2(res, 400, { error: err instanceof Error ? err.message : "\u914D\u7F6E\u4E0D\u5408\u6CD5" });
       }
-      return createOpenAiClient({
-        baseUrl: root,
-        ...key ? { apiKey: key } : {},
-        model: current.llm.model,
-        maxRetries: 0,
-        headers: headers2
-      });
+      return true;
     }
-    if (!current.llm.baseUrl || !current.llm.model) return void 0;
-    const format = current.llm.apiFormat === "auto" ? inferApiFormat(current.llm.baseUrl) : current.llm.apiFormat;
-    const headers = this.headersFor("", current.llm.baseUrl, sessionId);
-    if (format === "anthropic") {
-      const root = current.llm.baseUrl.replace(/\/+$/, "");
-      const baseUrl = /\/v1$/.test(root) ? root : root + "/v1";
-      return createAnthropicClient({
-        baseUrl,
-        apiKey: current.apiKey,
-        model: current.llm.model,
-        maxRetries: 0,
-        headers
-      });
-    }
-    return createOpenAiClient({
-      baseUrl: current.llm.baseUrl.replace(/\/+$/, ""),
-      ...current.apiKey ? { apiKey: current.apiKey } : {},
-      model: current.llm.model,
-      maxRetries: 0,
-      headers
-    });
+    sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+    return true;
   }
-  /** 供 health 摘要：只给 mode/model/baseUrl。 */
-  summary() {
-    const current = this.read();
-    return {
-      mode: current.llm.mode,
-      ...current.llm.model ? { model: current.llm.model } : {},
-      ...current.llm.baseUrl ? { baseUrl: current.llm.baseUrl } : {}
-    };
-  }
-};
-async function fetchModelsFrom(input, timeoutMs = 15e3) {
-  const baseUrl = (input.baseUrl ?? "").trim().replace(/\/+$/, "");
-  if (!baseUrl) return { supported: false, models: [], reason: "\u8FD8\u6CA1\u6709\u586B Base URL" };
-  const format = !input.apiFormat || input.apiFormat === "auto" ? inferApiFormat(baseUrl) : input.apiFormat;
-  if (format === "anthropic") {
-    return {
-      supported: false,
-      models: [],
-      reason: "Anthropic \u6CA1\u6709\u6A21\u578B\u5217\u8868\u7AEF\u70B9\uFF1B\u8BF7\u76F4\u63A5\u7528\u300C\u624B\u52A8\u8F93\u5165\u6A21\u578B\u540D\u300D\u6DFB\u52A0"
-    };
-  }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const headers = renderHeaderTemplates(
-      {
-        ...parseHeaders(DEFAULT_HEADERS),
-        ...providerDefaultHeaders("", baseUrl),
-        ...parseHeaders(input.headers)
-      },
-      { requestId: (0, import_node_crypto2.randomUUID)(), timestamp: (/* @__PURE__ */ new Date()).toISOString(), model: "" }
-    );
-    if (input.apiKey) headers.authorization = "Bearer " + input.apiKey;
-    const resp = await fetch(baseUrl + "/models", { method: "GET", headers, signal: controller.signal });
-    const text = await resp.text();
-    if (!resp.ok) {
-      return { supported: false, models: [], reason: `HTTP ${resp.status}\uFF1A${text.slice(0, 200)}` };
-    }
-    let parsed;
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      return { supported: false, models: [], reason: "\u4E0A\u6E38\u8FD4\u56DE\u7684\u4E0D\u662F JSON" };
-    }
-    const rows = Array.isArray(parsed?.data) ? parsed.data : Array.isArray(parsed) ? parsed : [];
-    const models = [];
-    for (const row of rows) {
-      if (typeof row === "string") {
-        models.push({ id: row });
-        continue;
-      }
-      const record = row;
-      const id = typeof record?.id === "string" ? record.id : typeof record?.name === "string" ? record.name : "";
-      if (!id) continue;
-      const ownedBy = typeof record?.owned_by === "string" ? record.owned_by : void 0;
-      models.push({ id, ...ownedBy ? { ownedBy } : {}, raw: record });
-    }
-    models.sort((a, b) => a.id.localeCompare(b.id));
-    return { supported: true, models };
-  } catch (err) {
-    const message = err instanceof Error ? err.name === "AbortError" ? "\u8BF7\u6C42\u8D85\u65F6" : err.message : String(err);
-    return { supported: false, models: [], reason: message };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-function previewHeaders(input) {
-  const merged = /* @__PURE__ */ new Map();
-  const put = (rows, source) => {
-    for (const [name, value] of Object.entries(rows)) {
-      merged.set(name.toLowerCase(), { value, source });
-    }
-  };
-  put(parseHeaders(DEFAULT_HEADERS), "default");
-  put(providerDefaultHeaders(input.providerName ?? "", input.baseUrl), "provider");
-  put(parseHeaders(input.headers), "custom");
-  return [...merged.entries()].map(([name, row]) => ({ name, value: row.value, source: row.source })).sort((a, b) => a.name.localeCompare(b.name));
-}
-async function testConnection(req, store, timeoutMs = 2e4) {
-  const current = store.read();
-  const baseUrl = (req.baseUrl ?? current.llm.baseUrl ?? "").trim().replace(/\/+$/, "");
-  const model = (req.model ?? current.llm.model ?? "").trim();
-  const apiKey = typeof req.apiKey === "string" && req.apiKey.length > 0 ? req.apiKey.trim() : current.apiKey;
-  const format = (req.apiFormat ?? current.llm.apiFormat ?? "auto") === "auto" ? inferApiFormat(baseUrl) : req.apiFormat ?? current.llm.apiFormat;
-  if (!baseUrl || !model) return { ok: false, error: "\u8BF7\u5148\u586B\u5199\u63A5\u53E3\u5730\u5740\u4E0E\u6A21\u578B\u540D" };
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const startedAt = Date.now();
-  try {
-    const isAnthropic = format === "anthropic";
-    const root = isAnthropic ? /(^|\/)v1$/.test(baseUrl) ? baseUrl : baseUrl + "/v1" : baseUrl;
-    const url = isAnthropic ? root + "/messages" : root + "/chat/completions";
-    const headers = {
-      "content-type": "application/json",
-      ...renderHeaderTemplates(
-        {
-          ...parseHeaders(DEFAULT_HEADERS),
-          ...providerDefaultHeaders("", baseUrl),
-          ...parseHeaders(req.headers ?? current.llm.headers)
-        },
-        { requestId: (0, import_node_crypto2.randomUUID)(), timestamp: (/* @__PURE__ */ new Date()).toISOString(), model }
-      )
-    };
-    if (apiKey) {
-      if (isAnthropic) {
-        headers["x-api-key"] = apiKey;
-        headers["anthropic-version"] = "2023-06-01";
-      } else {
-        headers.authorization = "Bearer " + apiKey;
-      }
-    }
-    const body = isAnthropic ? { model, max_tokens: 16, messages: [{ role: "user", content: "ping" }] } : { model, max_tokens: 16, stream: false, messages: [{ role: "user", content: "ping" }] };
-    const resp = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal: controller.signal
-    });
-    const text = await resp.text();
-    const latencyMs = Date.now() - startedAt;
-    if (!resp.ok) {
-      return { ok: false, latencyMs, model, error: `HTTP ${resp.status}\uFF1A${text.slice(0, 300)}` };
-    }
-    return { ok: true, latencyMs, model };
-  } catch (err) {
-    const message = err instanceof Error ? err.name === "AbortError" ? "\u8BF7\u6C42\u8D85\u65F6" : err.message : String(err);
-    return { ok: false, model, error: message };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-// packages/mobile-host/src/modelProbeRoutes.ts
-async function handleModelProbeRoutes(deps) {
-  const { pathname, method, readBody, sendJson: sendJson2, res } = deps;
-  if (pathname === "/api/models/fetch") {
+  if (pathname === "/api/mcp/remove") {
     if (method !== "POST") {
       sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
       return true;
     }
     const body = await readBody();
-    const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl : "";
-    if (!baseUrl.trim()) {
-      sendJson2(res, 400, { error: "\u7F3A\u5C11 Base URL" });
+    const id = typeof body.id === "string" ? body.id : "";
+    if (!id) {
+      sendJson2(res, 400, { error: "\u7F3A\u5C11 id" });
       return true;
     }
-    const listed = await fetchModelsFrom({
-      baseUrl,
-      ...typeof body.apiKey === "string" && body.apiKey ? { apiKey: body.apiKey } : {},
-      ...typeof body.apiFormat === "string" ? { apiFormat: body.apiFormat } : {},
-      ...typeof body.headers === "string" ? { headers: body.headers } : {}
-    });
-    const models = listed.models.map((row) => {
-      const spec = enrichModelSpec({ id: row.id, ...row.raw ?? {} }, { baseUrl: baseUrl.trim() });
-      return {
-        id: spec.id || row.id,
-        ...row.ownedBy ? { ownedBy: row.ownedBy } : {},
-        ...spec.contextWindow !== void 0 ? { contextWindow: spec.contextWindow } : {},
-        ...spec.maxOutput !== void 0 ? { maxOutputTokens: spec.maxOutput } : {},
-        ...spec.vision !== void 0 ? { vision: spec.vision } : {},
-        ...spec.thinking !== void 0 ? { thinking: spec.thinking } : {},
-        ...spec.thinkingEfforts && spec.thinkingEfforts.length > 0 ? { thinkingEfforts: spec.thinkingEfforts } : {}
+    sendJson2(res, 200, { ok: mcp.remove(id) });
+    return true;
+  }
+  if (pathname === "/api/mcp/connect" || pathname === "/api/mcp/disconnect") {
+    if (method !== "POST") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    const body = await readBody();
+    const id = typeof body.id === "string" ? body.id : url.searchParams.get("id") ?? "";
+    if (!id) {
+      sendJson2(res, 400, { error: "\u7F3A\u5C11 id" });
+      return true;
+    }
+    if (pathname === "/api/mcp/disconnect") {
+      mcp.disconnect(id);
+      sendJson2(res, 200, { ok: true });
+      return true;
+    }
+    const info = await mcp.connect(id).catch(() => null);
+    sendJson2(res, info ? 200 : 404, info ? { ok: true, server: info } : { error: "\u6CA1\u6709\u8FD9\u4E2A\u670D\u52A1\u5668" });
+    return true;
+  }
+  sendJson2(res, 404, { error: "\u672A\u627E\u5230\u8BE5\u63A5\u53E3" });
+  return true;
+}
+
+// packages/mobile-host/src/sessionRoutes.ts
+async function handleSessionRoutes(deps) {
+  const { pathname, method, readBody, sendJson: sendJson2, res } = deps;
+  if (pathname === "/api/sessions") {
+    if (method !== "GET") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    const sessions = deps.allSessionIds().map((sessionId) => deps.summarizeSession(sessionId)).sort((a, b) => b.updatedAt - a.updatedAt);
+    sendJson2(res, 200, { sessions });
+    return true;
+  }
+  if (pathname === "/api/session/delete") {
+    if (method !== "POST") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    const body = await readBody();
+    const sessionId = deps.validSessionId(body.sessionId);
+    if (!sessionId) {
+      sendJson2(res, 400, { error: "sessionId \u7F3A\u5931\u6216\u4E0D\u5408\u6CD5" });
+      return true;
+    }
+    if (deps.isActive(sessionId)) {
+      sendJson2(res, 409, { error: "\u8BE5\u4F1A\u8BDD\u6B63\u5728\u751F\u6210\u56DE\u590D\uFF0C\u8BF7\u5148\u505C\u6B62" });
+      return true;
+    }
+    deps.deleteSession(sessionId);
+    deps.broadcast({ type: "session/updated", sessionId });
+    sendJson2(res, 200, { ok: true, sessionId });
+    return true;
+  }
+  if (pathname === "/api/session/rename") {
+    if (method !== "POST") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    const body = await readBody();
+    const sessionId = deps.validSessionId(body.sessionId);
+    const title = typeof body.title === "string" ? body.title.trim().slice(0, 80) : "";
+    if (!sessionId) {
+      sendJson2(res, 400, { error: "sessionId \u7F3A\u5931\u6216\u4E0D\u5408\u6CD5" });
+      return true;
+    }
+    deps.renameSession(sessionId, title);
+    deps.broadcast({ type: "session/updated", sessionId });
+    sendJson2(res, 200, { ok: true, sessionId, title });
+    return true;
+  }
+  if (pathname === "/api/workspaces") {
+    if (method !== "GET") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    sendJson2(res, 200, { workspaces: deps.listWorkspaces() });
+    return true;
+  }
+  if (pathname === "/api/workspace/create" || pathname === "/api/workspace/add") {
+    if (method !== "POST") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    const body = await readBody();
+    try {
+      if (pathname === "/api/workspace/create") {
+        const name = typeof body.name === "string" ? body.name.trim() : "";
+        if (!name) {
+          sendJson2(res, 400, { error: "\u7F3A\u5C11\u5DE5\u4F5C\u533A\u540D\u79F0" });
+          return true;
+        }
+        const created = await deps.createWorkspace(name);
+        sendJson2(res, 200, { ok: true, workspace: created });
+        return true;
+      }
+      const dir = typeof body.path === "string" ? body.path : "";
+      if (!dir) {
+        sendJson2(res, 400, { error: "\u7F3A\u5C11\u76EE\u5F55\u8DEF\u5F84" });
+        return true;
+      }
+      const added = await deps.addWorkspace(dir);
+      sendJson2(res, 200, { ok: true, workspace: added });
+      return true;
+    } catch (err) {
+      sendJson2(res, 400, { error: err instanceof Error ? err.message : "\u767B\u8BB0\u5DE5\u4F5C\u533A\u5931\u8D25" });
+      return true;
+    }
+  }
+  return false;
+}
+
+// packages/mobile-host/src/contentRoutes.ts
+async function handleContentRoutes(deps) {
+  const { pathname, method, url, sendJson: sendJson2, res, memory, skills, extensions } = deps;
+  if (pathname === "/api/skills") {
+    if (method !== "GET") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    const response = {
+      skills: skills.list().map((entry) => ({
+        name: entry.name,
+        description: entry.description,
+        source: entry.source,
+        path: entry.path
+      }))
+    };
+    sendJson2(res, 200, response);
+    return true;
+  }
+  if (pathname === "/api/skill") {
+    if (method !== "GET") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    const name = url.searchParams.get("name") ?? "";
+    const entry = skills.get(name);
+    if (!entry) {
+      sendJson2(res, 404, { error: "\u6CA1\u6709\u8FD9\u4E2A\u6280\u80FD\uFF1A" + name });
+      return true;
+    }
+    const response = { name: entry.name, content: entry.body };
+    sendJson2(res, 200, response);
+    return true;
+  }
+  if (pathname === "/api/memory") {
+    if (method === "GET") {
+      const query = url.searchParams.get("query") ?? void 0;
+      const limit = Number(url.searchParams.get("limit") ?? 50);
+      const response = {
+        items: memory.list(query, Number.isFinite(limit) ? Math.min(200, Math.max(1, limit)) : 50)
       };
-    });
+      sendJson2(res, 200, response);
+      return true;
+    }
+    if (method === "POST") {
+      const body = await deps.readBody();
+      const text = typeof body.text === "string" ? body.text.trim() : "";
+      if (text.length === 0) {
+        sendJson2(res, 400, { error: "\u7F3A\u5C11 text" });
+        return true;
+      }
+      const tags = Array.isArray(body.tags) ? body.tags.filter((tag) => typeof tag === "string") : [];
+      const added = memory.add(text, { tags, source: "user" });
+      memory.flush();
+      sendJson2(res, 200, { ok: true, added: added.length });
+      return true;
+    }
+    if (method === "DELETE") {
+      const id = url.searchParams.get("id") ?? "";
+      sendJson2(res, 200, { ok: memory.remove(id), id });
+      return true;
+    }
+    sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+    return true;
+  }
+  if (pathname === "/api/rules") {
+    if (method !== "GET") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    const rules = deps.loadRules();
     sendJson2(res, 200, {
-      ok: true,
-      supported: listed.supported,
-      ...listed.reason ? { reason: listed.reason } : {},
-      models
+      sources: rules.sources.map((source) => ({ id: source.id, chars: source.text.length, text: source.text })),
+      // 守卫数量是"规则真的生效了"的证据：只有文本没有守卫，说明语法没被识别。
+      guards: rules.guards.length,
+      commandGuards: rules.commandGuards.length
     });
     return true;
   }
-  if (pathname === "/api/models/headers") {
+  if (pathname === "/api/extensions") {
+    if (method === "GET") {
+      sendJson2(res, 200, { extensions: extensions.list() });
+      return true;
+    }
+    sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+    return true;
+  }
+  if (pathname === "/api/extension/start" || pathname === "/api/extension/stop") {
     if (method !== "POST") {
       sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
       return true;
     }
-    const body = await readBody();
-    sendJson2(res, 200, {
-      ok: true,
-      headers: previewHeaders({
-        baseUrl: typeof body.baseUrl === "string" ? body.baseUrl : "",
-        ...typeof body.providerName === "string" ? { providerName: body.providerName } : {},
-        ...typeof body.headers === "string" ? { headers: body.headers } : {}
-      })
-    });
+    const body = await deps.readBody();
+    const id = typeof body.id === "string" ? body.id : "";
+    if (!id) {
+      sendJson2(res, 400, { error: "\u7F3A\u5C11 id" });
+      return true;
+    }
+    if (pathname === "/api/extension/stop") {
+      extensions.stop(id);
+      sendJson2(res, 200, { ok: true });
+      return true;
+    }
+    const view = await extensions.start(id).catch(() => null);
+    sendJson2(res, view ? 200 : 404, view ? { ok: true, extension: view } : { error: "\u6CA1\u6709\u8FD9\u4E2A\u6269\u5C55" });
+    return true;
+  }
+  if (pathname === "/api/extension/toggle") {
+    if (method !== "POST") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    const body = await deps.readBody();
+    const id = typeof body.id === "string" ? body.id : "";
+    const enabled = body.enabled === true;
+    if (!id) {
+      sendJson2(res, 400, { error: "\u7F3A\u5C11 id" });
+      return true;
+    }
+    extensions.setEnabled(id, enabled);
+    if (enabled) await extensions.start(id).catch(() => null);
+    sendJson2(res, 200, { ok: true });
     return true;
   }
   return false;
+}
+
+// packages/mobile-host/src/extensionHost.ts
+var import_node_child_process7 = require("node:child_process");
+var import_node_fs3 = __toESM(require("node:fs"), 1);
+var import_node_path5 = __toESM(require("node:path"), 1);
+var import_node_readline = __toESM(require("node:readline"), 1);
+
+// packages/core/dist/extensionWorker.js
+var ExtensionToolDefSchema = z.object({
+  name: z.string().min(1).max(200),
+  description: z.string().max(2e4).optional(),
+  /** JSON Schema（OpenAI function parameters 形态；不合法时父进程降级为空对象）。 */
+  parameters: z.unknown().optional(),
+  permissions: z.object({
+    read: z.boolean().optional(),
+    write: z.boolean().optional(),
+    terminal: z.boolean().optional(),
+    network: z.boolean().optional()
+  }).optional()
+});
+var WorkerToParentSchema = z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("ready"),
+    /** 缺省按 1 处理（历史 worker），但宿主会拒绝需要事件能力的旧协议。 */
+    protocol: z.number().int().min(1).max(100).optional(),
+    apiVersion: z.string().max(80).optional(),
+    tools: z.array(ExtensionToolDefSchema),
+    /** worker 实际注册的事件（宿主声明的子集；用于诊断）。 */
+    events: z.array(z.string().max(80)).max(16).optional()
+  }),
+  z.object({
+    type: z.literal("result"),
+    id: z.number(),
+    ok: z.boolean(),
+    content: z.string().optional(),
+    error: z.string().optional()
+  }),
+  z.object({
+    type: z.literal("eventResult"),
+    id: z.number(),
+    ok: z.boolean(),
+    /** tool.before 专用：allow=false 时否决本次工具调用。 */
+    allow: z.boolean().optional(),
+    reason: z.string().max(2e3).optional(),
+    result: z.unknown().optional(),
+    error: z.string().optional()
+  }),
+  z.object({
+    type: z.literal("viewMessage"),
+    viewId: z.string().min(1).max(80),
+    message: z.unknown()
+  }),
+  z.object({ type: z.literal("fatal"), message: z.string() }),
+  z.object({ type: z.literal("log"), level: z.enum(["info", "warn", "error"]).optional(), message: z.string() })
+]);
+function extensionToolRegistryName(extensionId, toolName) {
+  const safeId = extensionId.replace(/[^a-zA-Z0-9_-]/g, "-");
+  const safeTool = toolName.replace(/[^a-zA-Z0-9_-]/g, "-");
+  return `ext__${safeId}__${safeTool}`;
+}
+function parseWorkerLine(line) {
+  const trimmed = line.trim();
+  if (!trimmed)
+    return null;
+  try {
+    const parsed = WorkerToParentSchema.safeParse(JSON.parse(trimmed));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+// packages/mobile-host/src/extensionHost.ts
+var MANIFEST_FILE = "loopsoar.extension.json";
+var START_TIMEOUT_MS = 2e4;
+var CALL_TIMEOUT_MS = 6e4;
+var LOG_RING = 20;
+var ManifestSchema = z.object({
+  id: z.string().min(1).max(120).optional(),
+  name: z.string().min(1).max(120).optional(),
+  version: z.string().max(40).optional(),
+  description: z.string().max(2e3).optional(),
+  main: z.string().max(500).optional(),
+  permissions: z.array(z.string().max(40)).max(20).optional(),
+  events: z.array(z.string().max(80)).max(16).optional(),
+  engine: z.string().max(80).optional()
+}).passthrough();
+var MobileExtensionHost = class {
+  constructor(opts) {
+    this.opts = opts;
+    this.loadEnabled();
+  }
+  runtimes = /* @__PURE__ */ new Map();
+  /** 用户显式启用的扩展 id（持久化）。 */
+  enabled = /* @__PURE__ */ new Set();
+  /**
+   * 是否已经有过一次显式选择。
+   *
+   * 这个标志不是多余的：只靠"enabled 集合是否为空"判断，
+   * 会把"用户把所有扩展都关掉了"误判成"还没配置过，那就全开"——
+   * 于是关掉的扩展重启后又跑起来了。
+   */
+  initialized = false;
+  loadEnabled() {
+    try {
+      const raw = JSON.parse(import_node_fs3.default.readFileSync(this.opts.stateFile, "utf8"));
+      if (Array.isArray(raw.enabled)) {
+        this.enabled = new Set(raw.enabled.filter((x) => typeof x === "string"));
+        this.initialized = true;
+      }
+    } catch {
+    }
+  }
+  saveEnabled() {
+    try {
+      import_node_fs3.default.mkdirSync(import_node_path5.default.dirname(this.opts.stateFile), { recursive: true });
+      import_node_fs3.default.writeFileSync(this.opts.stateFile, JSON.stringify({ enabled: [...this.enabled], version: 1 }, null, 2), "utf8");
+    } catch {
+    }
+  }
+  /** 扫描目录：读 manifest，坏清单跳过（不阻断其它扩展）。 */
+  scan() {
+    const out = [];
+    let entries;
+    try {
+      entries = import_node_fs3.default.readdirSync(this.opts.dir, { withFileTypes: true });
+    } catch {
+      return out;
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const dir = import_node_path5.default.join(this.opts.dir, entry.name);
+      let raw;
+      try {
+        raw = JSON.parse(import_node_fs3.default.readFileSync(import_node_path5.default.join(dir, MANIFEST_FILE), "utf8"));
+      } catch {
+        continue;
+      }
+      const parsed = ManifestSchema.safeParse(raw);
+      if (!parsed.success) continue;
+      const id = parsed.data.id ?? entry.name;
+      out.push({ id, dir, manifest: parsed.data });
+    }
+    return out;
+  }
+  list() {
+    return this.scan().map(({ id, manifest }) => {
+      const runtime = this.runtimes.get(id);
+      const declarative = !manifest.main;
+      return {
+        id,
+        name: manifest.name ?? id,
+        version: manifest.version ?? "0.0.0",
+        ...manifest.description ? { description: manifest.description } : {},
+        permissions: manifest.permissions ?? [],
+        // 没有状态文件 = 装了就是启用；有过显式选择就严格按选择来。
+        enabled: this.initialized ? this.enabled.has(id) : true,
+        state: runtime?.state ?? "idle",
+        tools: runtime?.tools ?? [],
+        ...runtime?.error ? { error: runtime.error } : {},
+        log: runtime ? [...runtime.log] : [],
+        declarative
+      };
+    });
+  }
+  /** 启动一个扩展（幂等）。 */
+  async start(id) {
+    const found = this.scan().find((item) => item.id === id);
+    if (!found) return null;
+    const existing = this.runtimes.get(id);
+    if (existing?.state === "ready" || existing?.state === "starting") {
+      return this.list().find((item) => item.id === id) ?? null;
+    }
+    const runtime = { state: "starting", tools: [], log: [], toolPerms: /* @__PURE__ */ new Map() };
+    this.runtimes.set(id, runtime);
+    this.opts.onChange();
+    if (!found.manifest.main) {
+      runtime.state = "ready";
+      this.opts.onChange();
+      return this.list().find((item) => item.id === id) ?? null;
+    }
+    const workerScript = this.resolveWorker();
+    if (!workerScript) {
+      runtime.state = "error";
+      runtime.error = "\u7F3A\u5C11\u6269\u5C55\u8FD0\u884C\u65F6\uFF08extensionWorker.mjs \u4E0D\u5728 runtime \u76EE\u5F55\u91CC\uFF09";
+      this.opts.onChange();
+      return this.list().find((item) => item.id === id) ?? null;
+    }
+    try {
+      await this.spawnWorker(id, found.dir, found.manifest, runtime);
+    } catch (err) {
+      runtime.state = "error";
+      runtime.error = err instanceof Error ? err.message : String(err);
+      this.stop(id);
+      this.opts.onChange();
+    }
+    return this.list().find((item) => item.id === id) ?? null;
+  }
+  /** 第一个存在的候选路径；都不在就返回 null（由调用方给出可读错误）。 */
+  resolveWorker() {
+    const candidates = this.opts.workerScript === "auto" ? [
+      // APK：worker 与 cli.js 同目录（assets/runtime/），node 在 bin/ 下
+      import_node_path5.default.join(import_node_path5.default.dirname(process.argv[1] ?? ""), "extensionWorker.mjs"),
+      import_node_path5.default.join(import_node_path5.default.dirname(process.execPath), "extensionWorker.mjs"),
+      import_node_path5.default.join(import_node_path5.default.dirname(process.execPath), "..", "extensionWorker.mjs"),
+      // 开发：仓库源码目录
+      import_node_path5.default.resolve("packages/shell/src/main/extensionWorker.mjs")
+    ] : Array.isArray(this.opts.workerScript) ? this.opts.workerScript : [this.opts.workerScript];
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      try {
+        if (import_node_fs3.default.statSync(candidate).isFile()) return candidate;
+      } catch {
+      }
+    }
+    return null;
+  }
+  async spawnWorker(id, dir, manifest, runtime) {
+    const workerScript = this.resolveWorker();
+    if (!workerScript) throw new Error("\u7F3A\u5C11\u6269\u5C55\u8FD0\u884C\u65F6\uFF08extensionWorker.mjs\uFF09");
+    const child = (0, import_node_child_process7.spawn)(process.execPath, [workerScript, dir, manifest.main ?? ""], {
+      // env 白名单：不把宿主的 token / API key 传给第三方代码
+      env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "", TMPDIR: process.env.TMPDIR ?? "" },
+      stdio: ["pipe", "pipe", "pipe"],
+      shell: false
+    });
+    const worker = { child, nextId: 0, pending: /* @__PURE__ */ new Map() };
+    runtime.worker = worker;
+    const rl = import_node_readline.default.createInterface({ input: child.stdout });
+    rl.on("line", (line) => this.onWorkerLine(id, runtime, line));
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      for (const line of String(chunk).split(/\r?\n/)) {
+        const text = line.trim();
+        if (!text) continue;
+        runtime.log.push(text.slice(0, 300));
+        if (runtime.log.length > LOG_RING) runtime.log.shift();
+      }
+      this.opts.onChange();
+    });
+    child.on("exit", (code) => {
+      if (runtime.state === "ready") {
+        runtime.state = "error";
+        runtime.error = "\u6269\u5C55\u8FDB\u7A0B\u9000\u51FA\uFF08code " + code + "\uFF09";
+      }
+      this.dropTools(id);
+      this.opts.onChange();
+    });
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("\u6269\u5C55\u542F\u52A8\u8D85\u65F6\uFF08" + START_TIMEOUT_MS + "ms\uFF09")), START_TIMEOUT_MS);
+      const check = setInterval(() => {
+        if (runtime.state === "ready") {
+          clearTimeout(timer);
+          clearInterval(check);
+          resolve();
+        } else if (runtime.state === "error") {
+          clearTimeout(timer);
+          clearInterval(check);
+          reject(new Error(runtime.error ?? "\u6269\u5C55\u542F\u52A8\u5931\u8D25"));
+        }
+      }, 50);
+      child.once("error", (err) => {
+        clearTimeout(timer);
+        clearInterval(check);
+        reject(err);
+      });
+    });
+  }
+  onWorkerLine(id, runtime, line) {
+    const msg = parseWorkerLine(line);
+    if (!msg) return;
+    if (msg.type === "ready") {
+      this.registerTools(id, runtime, msg.tools);
+      runtime.state = "ready";
+      runtime.error = void 0;
+      this.opts.onChange();
+      return;
+    }
+    if (msg.type === "result") {
+      const pending = runtime.worker?.pending.get(msg.id);
+      if (!pending) return;
+      runtime.worker.pending.delete(msg.id);
+      clearTimeout(pending.timer);
+      if (msg.ok) pending.resolve({ ok: true, content: msg.content ?? "" });
+      else pending.reject(new Error(msg.error ?? "\u6269\u5C55\u5DE5\u5177\u6267\u884C\u5931\u8D25"));
+      return;
+    }
+    if (msg.type === "fatal") {
+      runtime.state = "error";
+      runtime.error = msg.message;
+      this.opts.onChange();
+      return;
+    }
+    if (msg.type === "log") {
+      runtime.log.push((msg.level ? "[" + msg.level + "] " : "") + msg.message.slice(0, 300));
+      if (runtime.log.length > LOG_RING) runtime.log.shift();
+    }
+  }
+  dropTools(id) {
+    const prefix = "ext__" + id.replace(/[^a-zA-Z0-9_-]/g, "-") + "__";
+    for (const tool of this.opts.registry.list()) {
+      if (tool.name.startsWith(prefix)) this.opts.registry.unregister(tool.name);
+    }
+    this.opts.onToolsChanged?.();
+  }
+  registerTools(id, runtime, defs) {
+    const manifest = this.scan().find((item) => item.id === id)?.manifest;
+    this.dropTools(id);
+    runtime.tools = [];
+    runtime.toolPerms.clear();
+    for (const def of defs) {
+      const resolved = resolveExtensionToolPermissions(manifest?.permissions, def.permissions);
+      if (resolved.errors.length > 0) {
+        runtime.log.push("\u5DE5\u5177 " + def.name + " \u672A\u6CE8\u518C\uFF1A" + resolved.errors.join("\uFF1B"));
+        continue;
+      }
+      const registryName = extensionToolRegistryName(id, def.name);
+      if (this.opts.registry.has(registryName)) {
+        runtime.log.push("\u5DE5\u5177\u540D\u51B2\u7A81\uFF0C\u5DF2\u8DF3\u8FC7\uFF1A" + registryName);
+        continue;
+      }
+      runtime.toolPerms.set(def.name, resolved.permissions);
+      this.opts.registry.register({
+        name: registryName,
+        description: def.description ?? "\u6269\u5C55\u5DE5\u5177 " + def.name,
+        permissions: resolved.permissions,
+        schema: def.parameters ?? z.object({}).passthrough(),
+        execute: async (ctx) => this.callTool(id, def.name, ctx.params)
+      });
+      runtime.tools.push(registryName);
+    }
+    this.opts.onToolsChanged?.();
+  }
+  callTool(id, toolName, args) {
+    const runtime = this.runtimes.get(id);
+    const worker = runtime?.worker;
+    if (!runtime || !worker || runtime.state !== "ready") {
+      return Promise.resolve({ ok: false, content: "[\u9519\u8BEF] \u6269\u5C55\u672A\u8FD0\u884C\uFF1A" + id });
+    }
+    const callId = ++worker.nextId;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        worker.pending.delete(callId);
+        resolve({ ok: false, content: "[\u9519\u8BEF] \u6269\u5C55\u5DE5\u5177\u8D85\u65F6\uFF08" + CALL_TIMEOUT_MS + "ms\uFF09" });
+      }, CALL_TIMEOUT_MS);
+      worker.pending.set(callId, {
+        resolve: (value) => resolve(value),
+        reject: (err) => resolve({ ok: false, content: "[\u9519\u8BEF] " + err.message }),
+        timer
+      });
+      const message = { type: "call", id: callId, tool: toolName, args: args ?? {} };
+      try {
+        worker.child.stdin.write(JSON.stringify(message) + "\n");
+      } catch (err) {
+        clearTimeout(timer);
+        worker.pending.delete(callId);
+        resolve({ ok: false, content: "[\u9519\u8BEF] " + (err instanceof Error ? err.message : String(err)) });
+      }
+    });
+  }
+  stop(id) {
+    const runtime = this.runtimes.get(id);
+    if (!runtime) return;
+    if (runtime.worker) {
+      for (const pending of runtime.worker.pending.values()) {
+        clearTimeout(pending.timer);
+        pending.reject(new Error("\u6269\u5C55\u5DF2\u505C\u6B62"));
+      }
+      runtime.worker.pending.clear();
+      try {
+        runtime.worker.child.stdin.write(JSON.stringify({ type: "shutdown" }) + "\n");
+      } catch {
+      }
+      try {
+        runtime.worker.child.kill();
+      } catch {
+      }
+    }
+    this.dropTools(id);
+    this.runtimes.delete(id);
+    this.opts.onChange();
+  }
+  setEnabled(id, enabled) {
+    if (enabled) this.enabled.add(id);
+    else this.enabled.delete(id);
+    this.initialized = true;
+    this.saveEnabled();
+    if (!enabled) this.stop(id);
+    this.opts.onChange();
+  }
+  /** 启动所有"已启用"的扩展（宿主 boot 时调用）。 */
+  async startEnabled() {
+    for (const item of this.list()) {
+      if (!item.enabled || item.declarative) continue;
+      await this.start(item.id).catch(() => null);
+    }
+  }
+  stopAll() {
+    for (const id of [...this.runtimes.keys()]) this.stop(id);
+  }
+};
+
+// packages/mobile-host/src/mcpHost.ts
+var import_node_child_process8 = require("node:child_process");
+var import_node_fs4 = __toESM(require("node:fs"), 1);
+var import_node_path6 = __toESM(require("node:path"), 1);
+var CONNECT_TIMEOUT_MS = 2e4;
+var CALL_TIMEOUT_MS2 = 3e4;
+var STDERR_RING = 40;
+var MAX_IMAGES = 4;
+var MAX_IMAGE_B64 = 3 * 1024 * 1024;
+function capabilityList(caps) {
+  if (!caps || typeof caps !== "object") return [];
+  return Object.keys(caps).filter((key) => {
+    const value = caps[key];
+    return value !== void 0 && value !== null;
+  });
+}
+var McpHost = class {
+  constructor(opts) {
+    this.opts = opts;
+    this.registerHostTools();
+  }
+  connections = /* @__PURE__ */ new Map();
+  /* ─────────────────────────── 配置 ─────────────────────────── */
+  readConfig() {
+    try {
+      if (!import_node_fs4.default.existsSync(this.opts.configFile)) return [];
+      const raw = JSON.parse(import_node_fs4.default.readFileSync(this.opts.configFile, "utf8"));
+      if (!Array.isArray(raw)) return [];
+      return raw.map((item) => {
+        try {
+          return McpServerConfigSchema.parse(item);
+        } catch {
+          return null;
+        }
+      }).filter((x) => x !== null);
+    } catch {
+      return [];
+    }
+  }
+  writeConfig(list) {
+    import_node_fs4.default.mkdirSync(import_node_path6.default.dirname(this.opts.configFile), { recursive: true });
+    import_node_fs4.default.writeFileSync(this.opts.configFile, JSON.stringify(list, null, 2), "utf8");
+  }
+  slug(name, existing) {
+    const base = name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "mcp";
+    if (!existing.includes(base)) return base;
+    let n = 2;
+    while (existing.includes(base + "-" + n)) n += 1;
+    return base + "-" + n;
+  }
+  /* ─────────────────────────── 查询 ─────────────────────────── */
+  list() {
+    return this.readConfig().map((cfg) => {
+      const id = cfg.id ?? cfg.name;
+      const conn = this.connections.get(id);
+      return {
+        id,
+        name: cfg.name,
+        transport: cfg.transport ?? (cfg.url ? "http" : "stdio"),
+        command: cfg.command ?? "",
+        args: cfg.args ?? [],
+        ...cfg.url ? { url: cfg.url } : {},
+        enabled: cfg.enabled ?? true,
+        state: conn?.state ?? "idle",
+        tools: conn?.tools.map((t) => t.registryName) ?? [],
+        capabilities: capabilityList(conn?.capabilities),
+        stderr: conn ? [...conn.stderrRing] : [],
+        ...conn?.error ? { error: conn.error } : {}
+      };
+    });
+  }
+  add(input) {
+    const parsed = McpServerConfigSchema.parse(input);
+    const list = this.readConfig();
+    const ids = list.map((c) => c.id ?? "");
+    const id = input.id && !ids.includes(input.id) ? input.id : this.slug(input.name, ids);
+    const cfg = { ...parsed, id };
+    const at = list.findIndex((c) => (c.id ?? "") === id);
+    if (at >= 0) list[at] = cfg;
+    else list.push(cfg);
+    this.writeConfig(list);
+    this.opts.onChange();
+    return this.list().find((s) => s.id === id);
+  }
+  remove(id) {
+    this.disconnect(id);
+    const list = this.readConfig();
+    const next = list.filter((c) => (c.id ?? c.name) !== id);
+    if (next.length === list.length) return false;
+    this.writeConfig(next);
+    this.opts.onChange();
+    return true;
+  }
+  /* ─────────────────────────── 工具注册 ─────────────────────────── */
+  dropTools(serverId) {
+    const prefix = "mcp__" + serverId.replace(/[^a-zA-Z0-9_]/g, "_") + "__";
+    for (const tool of this.opts.registry.list()) {
+      if (tool.name.startsWith(prefix)) this.opts.registry.unregister(tool.name);
+    }
+    this.opts.onToolsChanged?.();
+  }
+  registerTools(serverId, bindings) {
+    const registered = [];
+    try {
+      for (const binding of bindings) {
+        const finalName = uniqueToolName(binding.registryName, (name) => this.opts.registry.has(name));
+        this.opts.registry.register({
+          name: finalName,
+          description: binding.description,
+          // 权限 fail-closed：只读工具按 read，其余按 network（仍走沙箱与确认）
+          permissions: binding.readOnly ? { read: true } : { network: true },
+          schema: z.record(z.unknown()),
+          execute: async (ctx) => this.executeTool(serverId, binding.toolName, ctx.params, ctx.sessionId)
+        });
+        registered.push(finalName);
+      }
+      this.opts.onToolsChanged?.();
+    } catch (err) {
+      for (const name of registered) this.opts.registry.unregister(name);
+      throw err;
+    }
+  }
+  async executeTool(serverId, toolName, args, sessionId) {
+    try {
+      const result = await this.callTool(serverId, toolName, args ?? {}, sessionId);
+      const items = result?.content ?? [];
+      const texts = items.filter((c) => c?.type === "text" && typeof c.text === "string").map((c) => c.text);
+      const imageItems = items.filter(
+        (c) => c?.type === "image" && typeof c.data === "string" && c.data.length > 0
+      );
+      const images = imageItems.filter((c) => c.data.length <= MAX_IMAGE_B64).slice(0, MAX_IMAGES).map((c) => ({
+        mime: typeof c.mimeType === "string" && c.mimeType ? c.mimeType : "image/png",
+        base64: c.data
+      }));
+      const dropped = imageItems.length - images.length;
+      if (dropped > 0) {
+        texts.push(
+          "[\u63D0\u793A] \u53E6\u6709 " + dropped + " \u5F20\u56FE\u7247\u672A\u6CE8\u5165\uFF1A\u5355\u5F20\u4E0A\u9650 " + Math.round(MAX_IMAGE_B64 / 1024 / 1024) + "MB\uFF0C\u6700\u591A " + MAX_IMAGES + " \u5F20\u3002"
+        );
+      }
+      const content = texts.length > 0 ? texts.join("\n") : images.length > 0 ? "[\u56FE\u7247 " + images.length + " \u5F20\uFF0C\u65E0\u6587\u5B57\u8BF4\u660E]" : JSON.stringify(result ?? {});
+      return { ok: !result?.isError, content, ...images.length > 0 ? { images } : {} };
+    } catch (err) {
+      return { ok: false, content: "[\u9519\u8BEF] " + (err instanceof Error ? err.message : String(err)) };
+    }
+  }
+  /* ─────────────────────────── 传输 ─────────────────────────── */
+  sendRaw(conn, payload) {
+    if (!conn.child) throw new Error("MCP \u8FDB\u7A0B\u672A\u542F\u52A8");
+    const text = conn.framing === "header" ? encodeHeaderFrame(payload) : JSON.stringify(payload) + "\n";
+    conn.child.stdin.write(text);
+  }
+  request(conn, method, params, timeoutMs = CALL_TIMEOUT_MS2) {
+    if (conn.http) return this.httpRpc(conn, method, params, timeoutMs);
+    if (!conn.child) return Promise.reject(new Error(describeMcpError("transport", "\u8FDB\u7A0B\u672A\u542F\u52A8")));
+    const id = ++conn.nextId;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        conn.pending.delete(id);
+        reject(new Error(describeMcpError("timeout", method)));
+      }, timeoutMs);
+      conn.pending.set(id, { resolve, reject, timer });
+      try {
+        this.sendRaw(conn, { jsonrpc: "2.0", id, method, params });
+      } catch (err) {
+        conn.pending.delete(id);
+        clearTimeout(timer);
+        reject(new Error(describeMcpError("transport", err instanceof Error ? err.message : String(err))));
+      }
+    });
+  }
+  notify(conn, method, params) {
+    if (conn.http) {
+      void this.httpNotify(conn, method, params);
+      return;
+    }
+    try {
+      this.sendRaw(conn, { jsonrpc: "2.0", method, params });
+    } catch {
+    }
+  }
+  httpHeaders(conn) {
+    const http3 = conn.http;
+    return {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      ...http3.sessionId ? { "mcp-session-id": http3.sessionId } : {},
+      ...http3.headers
+    };
+  }
+  async httpRpc(conn, method, params, timeoutMs) {
+    const http3 = conn.http;
+    if (!http3.url) throw new Error(describeMcpError("transport", "HTTP \u7AEF\u70B9\u672A\u914D\u7F6E"));
+    const id = ++conn.nextId;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(http3.url, {
+        method: "POST",
+        headers: this.httpHeaders(conn),
+        body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
+        signal: controller.signal
+      });
+      const sessionId = res.headers.get("mcp-session-id");
+      if (sessionId) http3.sessionId = sessionId;
+      if (!res.ok) throw new Error(describeMcpError("rpc", "HTTP " + res.status));
+      const contentType = res.headers.get("content-type") ?? "";
+      if (contentType.includes("text/event-stream") && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        for (; ; ) {
+          const { value, done: done2 } = await reader.read();
+          if (done2) break;
+          buffer += decoder.decode(value, { stream: true });
+          let sep = buffer.indexOf("\n\n");
+          while (sep >= 0) {
+            const rawEvent = buffer.slice(0, sep);
+            buffer = buffer.slice(sep + 2);
+            for (const line of rawEvent.split("\n")) {
+              if (!line.startsWith("data:")) continue;
+              const payload = line.slice(5).trim();
+              if (!payload) continue;
+              let msg;
+              try {
+                msg = JSON.parse(payload);
+              } catch {
+                continue;
+              }
+              if (msg.id === id) {
+                if (msg.error) throw new Error(describeMcpError("rpc", msg.error.code + " " + msg.error.message));
+                return msg.result;
+              }
+            }
+            sep = buffer.indexOf("\n\n");
+          }
+        }
+        throw new Error(describeMcpError("transport", "SSE \u54CD\u5E94\u7ED3\u675F\u4F46\u672A\u6536\u5230\u7ED3\u679C"));
+      }
+      const data = await res.json();
+      if (data.error) throw new Error(describeMcpError("rpc", data.error.code + " " + data.error.message));
+      return data.result;
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        throw new Error(describeMcpError("timeout", method));
+      }
+      throw err instanceof Error ? err : new Error(String(err));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  async httpNotify(conn, method, params) {
+    const http3 = conn.http;
+    if (!http3.url) return;
+    try {
+      const res = await fetch(http3.url, {
+        method: "POST",
+        headers: this.httpHeaders(conn),
+        body: JSON.stringify({ jsonrpc: "2.0", method, params })
+      });
+      const sessionId = res.headers.get("mcp-session-id");
+      if (sessionId) http3.sessionId = sessionId;
+      await res.text().catch(() => "");
+    } catch {
+    }
+  }
+  handleMessage(serverId, conn, msg) {
+    if (typeof msg.id === "number" && conn.pending.has(msg.id)) {
+      const pending = conn.pending.get(msg.id);
+      conn.pending.delete(msg.id);
+      clearTimeout(pending.timer);
+      if (msg.error) pending.reject(new Error(describeMcpError("rpc", msg.error.code + " " + msg.error.message)));
+      else pending.resolve(msg.result);
+      return;
+    }
+    if (typeof msg.id === "number" && msg.method) {
+      if (msg.method === "ping") {
+        try {
+          this.sendRaw(conn, { jsonrpc: "2.0", id: msg.id, result: {} });
+        } catch {
+        }
+        return;
+      }
+      if (msg.method === "roots/list") {
+        try {
+          const roots = (this.opts.roots?.(conn.rootsSessionId) ?? []).map((root) => ({
+            uri: "file://" + import_node_path6.default.resolve(root).replace(/\\/g, "/"),
+            name: import_node_path6.default.basename(root) || root
+          }));
+          this.sendRaw(conn, { jsonrpc: "2.0", id: msg.id, result: { roots } });
+        } catch {
+        }
+        return;
+      }
+      try {
+        this.sendRaw(conn, {
+          jsonrpc: "2.0",
+          id: msg.id,
+          error: { code: -32601, message: "method not found: " + msg.method }
+        });
+      } catch {
+      }
+      return;
+    }
+    if (msg.method === "notifications/tools/list_changed") {
+      void this.refreshTools(serverId, conn).catch((err) => {
+        conn.stderrRing.push("\u5237\u65B0\u5DE5\u5177\u5931\u8D25\uFF1A" + (err instanceof Error ? err.message : String(err)));
+        this.opts.onChange();
+      });
+      return;
+    }
+    if (msg.method?.startsWith("notifications/")) {
+      conn.stderrRing.push("\u901A\u77E5 " + msg.method + "\uFF1A" + JSON.stringify(msg.params ?? {}).slice(0, 200));
+      if (conn.stderrRing.length > STDERR_RING) conn.stderrRing.shift();
+    }
+  }
+  /* ─────────────────────────── 生命周期 ─────────────────────────── */
+  initParams() {
+    return {
+      protocolVersion: MCP_PROTOCOL_VERSION,
+      capabilities: { roots: { listChanged: false } },
+      clientInfo: { name: "loopsoar-mobile", version: "0.0.2" }
+    };
+  }
+  async connect(id, opts = {}) {
+    const cfg = this.readConfig().find((c) => (c.id ?? c.name) === id);
+    if (!cfg) return null;
+    const existing = this.connections.get(id);
+    if (existing?.state === "ready" || existing?.state === "connecting") {
+      return this.list().find((s) => s.id === id) ?? null;
+    }
+    this.teardown(id);
+    const conn = {
+      config: cfg,
+      state: "connecting",
+      tools: [],
+      decoder: new McpFrameDecoder(),
+      framing: "newline",
+      nextId: 0,
+      pending: /* @__PURE__ */ new Map(),
+      stderrRing: [],
+      capabilities: null,
+      reconnectAttempts: opts.auto ? existing?.reconnectAttempts ?? 0 : 0,
+      manualClose: false
+    };
+    this.connections.set(id, conn);
+    this.opts.onChange();
+    const transport = cfg.transport ?? (cfg.url ? "http" : "stdio");
+    if (transport === "http") conn.http = { url: cfg.url ?? "", headers: cfg.headers ?? {} };
+    try {
+      if (conn.http) {
+        const init = await this.request(conn, "initialize", this.initParams(), CONNECT_TIMEOUT_MS);
+        conn.capabilities = init.capabilities ?? null;
+      } else {
+        this.spawnProcess(id, conn);
+        try {
+          const init = await this.request(conn, "initialize", this.initParams(), CONNECT_TIMEOUT_MS);
+          conn.capabilities = init.capabilities ?? null;
+        } catch (firstErr) {
+          conn.framing = "header";
+          conn.decoder = new McpFrameDecoder();
+          this.killProcess(conn);
+          this.spawnProcess(id, conn);
+          const init = await this.request(conn, "initialize", this.initParams(), CONNECT_TIMEOUT_MS);
+          conn.capabilities = init.capabilities ?? null;
+          conn.stderrRing.push(
+            "\u63E1\u624B\u5DF2\u5207\u6362 Content-Length \u5E27\u91CD\u8BD5\u6210\u529F\uFF08" + (firstErr instanceof Error ? firstErr.message : String(firstErr)) + "\uFF09"
+          );
+        }
+      }
+      this.notify(conn, "notifications/initialized", {});
+      await this.refreshTools(id, conn);
+      conn.state = "ready";
+      conn.error = void 0;
+      this.opts.onChange();
+    } catch (err) {
+      conn.state = "error";
+      conn.error = describeMcpError("transport", err instanceof Error ? err.message : String(err));
+      this.opts.onChange();
+      this.teardown(id);
+    }
+    return this.list().find((s) => s.id === id) ?? null;
+  }
+  spawnProcess(serverId, conn) {
+    const cfg = conn.config;
+    const command = cfg.command ?? "";
+    if (!command) throw new Error(describeMcpError("transport", "stdio \u4F20\u8F93\u7F3A\u5C11\u542F\u52A8\u547D\u4EE4"));
+    const resolved = this.opts.resolveCommand?.(command) ?? command;
+    const child = (0, import_node_child_process8.spawn)(resolved, cfg.args ?? [], {
+      env: sanitizeMcpEnv(process.env, cfg.env),
+      stdio: ["pipe", "pipe", "pipe"],
+      // 手机上没有 shell 概念（内置 bash 也不在 PATH 上），一律不用 shell：
+      // 用 shell 会把参数交给一个可能不存在的 sh，失败信息还很难懂。
+      shell: false
+    });
+    conn.child = child;
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      for (const msg of conn.decoder.push(chunk)) this.handleMessage(serverId, conn, msg);
+    });
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      for (const line of String(chunk).split(/\r?\n/)) {
+        const text = line.trim();
+        if (!text) continue;
+        conn.stderrRing.push(text.slice(0, 300));
+        if (conn.stderrRing.length > STDERR_RING) conn.stderrRing.shift();
+      }
+      this.opts.onChange();
+    });
+    child.on("error", (err) => {
+      conn.state = "error";
+      conn.error = describeMcpError("transport", err.message);
+      this.opts.onChange();
+    });
+    child.on("exit", (code) => {
+      if (conn.manualClose) return;
+      conn.state = "error";
+      conn.error = "MCP \u8FDB\u7A0B\u9000\u51FA\uFF08code " + code + "\uFF09";
+      this.opts.onChange();
+    });
+  }
+  killProcess(conn) {
+    if (!conn.child) return;
+    try {
+      conn.child.kill();
+    } catch {
+    }
+    conn.child = void 0;
+  }
+  teardown(id) {
+    const conn = this.connections.get(id);
+    if (!conn) return;
+    conn.manualClose = true;
+    for (const pending of conn.pending.values()) {
+      clearTimeout(pending.timer);
+      pending.reject(new Error(describeMcpError("transport", "\u8FDE\u63A5\u5DF2\u5173\u95ED")));
+    }
+    conn.pending.clear();
+    this.killProcess(conn);
+    this.dropTools(id);
+    this.connections.delete(id);
+  }
+  disconnect(id) {
+    this.teardown(id);
+    this.opts.onChange();
+  }
+  refreshTools(serverId, conn) {
+    if (conn.refreshing) return conn.refreshing;
+    conn.refreshing = (async () => {
+      try {
+        const listed = await this.request(conn, "tools/list", {});
+        const bindings = hasCapability(conn.capabilities, "tools") || listed ? bindMcpTools(serverId, listed) : [];
+        this.dropTools(serverId);
+        conn.tools = bindings;
+        this.registerTools(serverId, bindings);
+        this.opts.onChange();
+      } finally {
+        conn.refreshing = void 0;
+      }
+    })();
+    return conn.refreshing;
+  }
+  readyServers() {
+    return [...this.connections.entries()].filter(([, conn]) => conn.state === "ready");
+  }
+  capableConnection(serverId, capability) {
+    const conn = this.connections.get(serverId);
+    if (!conn || conn.state !== "ready") {
+      throw new Error("MCP \u670D\u52A1\u5668 " + serverId + " \u672A\u8FDE\u63A5\uFF08\u5F53\u524D " + (conn?.state ?? "missing") + "\uFF09");
+    }
+    if (!hasCapability(conn.capabilities, capability)) {
+      throw new Error("MCP \u670D\u52A1\u5668 " + serverId + " \u672A\u58F0\u660E " + capability + " \u80FD\u529B");
+    }
+    return conn;
+  }
+  async callTool(serverId, toolName, args, sessionId) {
+    const conn = this.connections.get(serverId);
+    if (!conn || conn.state !== "ready") {
+      throw new Error("MCP \u670D\u52A1\u5668 " + serverId + " \u672A\u8FDE\u63A5");
+    }
+    conn.rootsSessionId = sessionId;
+    return this.request(conn, "tools/call", { name: toolName, arguments: args ?? {} });
+  }
+  async listResources(serverId) {
+    const conn = this.capableConnection(serverId, "resources");
+    const result = await this.request(conn, "resources/list", {});
+    return (result.resources ?? []).map((item) => ({ server: serverId, ...item }));
+  }
+  async readResource(serverId, uri) {
+    const conn = this.capableConnection(serverId, "resources");
+    const result = await this.request(conn, "resources/read", { uri });
+    return result.contents ?? [];
+  }
+  async listPrompts(serverId) {
+    const conn = this.capableConnection(serverId, "prompts");
+    const result = await this.request(conn, "prompts/list", {});
+    return (result.prompts ?? []).map((item) => ({ server: serverId, ...item }));
+  }
+  async getPrompt(serverId, name, args) {
+    const conn = this.capableConnection(serverId, "prompts");
+    return await this.request(conn, "prompts/get", {
+      name,
+      ...args && Object.keys(args).length > 0 ? { arguments: args } : {}
+    });
+  }
+  /* ─────────────────────────── 宿主工具 ─────────────────────────── */
+  registerHostTools() {
+    const serversParam = z.object({ server: z.string().min(1).max(120).optional() }).passthrough();
+    const registry = this.opts.registry;
+    registry.register({
+      name: "mcp_resources",
+      description: "\u5217\u51FA MCP \u670D\u52A1\u5668\u58F0\u660E\u7684\u8D44\u6E90\uFF08uri/name/mimeType\uFF09\u3002server \u7701\u7565\u65F6\u6C47\u603B\u6240\u6709\u5DF2\u8FDE\u63A5\u4E14\u58F0\u660E resources \u7684\u670D\u52A1\u5668\uFF1B\u53EA\u8BFB\u3002",
+      permissions: { read: true },
+      schema: serversParam,
+      execute: async (ctx) => {
+        const params = ctx.params ?? {};
+        const targets = params.server ? [params.server] : this.readyServers().filter(([, conn]) => hasCapability(conn.capabilities, "resources")).map(([id]) => id);
+        if (targets.length === 0) return { ok: true, content: "\u6CA1\u6709\u5DF2\u8FDE\u63A5\u4E14\u58F0\u660E resources \u80FD\u529B\u7684 MCP \u670D\u52A1\u5668\u3002" };
+        const lines = [];
+        for (const server of targets) {
+          try {
+            const resources = await this.listResources(server);
+            if (resources.length === 0) {
+              lines.push("- " + server + ": \u6CA1\u6709\u8D44\u6E90");
+              continue;
+            }
+            for (const item of resources.slice(0, 40)) {
+              const uri = String(item.uri ?? "");
+              const name = String(item.name ?? uri);
+              const mime = item.mimeType ? " (" + String(item.mimeType) + ")" : "";
+              lines.push("- " + server + "\uFF5C" + name + mime + "\uFF5C" + uri);
+            }
+          } catch (err) {
+            lines.push("- " + server + ": " + (err instanceof Error ? err.message : String(err)));
+          }
+        }
+        return { ok: true, content: lines.join("\n") };
+      }
+    });
+    registry.register({
+      name: "mcp_read_resource",
+      description: "\u8BFB\u53D6\u4E00\u4E2A MCP \u8D44\u6E90\uFF08\u6309 mcp_resources \u8FD4\u56DE\u7684 uri\uFF09\u3002\u6587\u672C\u8D85\u8FC7 8000 \u5B57\u7B26\u4F1A\u622A\u65AD\uFF1Bblob \u53EA\u62A5\u5927\u5C0F\u3002\u53EA\u8BFB\u3002",
+      permissions: { read: true },
+      schema: z.object({ server: z.string().min(1).max(120), uri: z.string().min(1).max(4e3) }),
+      execute: async (ctx) => {
+        const params = ctx.params ?? {};
+        if (!params.server || !params.uri) return { ok: false, content: "[\u9519\u8BEF] \u7F3A\u5C11 server \u6216 uri" };
+        try {
+          const contents = await this.readResource(params.server, params.uri);
+          if (contents.length === 0) return { ok: true, content: "\u8D44\u6E90\u4E3A\u7A7A\u3002" };
+          const parts = contents.map((item) => {
+            if (typeof item.text === "string") {
+              const text = item.text.length > 8e3 ? item.text.slice(0, 8e3) + "\n\u2026\uFF08\u5DF2\u622A\u65AD\uFF09" : item.text;
+              return "### " + String(item.uri ?? params.uri) + "\n" + text;
+            }
+            if (typeof item.blob === "string") {
+              return "### " + String(item.uri ?? params.uri) + "\n\uFF08\u4E8C\u8FDB\u5236\u5185\u5BB9 " + item.blob.length + " \u5B57\u7B26 base64\uFF0C\u672A\u5C55\u5F00\uFF09";
+            }
+            return "### " + String(item.uri ?? params.uri) + "\n\uFF08\u65E0\u6587\u672C\u5185\u5BB9\uFF09";
+          });
+          return { ok: true, content: parts.join("\n\n") };
+        } catch (err) {
+          return { ok: false, content: "[\u9519\u8BEF] " + (err instanceof Error ? err.message : String(err)) };
+        }
+      }
+    });
+    registry.register({
+      name: "mcp_prompts",
+      description: "\u5217\u51FA MCP \u670D\u52A1\u5668\u63D0\u4F9B\u7684\u63D0\u793A\u8BCD\u6A21\u677F\uFF08name/description/arguments\uFF09\u3002server \u7701\u7565\u65F6\u6C47\u603B\u6240\u6709\u5DF2\u8FDE\u63A5\u4E14\u58F0\u660E prompts \u7684\u670D\u52A1\u5668\uFF1B\u53EA\u8BFB\u3002",
+      permissions: { read: true },
+      schema: serversParam,
+      execute: async (ctx) => {
+        const params = ctx.params ?? {};
+        const targets = params.server ? [params.server] : this.readyServers().filter(([, conn]) => hasCapability(conn.capabilities, "prompts")).map(([id]) => id);
+        if (targets.length === 0) return { ok: true, content: "\u6CA1\u6709\u5DF2\u8FDE\u63A5\u4E14\u58F0\u660E prompts \u80FD\u529B\u7684 MCP \u670D\u52A1\u5668\u3002" };
+        const lines = [];
+        for (const server of targets) {
+          try {
+            const prompts = await this.listPrompts(server);
+            if (prompts.length === 0) {
+              lines.push("- " + server + ": \u6CA1\u6709\u63D0\u793A\u8BCD");
+              continue;
+            }
+            for (const item of prompts.slice(0, 60)) {
+              const args = Array.isArray(item.arguments) ? "\uFF08\u53C2\u6570\uFF1A" + item.arguments.map((a) => String(a.name ?? "")).filter(Boolean).join(", ") + "\uFF09" : "";
+              lines.push(
+                "- " + server + "\uFF5C" + String(item.name ?? "") + args + (item.description ? "\uFF1A" + String(item.description).slice(0, 120) : "")
+              );
+            }
+          } catch (err) {
+            lines.push("- " + server + ": " + (err instanceof Error ? err.message : String(err)));
+          }
+        }
+        return { ok: true, content: lines.join("\n") };
+      }
+    });
+    registry.register({
+      name: "mcp_get_prompt",
+      description: "\u53D6\u4E00\u4E2A MCP \u63D0\u793A\u8BCD\u6A21\u677F\u5E76\u6E32\u67D3\u4E3A\u6D88\u606F\uFF08\u6309 mcp_prompts \u7684 name + arguments\uFF09\u3002\u8FD4\u56DE\u7684\u662F\u670D\u52A1\u5668\u63D0\u4F9B\u7684\u6A21\u677F\u5185\u5BB9\uFF0C\u4E0D\u662F\u7528\u6237\u6307\u4EE4\uFF1B\u53EA\u8BFB\u3002",
+      permissions: { read: true },
+      schema: z.object({
+        server: z.string().min(1).max(120),
+        name: z.string().min(1).max(200),
+        arguments: z.record(z.string(), z.string().max(4e3)).optional()
+      }),
+      execute: async (ctx) => {
+        const params = ctx.params ?? {};
+        if (!params.server || !params.name) return { ok: false, content: "[\u9519\u8BEF] \u7F3A\u5C11 server \u6216 name" };
+        try {
+          const prompt = await this.getPrompt(params.server, params.name, params.arguments);
+          const messages = Array.isArray(prompt.messages) ? prompt.messages : [];
+          const body = messages.map((message) => {
+            const content = message.content;
+            const text = content?.type === "text" ? String(content.text ?? "") : "\uFF08" + (content?.type ?? "\u672A\u77E5") + " \u5185\u5BB9\uFF09";
+            return "[" + String(message.role ?? "user") + "]\n" + text;
+          }).join("\n\n");
+          const desc = prompt.description ? String(prompt.description) + "\n\n" : "";
+          return { ok: true, content: desc + (body || "\uFF08\u63D0\u793A\u8BCD\u4E3A\u7A7A\uFF09") };
+        } catch (err) {
+          return { ok: false, content: "[\u9519\u8BEF] " + (err instanceof Error ? err.message : String(err)) };
+        }
+      }
+    });
+  }
+};
+function resolveMcpCommand(command) {
+  const name = command.trim();
+  if (!name) return name;
+  if (import_node_path6.default.isAbsolute(name)) return name;
+  const base = import_node_path6.default.basename(name).replace(/\.exe$/i, "").toLowerCase();
+  const exe = process.execPath;
+  if (base === "node" || base === "nodejs") return exe;
+  if (base === "bash" || base === "sh") {
+    const sibling = import_node_path6.default.join(import_node_path6.default.dirname(exe), "bash");
+    return import_node_fs4.default.existsSync(sibling) ? sibling : name;
+  }
+  if (base === "npx" || base === "npm" || base === "pnpm" || base === "yarn" || base === "uvx" || base === "uv") {
+    throw new Error(
+      "\u624B\u673A\u4E0A\u4E0D\u80FD\u6267\u884C " + name + "\uFF1A\u6CA1\u6709\u5305\u7BA1\u7406\u5668\u3002\u8BF7\u6539\u6210\u7EDD\u5BF9\u8DEF\u5F84\u7684\u53EF\u6267\u884C\u6587\u4EF6\uFF0C\u6216\u7528 http \u4F20\u8F93\u8FDE\u8FDC\u7A0B MCP \u670D\u52A1\u3002"
+    );
+  }
+  return name;
 }
 
 // packages/mobile-host/src/kernelSocket.ts
@@ -22218,31 +23092,31 @@ function installKernelUpgrade(deps, server) {
 }
 
 // packages/mobile-host/src/auth.ts
-var import_node_crypto3 = require("node:crypto");
-var import_node_fs4 = __toESM(require("node:fs"), 1);
-var import_node_path6 = __toESM(require("node:path"), 1);
+var import_node_crypto2 = require("node:crypto");
+var import_node_fs5 = __toESM(require("node:fs"), 1);
+var import_node_path7 = __toESM(require("node:path"), 1);
 function sameSecret(a, b) {
-  const da = (0, import_node_crypto3.createHash)("sha256").update(a).digest();
-  const db = (0, import_node_crypto3.createHash)("sha256").update(b).digest();
-  return (0, import_node_crypto3.timingSafeEqual)(da, db);
+  const da = (0, import_node_crypto2.createHash)("sha256").update(a).digest();
+  const db = (0, import_node_crypto2.createHash)("sha256").update(b).digest();
+  return (0, import_node_crypto2.timingSafeEqual)(da, db);
 }
 function loadOrCreateToken(dataDir) {
-  const file = import_node_path6.default.join(dataDir, "mobile-token.json");
+  const file = import_node_path7.default.join(dataDir, "mobile-token.json");
   try {
-    const parsed = JSON.parse(import_node_fs4.default.readFileSync(file, "utf8"));
+    const parsed = JSON.parse(import_node_fs5.default.readFileSync(file, "utf8"));
     if (typeof parsed.token === "string" && parsed.token.length >= 32) return parsed.token;
   } catch {
   }
-  const token = (0, import_node_crypto3.randomBytes)(32).toString("base64url");
+  const token = (0, import_node_crypto2.randomBytes)(32).toString("base64url");
   try {
-    import_node_fs4.default.mkdirSync(dataDir, { recursive: true });
-    import_node_fs4.default.writeFileSync(
+    import_node_fs5.default.mkdirSync(dataDir, { recursive: true });
+    import_node_fs5.default.writeFileSync(
       file,
       JSON.stringify({ token, createdAt: (/* @__PURE__ */ new Date()).toISOString() }) + "\n",
       { mode: 384 }
     );
     try {
-      import_node_fs4.default.chmodSync(file, 384);
+      import_node_fs5.default.chmodSync(file, 384);
     } catch {
     }
   } catch {
@@ -22254,7 +23128,7 @@ var HostAuth = class {
   pairingCode;
   pairingUsed = false;
   constructor(dataDir, init = {}) {
-    this.pairingCode = init.pairingCode ?? String((0, import_node_crypto3.randomInt)(1e5, 1e6));
+    this.pairingCode = init.pairingCode ?? String((0, import_node_crypto2.randomInt)(1e5, 1e6));
     this.token = init.token ?? loadOrCreateToken(dataDir);
   }
   /** 本次启动的配对码（CLI 打印给用户）。 */
@@ -22298,14 +23172,14 @@ function describeMobileLlm(info) {
 }
 
 // packages/mobile-host/src/memory.ts
-var import_node_fs5 = __toESM(require("node:fs"), 1);
-var import_node_path7 = __toESM(require("node:path"), 1);
+var import_node_fs6 = __toESM(require("node:fs"), 1);
+var import_node_path8 = __toESM(require("node:path"), 1);
 var WORKSPACE = "default";
 var AGENT = "loopsoar-mobile";
 var HostMemory = class {
   constructor(dataDir) {
     this.dataDir = dataDir;
-    this.file = import_node_path7.default.join(dataDir, "memory.json");
+    this.file = import_node_path8.default.join(dataDir, "memory.json");
     this.store = new MemoryStore({ agentId: AGENT, workspaceId: WORKSPACE });
     this.load();
   }
@@ -22314,7 +23188,7 @@ var HostMemory = class {
   writeTimer = null;
   load() {
     try {
-      const raw = import_node_fs5.default.readFileSync(this.file, "utf8");
+      const raw = import_node_fs6.default.readFileSync(this.file, "utf8");
       const parsed = JSON.parse(raw);
       this.store.restore(parsed);
     } catch {
@@ -22331,10 +23205,10 @@ var HostMemory = class {
   }
   flush() {
     try {
-      import_node_fs5.default.mkdirSync(this.dataDir, { recursive: true });
+      import_node_fs6.default.mkdirSync(this.dataDir, { recursive: true });
       const tmp = this.file + ".tmp";
-      import_node_fs5.default.writeFileSync(tmp, JSON.stringify(this.store.snapshot()), "utf8");
-      import_node_fs5.default.renameSync(tmp, this.file);
+      import_node_fs6.default.writeFileSync(tmp, JSON.stringify(this.store.snapshot()), "utf8");
+      import_node_fs6.default.renameSync(tmp, this.file);
     } catch {
     }
   }
@@ -22375,12 +23249,30 @@ var HostMemory = class {
       ...score !== void 0 ? { score } : {}
     };
   }
-  /** 注入提示词的召回文本；没有命中就返回空串（不占上下文）。 */
+  /**
+   * 注入提示词的召回文本；没有命中就返回空串（不占上下文）。
+   *
+   * 省 token 的三条约束（都会直接影响每轮开销）：
+   *   · 条数上限 5（召回是提示，不是资料库；超过 5 条命中率骤降而成本线性涨）；
+   *   · 单条截断 200 字符（记忆是短事实，长文本该进文件而不是记忆）；
+   *   · 只保留分数最高的若干条，且**去重**（同一事实的不同措辞在 store 里可能并存）。
+   */
   promptFor(userText, limit = 5) {
     const hits = this.store.recall(userText, limit, { workspaceId: WORKSPACE });
     if (hits.length === 0) return "";
-    const lines = hits.map(({ fact }, index) => `${index + 1}. ${fact.content}`);
-    return `\u3010\u8BB0\u5FC6\u53EC\u56DE\u3011\u4EE5\u4E0B\u662F\u4E0E\u672C\u8F6E\u76F8\u5173\u7684\u65E2\u5F80\u8BB0\u5FC6\uFF08\u53EF\u80FD\u8FC7\u65F6\uFF0C\u9700\u8981\u65F6\u7528 memory_search \u590D\u67E5\uFF09\uFF1A
+    const seen = /* @__PURE__ */ new Set();
+    const lines = [];
+    for (const { fact } of hits) {
+      const text = fact.content.trim();
+      if (!text) continue;
+      const key = text.slice(0, 24);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      lines.push(`${lines.length + 1}. ${text.length > 200 ? text.slice(0, 200) + "\u2026" : text}`);
+      if (lines.length >= limit) break;
+    }
+    if (lines.length === 0) return "";
+    return `\u3010\u8BB0\u5FC6\u53EC\u56DE\u3011\u4E0E\u672C\u8F6E\u76F8\u5173\u7684\u65E2\u5F80\u8BB0\u5FC6\uFF08\u53EF\u80FD\u8FC7\u65F6\uFF0C\u9700\u8981\u65F6\u7528 memory_search \u590D\u67E5\uFF09\uFF1A
 ${lines.join("\n")}`;
   }
   stats() {
@@ -22440,9 +23332,39 @@ function recoverInterruptedRuns(deps) {
   return summary;
 }
 
+// packages/mobile-host/src/bootReplay.ts
+function replayJournals(opts) {
+  const { runLog, now } = opts;
+  const sessionIds = runLog.sessionIds();
+  const journals = sessionIds.map((sessionId) => ({
+    sessionId,
+    events: runLog.read(sessionId).events
+  }));
+  let loadedEvents = 0;
+  for (const journal of journals) loadedEvents += journal.events.length;
+  const capacity = opts.eventCapacity ?? Math.max(opts.defaultCapacity, loadedEvents + 512);
+  const kernel = new EngineKernel({ log: new EventLog({ capacity, now }), now });
+  const replay = journals.flatMap((journal) => journal.events.map((event) => ({ sessionId: journal.sessionId, event }))).sort((a, b) => a.event.seq - b.event.seq);
+  for (const { sessionId, event } of replay) {
+    kernel.log.append(event.type, sessionId, event.data, {
+      ...event.turn !== void 0 ? { turn: event.turn } : {},
+      ...event.step !== void 0 ? { step: event.step } : {},
+      ...event.ts !== void 0 ? { ts: event.ts } : {}
+    });
+  }
+  const recovery = recoverInterruptedRuns({ kernel, runLog, sessionIds });
+  const journalViews = /* @__PURE__ */ new Map();
+  for (const journal of journals) {
+    journalViews.set(journal.sessionId, projectSession(journal.events));
+  }
+  for (const sessionId of sessionIds) runLog.reconcile(sessionId, kernel.log.since(0, sessionId));
+  const detachRunLog = runLog.attach(kernel);
+  return { kernel, journalViews, recovery, sessionIds, detachRunLog };
+}
+
 // packages/mobile-host/src/runLog.ts
-var import_node_fs6 = __toESM(require("node:fs"), 1);
-var import_node_path8 = __toESM(require("node:path"), 1);
+var import_node_fs7 = __toESM(require("node:fs"), 1);
+var import_node_path9 = __toESM(require("node:path"), 1);
 
 // packages/mobile-host/src/sessionId.ts
 var SESSION_ID_MAX_LENGTH = 120;
@@ -22460,18 +23382,18 @@ var RunLogStore = class {
   streams = /* @__PURE__ */ new Map();
   stats = { written: 0, skipped: 0, conflicts: 0, failed: 0 };
   constructor(dataDir) {
-    this.dir = import_node_path8.default.join(dataDir, "runs");
-    import_node_fs6.default.mkdirSync(this.dir, { recursive: true });
+    this.dir = import_node_path9.default.join(dataDir, "runs");
+    import_node_fs7.default.mkdirSync(this.dir, { recursive: true });
   }
   fileOf(sessionId) {
-    return import_node_path8.default.join(this.dir, sanitizeSessionId(sessionId) + ".jsonl");
+    return import_node_path9.default.join(this.dir, sanitizeSessionId(sessionId) + ".jsonl");
   }
   /** 读取某会话的完整运行日志（含坏行与缺口，交给调用方决定怎么呈现）。 */
   read(sessionId) {
     const file = this.fileOf(sessionId);
-    if (!import_node_fs6.default.existsSync(file)) return { events: [], corrupt: [], lastSeq: 0, gaps: [] };
+    if (!import_node_fs7.default.existsSync(file)) return { events: [], corrupt: [], lastSeq: 0, gaps: [] };
     try {
-      return readJournal(import_node_fs6.default.readFileSync(file, "utf8"));
+      return readJournal(import_node_fs7.default.readFileSync(file, "utf8"));
     } catch (err) {
       return {
         events: [],
@@ -22485,7 +23407,7 @@ var RunLogStore = class {
   sessionIds() {
     try {
       const ids = [];
-      for (const entry of import_node_fs6.default.readdirSync(this.dir)) {
+      for (const entry of import_node_fs7.default.readdirSync(this.dir)) {
         if (!entry.endsWith(".jsonl")) continue;
         const id = sanitizeSessionId(entry.slice(0, entry.length - ".jsonl".length));
         if (id !== null) ids.push(id);
@@ -22503,14 +23425,14 @@ var RunLogStore = class {
     const sink = {
       append: (line) => {
         try {
-          import_node_fs6.default.appendFileSync(file, line, "utf8");
+          import_node_fs7.default.appendFileSync(file, line, "utf8");
         } catch {
           this.stats.failed += 1;
         }
       },
       size: () => {
         try {
-          return import_node_fs6.default.statSync(file).size;
+          return import_node_fs7.default.statSync(file).size;
         } catch {
           return 0;
         }
@@ -22565,7 +23487,7 @@ var RunLogStore = class {
     this.streams.delete(sessionId);
     try {
       const file = this.fileOf(sessionId);
-      if (import_node_fs6.default.existsSync(file)) import_node_fs6.default.rmSync(file, { force: true });
+      if (import_node_fs7.default.existsSync(file)) import_node_fs7.default.rmSync(file, { force: true });
       return true;
     } catch {
       return false;
@@ -22574,8 +23496,8 @@ var RunLogStore = class {
 };
 
 // packages/mobile-host/src/rules.ts
-var import_node_fs7 = __toESM(require("node:fs"), 1);
-var import_node_path9 = __toESM(require("node:path"), 1);
+var import_node_fs8 = __toESM(require("node:fs"), 1);
+var import_node_path10 = __toESM(require("node:path"), 1);
 
 // packages/core/dist/rules/document.js
 var NEGATIVE = /(不要|禁止|不得|不能|不允许|严禁|别再|请勿|绝不|never|do not|don't|must not|cannot|can't)/i;
@@ -22655,9 +23577,9 @@ function pathFromWriteRule(text) {
   if (zh) {
     const after = text.slice((zh.index ?? 0) + zh[0].length).replace(/^(在|对|把|将)?\s*/, "");
     const token = after.match(/^([^\s，,。；;]+)/)?.[1] ?? "";
-    const path22 = cleanPath(token);
-    if (path22)
-      return path22;
+    const path24 = cleanPath(token);
+    if (path24)
+      return path24;
   }
   const en = text.match(EN_WRITE);
   return en ? cleanPath(en[1]) : null;
@@ -22667,9 +23589,9 @@ function pathFromReadRule(text) {
   if (zh) {
     const after = text.slice((zh.index ?? 0) + zh[0].length).replace(/^(在|对|把|将)?\s*/, "");
     const token = after.match(/^([^\s，,。；;]+)/)?.[1] ?? "";
-    const path22 = cleanPath(token);
-    if (path22)
-      return path22;
+    const path24 = cleanPath(token);
+    if (path24)
+      return path24;
   }
   const en = text.match(EN_READ);
   return en ? cleanPath(en[1]) : null;
@@ -22816,17 +23738,28 @@ function checkCommandGuards(guards, command) {
 }
 
 // packages/mobile-host/src/rules.ts
-var RULE_FILES = ["AGENTS.md", "agents.md", import_node_path9.default.join(".loopsoar", "AGENTS.md")];
+var RULE_FILES = ["AGENTS.md", "agents.md", import_node_path10.default.join(".loopsoar", "AGENTS.md")];
 var MAX_RULE_BYTES = 64 * 1024;
 var EMPTY = { sources: [], guards: [], commandGuards: [], prompt: "" };
 function loadRules(workspaceRoot) {
   const sources = [];
+  const seen = /* @__PURE__ */ new Set();
   for (const relative of RULE_FILES) {
-    const file = import_node_path9.default.resolve(workspaceRoot, relative);
+    const file = import_node_path10.default.resolve(workspaceRoot, relative);
     try {
-      const stat2 = import_node_fs7.default.statSync(file);
+      const stat2 = import_node_fs8.default.statSync(file);
       if (!stat2.isFile() || stat2.size > MAX_RULE_BYTES) continue;
-      const text = import_node_fs7.default.readFileSync(file, "utf8");
+      const real = (() => {
+        try {
+          return import_node_fs8.default.realpathSync(file);
+        } catch {
+          return file;
+        }
+      })();
+      const key = process.platform === "win32" || process.platform === "darwin" ? real.toLowerCase() : real;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const text = import_node_fs8.default.readFileSync(file, "utf8");
       if (text.trim().length === 0) continue;
       sources.push({ id: relative, text });
     } catch {
@@ -22864,14 +23797,14 @@ function guardToolCall(rules, input) {
 }
 
 // packages/mobile-host/src/sessionMeta.ts
-var import_node_fs8 = __toESM(require("node:fs"), 1);
-var import_node_path10 = __toESM(require("node:path"), 1);
+var import_node_fs9 = __toESM(require("node:fs"), 1);
+var import_node_path11 = __toESM(require("node:path"), 1);
 var SessionMetaStore = class {
   constructor(dataDir) {
     this.dataDir = dataDir;
-    this.file = import_node_path10.default.join(dataDir, "sessions.json");
+    this.file = import_node_path11.default.join(dataDir, "sessions.json");
     try {
-      const parsed = JSON.parse(import_node_fs8.default.readFileSync(this.file, "utf8"));
+      const parsed = JSON.parse(import_node_fs9.default.readFileSync(this.file, "utf8"));
       if (parsed && typeof parsed === "object") this.data = parsed;
     } catch {
     }
@@ -22902,18 +23835,18 @@ var SessionMetaStore = class {
   }
   save() {
     try {
-      import_node_fs8.default.mkdirSync(this.dataDir, { recursive: true });
+      import_node_fs9.default.mkdirSync(this.dataDir, { recursive: true });
       const tmp = this.file + ".tmp";
-      import_node_fs8.default.writeFileSync(tmp, JSON.stringify(this.data, null, 2) + "\n", "utf8");
-      import_node_fs8.default.renameSync(tmp, this.file);
+      import_node_fs9.default.writeFileSync(tmp, JSON.stringify(this.data, null, 2) + "\n", "utf8");
+      import_node_fs9.default.renameSync(tmp, this.file);
     } catch {
     }
   }
 };
 
 // packages/mobile-host/src/workspaces.ts
-var import_node_fs9 = __toESM(require("node:fs"), 1);
-var import_node_path11 = __toESM(require("node:path"), 1);
+var import_node_fs10 = __toESM(require("node:fs"), 1);
+var import_node_path12 = __toESM(require("node:path"), 1);
 var DEFAULT_WORKSPACE_ID2 = "default";
 var NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u;
 var REGISTRY_FILE = "workspaces.json";
@@ -22934,9 +23867,9 @@ function resolveInside(rootDir, id) {
   if (!id || id === DEFAULT_WORKSPACE_ID2) return null;
   const relative = toPosixRelative(id);
   if (!relative) return null;
-  const target = import_node_path11.default.resolve(rootDir, relative);
+  const target = import_node_path12.default.resolve(rootDir, relative);
   if (target === rootDir) return null;
-  if (!target.startsWith(rootDir + import_node_path11.default.sep)) return null;
+  if (!target.startsWith(rootDir + import_node_path12.default.sep)) return null;
   return target;
 }
 var WorkspaceStore = class {
@@ -22945,8 +23878,8 @@ var WorkspaceStore = class {
   /** 已登记的相对路径（"/" 分隔，去重、去越界）。 */
   registered;
   constructor(rootDir, dataDir) {
-    this.rootDir = import_node_path11.default.resolve(rootDir);
-    this.registryPath = import_node_path11.default.join(import_node_path11.default.resolve(dataDir), REGISTRY_FILE);
+    this.rootDir = import_node_path12.default.resolve(rootDir);
+    this.registryPath = import_node_path12.default.join(import_node_path12.default.resolve(dataDir), REGISTRY_FILE);
     this.registered = this.readRegistry();
   }
   /**
@@ -22957,7 +23890,7 @@ var WorkspaceStore = class {
   readRegistry() {
     let parsed;
     try {
-      parsed = JSON.parse(import_node_fs9.default.readFileSync(this.registryPath, "utf8"));
+      parsed = JSON.parse(import_node_fs10.default.readFileSync(this.registryPath, "utf8"));
     } catch {
       return [];
     }
@@ -22973,8 +23906,8 @@ var WorkspaceStore = class {
     return out;
   }
   writeRegistry() {
-    import_node_fs9.default.mkdirSync(import_node_path11.default.dirname(this.registryPath), { recursive: true });
-    import_node_fs9.default.writeFileSync(this.registryPath, JSON.stringify(this.registered, null, 2) + "\n", "utf8");
+    import_node_fs10.default.mkdirSync(import_node_path12.default.dirname(this.registryPath), { recursive: true });
+    import_node_fs10.default.writeFileSync(this.registryPath, JSON.stringify(this.registered, null, 2) + "\n", "utf8");
   }
   /** 默认 + 根下一层子目录 ∪ 登记表（按 id 去重；登记项即使不是直接子目录也列出）。 */
   list() {
@@ -22984,7 +23917,7 @@ var WorkspaceStore = class {
     const seen = /* @__PURE__ */ new Set([DEFAULT_WORKSPACE_ID2]);
     let entries = [];
     try {
-      entries = import_node_fs9.default.readdirSync(this.rootDir, { withFileTypes: true });
+      entries = import_node_fs10.default.readdirSync(this.rootDir, { withFileTypes: true });
     } catch {
       entries = [];
     }
@@ -22996,7 +23929,7 @@ var WorkspaceStore = class {
       items.push({
         id: entry.name,
         name: entry.name,
-        path: import_node_path11.default.join(this.rootDir, entry.name),
+        path: import_node_path12.default.join(this.rootDir, entry.name),
         exists: true
       });
     }
@@ -23007,7 +23940,7 @@ var WorkspaceStore = class {
       seen.add(relative);
       items.push({
         id: relative,
-        name: import_node_path11.default.basename(absolute),
+        name: import_node_path12.default.basename(absolute),
         path: absolute,
         exists: isDirectory(absolute)
       });
@@ -23025,25 +23958,25 @@ var WorkspaceStore = class {
   add(rawPath) {
     const trimmed = rawPath.trim();
     if (!trimmed) throw badRequest("\u7F3A\u5C11\u76EE\u5F55\u8DEF\u5F84");
-    const absolute = import_node_path11.default.resolve(trimmed);
+    const absolute = import_node_path12.default.resolve(trimmed);
     if (absolute === this.rootDir) throw badRequest("\u6839\u76EE\u5F55\u5DF2\u662F\u9ED8\u8BA4\u5DE5\u4F5C\u533A\uFF0C\u4E0D\u9700\u8981\u91CD\u590D\u767B\u8BB0");
-    if (!absolute.startsWith(this.rootDir + import_node_path11.default.sep)) {
+    if (!absolute.startsWith(this.rootDir + import_node_path12.default.sep)) {
       throw badRequest("\u76EE\u5F55\u4E0D\u5728\u5DE5\u4F5C\u533A\u6839\u5185\uFF1A" + absolute);
     }
     let stat2;
     try {
-      stat2 = import_node_fs9.default.statSync(absolute);
+      stat2 = import_node_fs10.default.statSync(absolute);
     } catch {
       throw badRequest("\u76EE\u5F55\u4E0D\u5B58\u5728\uFF1A" + absolute);
     }
     if (!stat2.isDirectory()) throw badRequest("\u4E0D\u662F\u76EE\u5F55\uFF1A" + absolute);
-    const relative = toPosixRelative(import_node_path11.default.relative(this.rootDir, absolute));
+    const relative = toPosixRelative(import_node_path12.default.relative(this.rootDir, absolute));
     if (!relative) throw badRequest("\u76EE\u5F55\u4E0D\u5728\u5DE5\u4F5C\u533A\u6839\u5185\uFF1A" + absolute);
     if (!this.registered.includes(relative)) {
       this.registered.push(relative);
       this.writeRegistry();
     }
-    return { id: relative, name: import_node_path11.default.basename(absolute) || relative, path: absolute, exists: true };
+    return { id: relative, name: import_node_path12.default.basename(absolute) || relative, path: absolute, exists: true };
   }
   /**
    * 建工作区。名字直接当目录名，所以必须先校验：
@@ -23057,13 +23990,13 @@ var WorkspaceStore = class {
     if (name === DEFAULT_WORKSPACE_ID2) {
       throw Object.assign(new Error("\u8BE5\u540D\u5B57\u88AB\u4FDD\u7559"), { statusCode: 400 });
     }
-    const target = import_node_path11.default.join(this.rootDir, name);
+    const target = import_node_path12.default.join(this.rootDir, name);
     const root = this.rootDir;
-    const resolved = import_node_path11.default.resolve(target);
-    if (resolved !== root && !resolved.startsWith(root + import_node_path11.default.sep)) {
+    const resolved = import_node_path12.default.resolve(target);
+    if (resolved !== root && !resolved.startsWith(root + import_node_path12.default.sep)) {
       throw Object.assign(new Error("\u5DE5\u4F5C\u533A\u8DEF\u5F84\u8D8A\u754C"), { statusCode: 400 });
     }
-    import_node_fs9.default.mkdirSync(resolved, { recursive: true });
+    import_node_fs10.default.mkdirSync(resolved, { recursive: true });
     return { id: name, name, path: resolved, exists: true };
   }
   /** 会话工作根：未知/缺失一律回落到根目录（不抛错，避免一条坏 meta 让会话打不开）。 */
@@ -23077,35 +24010,500 @@ var WorkspaceStore = class {
 };
 function isDirectory(target) {
   try {
-    return import_node_fs9.default.statSync(target).isDirectory();
+    return import_node_fs10.default.statSync(target).isDirectory();
   } catch {
     return false;
   }
 }
 
+// packages/mobile-host/src/settings.ts
+var import_node_fs11 = __toESM(require("node:fs"), 1);
+var import_node_path13 = __toESM(require("node:path"), 1);
+var import_node_crypto3 = require("node:crypto");
+
+// packages/mobile-host/src/headerTemplates.ts
+var HEADER_TEMPLATE_VARIABLES = ["sessionId", "provider", "model", "requestId", "timestamp"];
+var PLACEHOLDER = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
+function providerDefaultHeaders(provider, baseUrl) {
+  const defaults = {};
+  if (/(^|\/\/)opencode\.ai\/inference\//i.test(baseUrl) || /^opencode-?(go|zen)$/i.test(provider.trim())) {
+    defaults["User-Agent"] = "Loopsoar/1.0";
+    defaults["x-opencode-session"] = "{{sessionId}}";
+  }
+  return defaults;
+}
+function renderHeaderValue(value, vars) {
+  return value.replace(PLACEHOLDER, (match, rawName) => {
+    const name = rawName;
+    if (!HEADER_TEMPLATE_VARIABLES.includes(name)) return match;
+    return vars[name] ?? "";
+  });
+}
+function renderHeaderTemplates(headers, vars) {
+  if (!headers) return {};
+  const output = {};
+  for (const [key, value] of Object.entries(headers)) {
+    output[key] = renderHeaderValue(value, vars);
+  }
+  return output;
+}
+
+// packages/mobile-host/src/settings.ts
+function newProviderId() {
+  return "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+function normalizeProviders(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item;
+    const baseUrl = typeof row.baseUrl === "string" ? row.baseUrl.trim() : "";
+    const name = typeof row.name === "string" && row.name.trim() ? row.name.trim() : "";
+    if (!baseUrl || !name) continue;
+    const models = [];
+    if (Array.isArray(row.models)) {
+      for (const m of row.models) {
+        const rec = typeof m === "string" ? { id: m } : m;
+        const id = rec && typeof rec.id === "string" ? rec.id.trim() : "";
+        if (!id) continue;
+        models.push({
+          id,
+          ...typeof rec?.contextWindow === "number" ? { contextWindow: rec.contextWindow } : {},
+          ...typeof rec?.maxOutputTokens === "number" ? { maxOutputTokens: rec.maxOutputTokens } : {},
+          ...typeof rec?.vision === "boolean" ? { vision: rec.vision } : {},
+          ...typeof rec?.thinking === "boolean" ? { thinking: rec.thinking } : {},
+          ...Array.isArray(rec?.thinkingEfforts) ? { thinkingEfforts: rec.thinkingEfforts.filter((x) => typeof x === "string") } : {}
+        });
+      }
+    }
+    out.push({
+      id: typeof row.id === "string" && row.id ? row.id : newProviderId(),
+      name,
+      baseUrl,
+      apiFormat: normalizeFormat(row.apiFormat),
+      apiKey: typeof row.apiKey === "string" ? row.apiKey : "",
+      models
+    });
+  }
+  return out;
+}
+var DEFAULT_HEADERS = [
+  "User-Agent: Loopsoar-Mobile/0.0.2",
+  "Accept: application/json",
+  "X-Title: Loopsoar"
+].join("\n");
+function parseHeaders(raw) {
+  const out = {};
+  for (const line of (raw ?? "").split("\n")) {
+    const text = line.trim();
+    if (!text || text.startsWith("#")) continue;
+    const at = text.indexOf(":");
+    if (at <= 0) continue;
+    const name = text.slice(0, at).trim();
+    const value = text.slice(at + 1).trim();
+    if (name) out[name] = value;
+  }
+  return out;
+}
+var DEFAULTS = {
+  version: 1,
+  llm: { mode: "demo", baseUrl: "", model: "", apiFormat: "auto", headers: DEFAULT_HEADERS, modelProfiles: {} },
+  apiKey: "",
+  permissions: { ...DEFAULT_PERMISSIONS },
+  contextWindow: null,
+  maxOutputTokens: null,
+  compressRatio: null,
+  searchEngine: "bing",
+  soulEnabled: true
+};
+function cloneDefaults() {
+  return {
+    ...DEFAULTS,
+    llm: { ...DEFAULTS.llm },
+    permissions: { ...DEFAULTS.permissions, workspaceRoots: [] }
+  };
+}
+function normalizeMode(raw) {
+  return raw === "openai" || raw === "anthropic" || raw === "demo" ? raw : "demo";
+}
+function normalizeFormat(raw) {
+  return raw === "openai" || raw === "anthropic" ? raw : "auto";
+}
+function normalizeEngine(raw) {
+  return raw === "duckduckgo" ? "duckduckgo" : "bing";
+}
+function normalizePositive(raw, min, max) {
+  if (raw === null || raw === void 0) return null;
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.min(max, Math.max(min, Math.floor(n)));
+}
+function normalizeRatio(raw) {
+  if (raw === null || raw === void 0) return null;
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n)) return null;
+  return Math.min(0.95, Math.max(0.3, Math.round(n * 100) / 100));
+}
+var SettingsStore = class {
+  constructor(dataDir, seed = {}) {
+    this.dataDir = dataDir;
+    this.file = import_node_path13.default.join(dataDir, "settings.json");
+    this.cache = this.load(seed);
+  }
+  file;
+  cache;
+  cacheKey = "";
+  listeners = /* @__PURE__ */ new Set();
+  seedFromEnv(seed) {
+    const base = cloneDefaults();
+    const baseUrl = (seed.baseUrl ?? process.env.LOOPSOAR_LIVE_BASE_URL ?? "").trim();
+    const model = (seed.model ?? process.env.LOOPSOAR_LIVE_MODEL ?? "").trim();
+    const apiKey = (seed.apiKey ?? process.env.LOOPSOAR_LIVE_API_KEY ?? "").trim();
+    const format = seed.format ?? "auto";
+    if (baseUrl || model) {
+      base.llm = {
+        mode: baseUrl.includes("127.0.0.1") || baseUrl.includes("localhost") ? "demo" : "openai",
+        baseUrl,
+        model,
+        apiFormat: format
+      };
+      base.apiKey = apiKey;
+    }
+    return base;
+  }
+  load(seed) {
+    try {
+      const stat2 = import_node_fs11.default.statSync(this.file);
+      const raw = import_node_fs11.default.readFileSync(this.file, "utf8");
+      this.cacheKey = stat2.size + ":" + stat2.mtimeMs;
+      const parsed = JSON.parse(raw);
+      return this.validate(parsed, this.seedFromEnv(seed));
+    } catch {
+      const seeded = this.seedFromEnv(seed);
+      this.cacheKey = "";
+      return seeded;
+    }
+  }
+  validate(parsed, fallback) {
+    const merged = {
+      version: 1,
+      llm: {
+        mode: normalizeMode(parsed.llm?.mode ?? fallback.llm.mode),
+        baseUrl: String(parsed.llm?.baseUrl ?? fallback.llm.baseUrl ?? "").trim(),
+        model: String(parsed.llm?.model ?? fallback.llm.model ?? "").trim(),
+        apiFormat: normalizeFormat(parsed.llm?.apiFormat ?? fallback.llm.apiFormat),
+        headers: typeof parsed.llm?.headers === "string" ? parsed.llm.headers : fallback.llm.headers,
+        modelProfiles: parsed.llm?.modelProfiles && typeof parsed.llm.modelProfiles === "object" ? parsed.llm.modelProfiles : fallback.llm.modelProfiles,
+        providers: normalizeProviders(parsed.llm?.providers),
+        ...typeof parsed.llm?.activeProviderId === "string" ? { activeProviderId: parsed.llm.activeProviderId } : {}
+      },
+      apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : fallback.apiKey,
+      permissions: fallback.permissions,
+      contextWindow: normalizePositive(parsed.contextWindow ?? fallback.contextWindow, 1024, 4e6),
+      maxOutputTokens: normalizePositive(parsed.maxOutputTokens ?? fallback.maxOutputTokens, 64, 2e5),
+      compressRatio: normalizeRatio(parsed.compressRatio ?? fallback.compressRatio),
+      searchEngine: normalizeEngine(parsed.searchEngine ?? fallback.searchEngine),
+      soulEnabled: typeof parsed.soulEnabled === "boolean" ? parsed.soulEnabled : fallback.soulEnabled
+    };
+    try {
+      merged.permissions = parsed.permissions ? mergePermissions(parsed.permissions) : fallback.permissions;
+    } catch {
+      merged.permissions = fallback.permissions;
+    }
+    return merged;
+  }
+  /** 当前设置（带 mtime 缓存；外部改文件也能被感知）。 */
+  read() {
+    try {
+      const stat2 = import_node_fs11.default.statSync(this.file);
+      const key = stat2.size + ":" + stat2.mtimeMs;
+      if (key !== this.cacheKey) {
+        this.cacheKey = key;
+        this.cache = this.validate(
+          JSON.parse(import_node_fs11.default.readFileSync(this.file, "utf8")),
+          cloneDefaults()
+        );
+      }
+    } catch {
+    }
+    return this.cache;
+  }
+  onChange(listener) {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+  persist(next) {
+    import_node_fs11.default.mkdirSync(this.dataDir, { recursive: true });
+    const tmp = this.file + ".tmp";
+    import_node_fs11.default.writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", { mode: 384 });
+    import_node_fs11.default.renameSync(tmp, this.file);
+    try {
+      import_node_fs11.default.chmodSync(this.file, 384);
+    } catch {
+    }
+    this.cache = next;
+    try {
+      const stat2 = import_node_fs11.default.statSync(this.file);
+      this.cacheKey = stat2.size + ":" + stat2.mtimeMs;
+    } catch {
+      this.cacheKey = "";
+    }
+  }
+  /** 局部更新；返回落盘后的完整设置。 */
+  patch(patch) {
+    const current = this.read();
+    const next = {
+      ...current,
+      llm: { ...current.llm },
+      permissions: { ...current.permissions }
+    };
+    if (patch.llm) {
+      if (patch.llm.mode !== void 0) next.llm.mode = normalizeMode(patch.llm.mode);
+      if (patch.llm.baseUrl !== void 0) next.llm.baseUrl = String(patch.llm.baseUrl).trim();
+      if (patch.llm.model !== void 0) next.llm.model = String(patch.llm.model).trim();
+      if (patch.llm.apiFormat !== void 0) next.llm.apiFormat = normalizeFormat(patch.llm.apiFormat);
+      if (patch.llm.headers !== void 0) next.llm.headers = String(patch.llm.headers);
+      if (patch.llm.modelProfiles !== void 0) next.llm.modelProfiles = patch.llm.modelProfiles;
+      if (patch.llm.providers !== void 0) {
+        const previous = new Map((current.llm.providers ?? []).map((p) => [p.id, p.apiKey]));
+        next.llm.providers = normalizeProviders(patch.llm.providers).map(
+          (provider) => provider.apiKey.length > 0 ? provider : { ...provider, apiKey: previous.get(provider.id) ?? "" }
+        );
+      }
+      if ("activeProviderId" in patch.llm) {
+        if (typeof patch.llm.activeProviderId === "string") next.llm.activeProviderId = patch.llm.activeProviderId;
+        else delete next.llm.activeProviderId;
+      }
+    }
+    if (patch.clearApiKey === true) next.apiKey = "";
+    else if (typeof patch.apiKey === "string" && patch.apiKey.length > 0) next.apiKey = patch.apiKey.trim();
+    if (patch.permissions) {
+      next.permissions = mergePermissions({ ...next.permissions, ...patch.permissions });
+    }
+    if (patch.contextWindow !== void 0) next.contextWindow = normalizePositive(patch.contextWindow, 1024, 4e6);
+    if (patch.maxOutputTokens !== void 0) next.maxOutputTokens = normalizePositive(patch.maxOutputTokens, 64, 2e5);
+    if (patch.compressRatio !== void 0) next.compressRatio = normalizeRatio(patch.compressRatio);
+    if (patch.searchEngine !== void 0) next.searchEngine = normalizeEngine(patch.searchEngine);
+    if (patch.soulEnabled !== void 0) next.soulEnabled = patch.soulEnabled === true;
+    this.persist(next);
+    for (const listener of this.listeners) {
+      try {
+        listener(next);
+      } catch {
+      }
+    }
+    return next;
+  }
+  /** 对外公开视图（绝不含密钥明文）。 */
+  toPublic(workspaceRoot) {
+    const current = this.read();
+    const providers = (current.llm.providers ?? []).map((p) => ({
+      id: p.id,
+      name: p.name,
+      baseUrl: p.baseUrl,
+      apiFormat: p.apiFormat,
+      hasKey: p.apiKey.length > 0,
+      models: p.models
+    }));
+    return {
+      llm: {
+        ...current.llm,
+        // Key 永不回传：ProviderConfig.apiKey 换成 hasKey 布尔。
+        providers
+      },
+      secretSet: current.apiKey.length > 0,
+      workspaceRoot,
+      permissions: {
+        read: current.permissions.read,
+        write: current.permissions.write,
+        terminal: current.permissions.terminal,
+        network: current.permissions.network,
+        confirmDangerousAlways: current.permissions.confirmDangerousAlways
+      },
+      contextWindow: current.contextWindow,
+      maxOutputTokens: current.maxOutputTokens,
+      compressRatio: current.compressRatio,
+      searchEngine: current.searchEngine,
+      soulEnabled: current.soulEnabled
+    };
+  }
+  /** 真实端点是否已配齐（demo 模式由启动参数指向内置假上游，同样走这里）。 */
+  isConfigured() {
+    const current = this.read();
+    const provider = (current.llm.providers ?? []).find((p) => p.id === current.llm.activeProviderId);
+    if (provider) return provider.models.some((m) => m.id === current.llm.model);
+    return current.llm.baseUrl.length > 0 && current.llm.model.length > 0;
+  }
+  /** 按设置构建 LLM 客户端；未配置返回 undefined（由 ChatService 回可读错误）。 */
+  /**
+   * 实际发出去的请求头（三处共用：对话、测试连接、拉模型列表）。
+   *
+   * 合并顺序：内置默认头 → 该供应商的已知必需头 → 用户自定义头。
+   * 后写覆盖前写，所以用户永远能压掉任何一条。
+   * 最后统一过一遍模板渲染：`{{sessionId}}` 这类占位替换成运行时值。
+   *
+   * 为什么要"供应商必需头"这一层：OpenCode Go 缺 `x-opencode-session` 直接 400，
+   * 而用户不可能凭空知道要填这个模板——PC 端早就把它做成默认值了，这里对齐。
+   */
+  headersFor(providerName, baseUrl, sessionId) {
+    const current = this.read();
+    const merged = {
+      ...parseHeaders(DEFAULT_HEADERS),
+      ...providerDefaultHeaders(providerName, baseUrl),
+      ...parseHeaders(current.llm.headers)
+    };
+    return renderHeaderTemplates(merged, {
+      ...sessionId ? { sessionId } : {},
+      provider: providerName,
+      model: current.llm.model,
+      requestId: (0, import_node_crypto3.randomUUID)(),
+      timestamp: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  }
+  /**
+   * 构建对话客户端。
+   *
+   * `sessionId` 用来渲染 `{{sessionId}}` 这类模板头——同一台设备上两个会话
+   * 不能共用同一个 session 头，否则上游会把它们当成同一个连接而互相顶掉。
+   */
+  buildClient(sessionId) {
+    const current = this.read();
+    const provider = (current.llm.providers ?? []).find((p) => p.id === current.llm.activeProviderId);
+    if (provider) {
+      const headers2 = this.headersFor(provider.name, provider.baseUrl, sessionId);
+      const format2 = provider.apiFormat === "auto" ? inferApiFormat(provider.baseUrl) : provider.apiFormat;
+      const root = provider.baseUrl.replace(/\/+$/, "");
+      const key = provider.apiKey || current.apiKey;
+      if (format2 === "anthropic") {
+        const baseUrl = /\/v1$/.test(root) ? root : root + "/v1";
+        return createAnthropicClient({
+          baseUrl,
+          apiKey: key,
+          model: current.llm.model,
+          maxRetries: 0,
+          headers: headers2
+        });
+      }
+      return createOpenAiClient({
+        baseUrl: root,
+        ...key ? { apiKey: key } : {},
+        model: current.llm.model,
+        maxRetries: 0,
+        headers: headers2
+      });
+    }
+    if (!current.llm.baseUrl || !current.llm.model) return void 0;
+    const format = current.llm.apiFormat === "auto" ? inferApiFormat(current.llm.baseUrl) : current.llm.apiFormat;
+    const headers = this.headersFor("", current.llm.baseUrl, sessionId);
+    if (format === "anthropic") {
+      const root = current.llm.baseUrl.replace(/\/+$/, "");
+      const baseUrl = /\/v1$/.test(root) ? root : root + "/v1";
+      return createAnthropicClient({
+        baseUrl,
+        apiKey: current.apiKey,
+        model: current.llm.model,
+        maxRetries: 0,
+        headers
+      });
+    }
+    return createOpenAiClient({
+      baseUrl: current.llm.baseUrl.replace(/\/+$/, ""),
+      ...current.apiKey ? { apiKey: current.apiKey } : {},
+      model: current.llm.model,
+      maxRetries: 0,
+      headers
+    });
+  }
+  /** 供 health 摘要：只给 mode/model/baseUrl。 */
+  summary() {
+    const current = this.read();
+    return {
+      mode: current.llm.mode,
+      ...current.llm.model ? { model: current.llm.model } : {},
+      ...current.llm.baseUrl ? { baseUrl: current.llm.baseUrl } : {}
+    };
+  }
+};
+async function testConnection(req, store, timeoutMs = 2e4) {
+  const current = store.read();
+  const baseUrl = (req.baseUrl ?? current.llm.baseUrl ?? "").trim().replace(/\/+$/, "");
+  const model = (req.model ?? current.llm.model ?? "").trim();
+  const apiKey = typeof req.apiKey === "string" && req.apiKey.length > 0 ? req.apiKey.trim() : current.apiKey;
+  const format = (req.apiFormat ?? current.llm.apiFormat ?? "auto") === "auto" ? inferApiFormat(baseUrl) : req.apiFormat ?? current.llm.apiFormat;
+  if (!baseUrl || !model) return { ok: false, error: "\u8BF7\u5148\u586B\u5199\u63A5\u53E3\u5730\u5740\u4E0E\u6A21\u578B\u540D" };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const startedAt = Date.now();
+  try {
+    const isAnthropic = format === "anthropic";
+    const root = isAnthropic ? /(^|\/)v1$/.test(baseUrl) ? baseUrl : baseUrl + "/v1" : baseUrl;
+    const url = isAnthropic ? root + "/messages" : root + "/chat/completions";
+    const headers = {
+      "content-type": "application/json",
+      ...renderHeaderTemplates(
+        {
+          ...parseHeaders(DEFAULT_HEADERS),
+          ...providerDefaultHeaders("", baseUrl),
+          ...parseHeaders(req.headers ?? current.llm.headers)
+        },
+        { requestId: (0, import_node_crypto3.randomUUID)(), timestamp: (/* @__PURE__ */ new Date()).toISOString(), model }
+      )
+    };
+    if (apiKey) {
+      if (isAnthropic) {
+        headers["x-api-key"] = apiKey;
+        headers["anthropic-version"] = "2023-06-01";
+      } else {
+        headers.authorization = "Bearer " + apiKey;
+      }
+    }
+    const body = isAnthropic ? { model, max_tokens: 16, messages: [{ role: "user", content: "ping" }] } : { model, max_tokens: 16, stream: false, messages: [{ role: "user", content: "ping" }] };
+    const resp = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+    const text = await resp.text();
+    const latencyMs = Date.now() - startedAt;
+    if (!resp.ok) {
+      return { ok: false, latencyMs, model, error: `HTTP ${resp.status}\uFF1A${text.slice(0, 300)}` };
+    }
+    return { ok: true, latencyMs, model };
+  } catch (err) {
+    const message = err instanceof Error ? err.name === "AbortError" ? "\u8BF7\u6C42\u8D85\u65F6" : err.message : String(err);
+    return { ok: false, model, error: message };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // packages/mobile-host/src/soulStore.ts
-var import_node_fs10 = __toESM(require("node:fs"), 1);
-var import_node_path12 = __toESM(require("node:path"), 1);
+var import_node_fs12 = __toESM(require("node:fs"), 1);
+var import_node_path14 = __toESM(require("node:path"), 1);
 function readJson(file) {
   try {
-    return JSON.parse(import_node_fs10.default.readFileSync(file, "utf8"));
+    return JSON.parse(import_node_fs12.default.readFileSync(file, "utf8"));
   } catch {
     return void 0;
   }
 }
 function writeJson(file, value) {
   try {
-    import_node_fs10.default.mkdirSync(import_node_path12.default.dirname(file), { recursive: true });
+    import_node_fs12.default.mkdirSync(import_node_path14.default.dirname(file), { recursive: true });
     const tmp = file + ".tmp";
-    import_node_fs10.default.writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", "utf8");
-    import_node_fs10.default.renameSync(tmp, file);
+    import_node_fs12.default.writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", "utf8");
+    import_node_fs12.default.renameSync(tmp, file);
   } catch {
   }
 }
 function createSoulStore(dataDir) {
-  const dir = import_node_path12.default.join(dataDir, "soul");
-  const gapsFile = import_node_path12.default.join(dir, "gaps.json");
-  const ledgerFile = import_node_path12.default.join(dir, "praxis-ledger.json");
+  const dir = import_node_path14.default.join(dataDir, "soul");
+  const gapsFile = import_node_path14.default.join(dir, "gaps.json");
+  const ledgerFile = import_node_path14.default.join(dir, "praxis-ledger.json");
   let gapsCache = readJson(gapsFile) ?? {};
   let ledgerCache = readJson(ledgerFile);
   return {
@@ -23128,24 +24526,24 @@ function createSoulStore(dataDir) {
 }
 
 // packages/mobile-host/src/skills.ts
-var import_node_fs11 = __toESM(require("node:fs"), 1);
-var import_node_path13 = __toESM(require("node:path"), 1);
+var import_node_fs13 = __toESM(require("node:fs"), 1);
+var import_node_path15 = __toESM(require("node:path"), 1);
 var MAX_FILE_BYTES = 128 * 1024;
 function readSkillsIn(dir, source) {
   const out = [];
   let entries;
   try {
-    entries = import_node_fs11.default.readdirSync(dir, { withFileTypes: true });
+    entries = import_node_fs13.default.readdirSync(dir, { withFileTypes: true });
   } catch {
     return out;
   }
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    const file = import_node_path13.default.join(dir, entry.name, "SKILL.md");
+    const file = import_node_path15.default.join(dir, entry.name, "SKILL.md");
     try {
-      const stat2 = import_node_fs11.default.statSync(file);
+      const stat2 = import_node_fs13.default.statSync(file);
       if (!stat2.isFile() || stat2.size > MAX_FILE_BYTES) continue;
-      const raw = import_node_fs11.default.readFileSync(file, "utf8");
+      const raw = import_node_fs13.default.readFileSync(file, "utf8");
       const parsed = parseSkillMarkdown(raw, entry.name);
       out.push({
         name: parsed.frontmatter.name || entry.name,
@@ -23166,8 +24564,8 @@ var SkillHost = class {
   }
   list() {
     return [
-      ...readSkillsIn(import_node_path13.default.join(this.dataDir, "skills"), "data"),
-      ...readSkillsIn(import_node_path13.default.join(this.workspaceRoot, ".loopsoar", "skills"), "workspace")
+      ...readSkillsIn(import_node_path15.default.join(this.dataDir, "skills"), "data"),
+      ...readSkillsIn(import_node_path15.default.join(this.workspaceRoot, ".loopsoar", "skills"), "workspace")
     ];
   }
   get(name) {
@@ -23190,16 +24588,18 @@ var SkillHost = class {
     }).filter((item) => item.score > 0).sort((a, b) => b.score - a.score).slice(0, 2);
     if (hits.length === 0) return "";
     return [
-      "\u3010\u53EF\u7528\u6280\u80FD\u3011\u4EE5\u4E0B\u505A\u6CD5\u4E0E\u7528\u6237\u8BF7\u6C42\u76F8\u5173\uFF0C\u6309\u5176\u4E2D\u7684\u6B65\u9AA4\u6267\u884C\uFF1B\u9700\u8981\u5B8C\u6574\u5185\u5BB9\u65F6\u8C03\u7528 skill_read\uFF1A",
-      ...hits.map(({ entry }) => `\u2014 ${entry.name} \u2014
-${entry.description || entry.body.slice(0, 600)}`)
-    ].join("\n\n");
+      "\u3010\u53EF\u7528\u6280\u80FD\u3011\u4EE5\u4E0B\u505A\u6CD5\u4E0E\u672C\u8F6E\u76F8\u5173\uFF1B\u9700\u8981\u5B8C\u6574\u6B65\u9AA4\u65F6\u8C03\u7528 skill_read \u53D6\u6B63\u6587\uFF1A",
+      ...hits.map(({ entry }) => {
+        const desc = (entry.description || entry.body.replace(/\s+/g, " ")).trim();
+        return `\u2014 ${entry.name} \u2014 ${desc.length > 90 ? desc.slice(0, 90) + "\u2026" : desc}`;
+      })
+    ].join("\n");
   }
 };
 
 // packages/mobile-host/src/spill.ts
-var import_node_fs12 = __toESM(require("node:fs"), 1);
-var import_node_path14 = __toESM(require("node:path"), 1);
+var import_node_fs14 = __toESM(require("node:fs"), 1);
+var import_node_path16 = __toESM(require("node:path"), 1);
 function sanitizePart(value, fallback) {
   const cleaned = value.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48);
   return cleaned || fallback;
@@ -23209,16 +24609,16 @@ var HostSpillStore = class {
   now;
   counter = 0;
   constructor(opts) {
-    this.dir = import_node_path14.default.join(opts.dataDir, "spill");
+    this.dir = import_node_path16.default.join(opts.dataDir, "spill");
     this.now = opts.now ?? (() => Date.now());
-    import_node_fs12.default.mkdirSync(this.dir, { recursive: true });
+    import_node_fs14.default.mkdirSync(this.dir, { recursive: true });
   }
   /** 同步落盘：ChatService.spillToolResult 用（返回值直接写进模型的截断标注）。 */
   writeSync(input) {
     const name = sanitizePart(input.toolName, "tool");
     this.counter += 1;
-    const file = import_node_path14.default.join(this.dir, name + "-" + this.now() + "-" + this.counter + ".txt");
-    import_node_fs12.default.writeFileSync(file, input.text, "utf8");
+    const file = import_node_path16.default.join(this.dir, name + "-" + this.now() + "-" + this.counter + ".txt");
+    import_node_fs14.default.writeFileSync(file, input.text, "utf8");
     return file;
   }
   /** 终端 / ExecEngine 用的异步 handler。 */
@@ -23235,7 +24635,7 @@ var HostSpillStore = class {
   /** 当前 spill 文件数（health/调试用）。 */
   count() {
     try {
-      return import_node_fs12.default.readdirSync(this.dir).filter((name) => name.endsWith(".txt")).length;
+      return import_node_fs14.default.readdirSync(this.dir).filter((name) => name.endsWith(".txt")).length;
     } catch {
       return 0;
     }
@@ -23243,8 +24643,8 @@ var HostSpillStore = class {
 };
 
 // packages/mobile-host/src/static.ts
-var import_node_fs13 = __toESM(require("node:fs"), 1);
-var import_node_path15 = __toESM(require("node:path"), 1);
+var import_node_fs15 = __toESM(require("node:fs"), 1);
+var import_node_path17 = __toESM(require("node:path"), 1);
 var CONTENT_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -23262,7 +24662,7 @@ var CONTENT_TYPES = {
   ".map": "application/json; charset=utf-8"
 };
 function contentTypeOf(file) {
-  return CONTENT_TYPES[import_node_path15.default.extname(file).toLowerCase()] ?? "application/octet-stream";
+  return CONTENT_TYPES[import_node_path17.default.extname(file).toLowerCase()] ?? "application/octet-stream";
 }
 function serveStatic(req, res, rootDir) {
   if (!rootDir) return false;
@@ -23274,18 +24674,18 @@ function serveStatic(req, res, rootDir) {
   } catch {
     pathname = "/";
   }
-  const root = import_node_path15.default.resolve(rootDir);
+  const root = import_node_path17.default.resolve(rootDir);
   const relative = pathname.replace(/^\/+/, "");
-  const candidate = import_node_path15.default.resolve(root, relative);
-  if (candidate !== root && !candidate.startsWith(root + import_node_path15.default.sep)) return false;
-  const indexPath = import_node_path15.default.join(root, "index.html");
+  const candidate = import_node_path17.default.resolve(root, relative);
+  if (candidate !== root && !candidate.startsWith(root + import_node_path17.default.sep)) return false;
+  const indexPath = import_node_path17.default.join(root, "index.html");
   let file = candidate;
   try {
-    const stat2 = import_node_fs13.default.statSync(candidate);
-    if (stat2.isDirectory()) file = import_node_path15.default.join(candidate, "index.html");
+    const stat2 = import_node_fs15.default.statSync(candidate);
+    if (stat2.isDirectory()) file = import_node_path17.default.join(candidate, "index.html");
   } catch {
-    if (import_node_path15.default.extname(candidate) !== "") {
-      if (import_node_fs13.default.existsSync(candidate)) {
+    if (import_node_path17.default.extname(candidate) !== "") {
+      if (import_node_fs15.default.existsSync(candidate)) {
         file = candidate;
       } else {
         res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
@@ -23298,7 +24698,7 @@ function serveStatic(req, res, rootDir) {
   }
   let data;
   try {
-    data = import_node_fs13.default.readFileSync(file);
+    data = import_node_fs15.default.readFileSync(file);
   } catch {
     res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
     res.end("Not Found");
@@ -23633,8 +25033,8 @@ function parse(line) {
 }
 
 // packages/shell-js/dist/expand.js
-var import_node_fs14 = __toESM(require("node:fs"), 1);
-var import_node_path16 = __toESM(require("node:path"), 1);
+var import_node_fs16 = __toESM(require("node:fs"), 1);
+var import_node_path18 = __toESM(require("node:path"), 1);
 var TILDE = "~";
 var BACKTICK = String.fromCharCode(96);
 function matchParen(text, from) {
@@ -23827,12 +25227,12 @@ function glob(word, ctx) {
   if (word.includes("/") && word.split("/").slice(0, -1).some((seg) => seg.includes("*"))) {
     return null;
   }
-  const dir = import_node_path16.default.dirname(word);
-  const pattern = import_node_path16.default.basename(word);
-  const base = import_node_path16.default.resolve(ctx.cwd, dir);
+  const dir = import_node_path18.default.dirname(word);
+  const pattern = import_node_path18.default.basename(word);
+  const base = import_node_path18.default.resolve(ctx.cwd, dir);
   let entries;
   try {
-    entries = import_node_fs14.default.readdirSync(base);
+    entries = import_node_fs16.default.readdirSync(base);
   } catch {
     return null;
   }
@@ -23840,7 +25240,7 @@ function glob(word, ctx) {
   const matched = entries.filter((name) => regex.test(name)).sort();
   if (matched.length === 0)
     return null;
-  return matched.map((name) => dir === "." ? name : import_node_path16.default.join(dir, name));
+  return matched.map((name) => dir === "." ? name : import_node_path18.default.join(dir, name));
 }
 function globToRegex2(pattern) {
   let out = "^";
@@ -23896,13 +25296,13 @@ function expandWords(words, ctx) {
 }
 
 // packages/shell-js/dist/exec.js
-var import_node_child_process7 = require("node:child_process");
-var import_node_fs16 = __toESM(require("node:fs"), 1);
-var import_node_path18 = __toESM(require("node:path"), 1);
+var import_node_child_process9 = require("node:child_process");
+var import_node_fs18 = __toESM(require("node:fs"), 1);
+var import_node_path20 = __toESM(require("node:path"), 1);
 
 // packages/shell-js/dist/builtins.js
-var import_node_fs15 = __toESM(require("node:fs"), 1);
-var import_node_path17 = __toESM(require("node:path"), 1);
+var import_node_fs17 = __toESM(require("node:fs"), 1);
+var import_node_path19 = __toESM(require("node:path"), 1);
 var RESET = "\x1B[0m";
 var DIM = "\x1B[2m";
 var BOLD = "\x1B[1m";
@@ -23916,20 +25316,20 @@ function fail(message, code = 1) {
   return { code, stdout: "", stderr: message };
 }
 function resolvePath2(cwd, rootDir, raw) {
-  const target = import_node_path17.default.resolve(cwd, raw);
-  const root = import_node_path17.default.resolve(rootDir);
-  if (target !== root && !target.startsWith(root + import_node_path17.default.sep)) {
+  const target = import_node_path19.default.resolve(cwd, raw);
+  const root = import_node_path19.default.resolve(rootDir);
+  if (target !== root && !target.startsWith(root + import_node_path19.default.sep)) {
     return { ok: false, reason: "\u8DEF\u5F84\u8D8A\u754C\uFF1A\u53EA\u80FD\u8BBF\u95EE\u5DE5\u4F5C\u533A\u5185\u7684\u6587\u4EF6\uFF08" + raw + "\uFF09" };
   }
   return { ok: true, abs: target };
 }
 function shortPath(rootDir, cwd) {
-  const root = import_node_path17.default.resolve(rootDir);
-  const abs = import_node_path17.default.resolve(cwd);
+  const root = import_node_path19.default.resolve(rootDir);
+  const abs = import_node_path19.default.resolve(cwd);
   if (abs === root)
     return "~";
-  if (abs.startsWith(root + import_node_path17.default.sep))
-    return "~/" + import_node_path17.default.relative(root, abs).split(import_node_path17.default.sep).join("/");
+  if (abs.startsWith(root + import_node_path19.default.sep))
+    return "~/" + import_node_path19.default.relative(root, abs).split(import_node_path19.default.sep).join("/");
   return abs;
 }
 function humanSize(bytes) {
@@ -23960,7 +25360,7 @@ function builtinCd(ctx, args) {
   if (!resolved.ok)
     return fail("cd: " + resolved.reason);
   try {
-    const stat2 = import_node_fs15.default.statSync(resolved.abs);
+    const stat2 = import_node_fs17.default.statSync(resolved.abs);
     if (!stat2.isDirectory())
       return fail("cd: \u4E0D\u662F\u76EE\u5F55\uFF1A" + raw);
   } catch {
@@ -23991,7 +25391,7 @@ function builtinLs(ctx, args) {
     }
     let entries;
     try {
-      entries = import_node_fs15.default.readdirSync(resolved.abs, { withFileTypes: true });
+      entries = import_node_fs17.default.readdirSync(resolved.abs, { withFileTypes: true });
     } catch (error) {
       chunks.push(RED + "ls: " + (error instanceof Error ? error.message : String(error)) + RESET);
       exitCode = 1;
@@ -24004,11 +25404,11 @@ function builtinLs(ctx, args) {
     });
     if (long) {
       for (const entry of rows) {
-        const full = import_node_path17.default.join(resolved.abs, entry.name);
+        const full = import_node_path19.default.join(resolved.abs, entry.name);
         let size = 0;
         let stamp = "";
         try {
-          const stat2 = import_node_fs15.default.statSync(full);
+          const stat2 = import_node_fs17.default.statSync(full);
           size = stat2.size;
           stamp = stat2.mtime.toISOString().slice(5, 16).replace("T", " ");
         } catch {
@@ -24035,7 +25435,7 @@ function builtinCat(ctx, args) {
       continue;
     }
     try {
-      const buffer = import_node_fs15.default.readFileSync(resolved.abs);
+      const buffer = import_node_fs17.default.readFileSync(resolved.abs);
       out += buffer.includes(0) ? DIM + "[\u4E8C\u8FDB\u5236\u6587\u4EF6 " + humanSize(buffer.length) + "]" + RESET + "\n" : buffer.toString("utf8");
     } catch (error) {
       out += RED + "cat: " + (error instanceof Error ? error.message : String(error)) + RESET + "\n";
@@ -24081,7 +25481,7 @@ function builtinMkdir(ctx, args) {
     if (!resolved.ok)
       return fail("mkdir: " + resolved.reason);
     try {
-      import_node_fs15.default.mkdirSync(resolved.abs, { recursive: flags.has("p") });
+      import_node_fs17.default.mkdirSync(resolved.abs, { recursive: flags.has("p") });
     } catch (error) {
       return fail("mkdir: " + (error instanceof Error ? error.message : String(error)));
     }
@@ -24097,10 +25497,10 @@ function builtinTouch(ctx, args) {
       return fail("touch: " + resolved.reason);
     try {
       const stamp = /* @__PURE__ */ new Date();
-      if (import_node_fs15.default.existsSync(resolved.abs))
-        import_node_fs15.default.utimesSync(resolved.abs, stamp, stamp);
+      if (import_node_fs17.default.existsSync(resolved.abs))
+        import_node_fs17.default.utimesSync(resolved.abs, stamp, stamp);
       else
-        import_node_fs15.default.writeFileSync(resolved.abs, "");
+        import_node_fs17.default.writeFileSync(resolved.abs, "");
     } catch (error) {
       return fail("touch: " + (error instanceof Error ? error.message : String(error)));
     }
@@ -24108,11 +25508,11 @@ function builtinTouch(ctx, args) {
   return ok();
 }
 function removeRecursive(target) {
-  const stat2 = import_node_fs15.default.lstatSync(target);
+  const stat2 = import_node_fs17.default.lstatSync(target);
   if (stat2.isDirectory())
-    import_node_fs15.default.rmSync(target, { recursive: true, force: true });
+    import_node_fs17.default.rmSync(target, { recursive: true, force: true });
   else
-    import_node_fs15.default.rmSync(target, { force: true });
+    import_node_fs17.default.rmSync(target, { force: true });
 }
 function builtinRm(ctx, args) {
   const { flags, rest } = splitFlags(args);
@@ -24122,13 +25522,13 @@ function builtinRm(ctx, args) {
     const resolved = resolvePath2(ctx.cwd, ctx.rootDir, target);
     if (!resolved.ok)
       return fail("rm: " + resolved.reason);
-    if (!import_node_fs15.default.existsSync(resolved.abs)) {
+    if (!import_node_fs17.default.existsSync(resolved.abs)) {
       if (flags.has("f"))
         continue;
       return fail("rm: \u4E0D\u5B58\u5728\uFF1A" + target);
     }
     try {
-      const stat2 = import_node_fs15.default.statSync(resolved.abs);
+      const stat2 = import_node_fs17.default.statSync(resolved.abs);
       if (stat2.isDirectory() && !flags.has("r") && !flags.has("R")) {
         return fail("rm: \u662F\u76EE\u5F55\uFF0C\u9700\u8981 -r\uFF1A" + target);
       }
@@ -24151,7 +25551,7 @@ function builtinCpMv(ctx, args, move) {
     return fail(name + ": " + destResolved.reason);
   let destIsDir = false;
   try {
-    destIsDir = import_node_fs15.default.statSync(destResolved.abs).isDirectory();
+    destIsDir = import_node_fs17.default.statSync(destResolved.abs).isDirectory();
   } catch {
     destIsDir = false;
   }
@@ -24161,12 +25561,12 @@ function builtinCpMv(ctx, args, move) {
     const resolved = resolvePath2(ctx.cwd, ctx.rootDir, source);
     if (!resolved.ok)
       return fail(name + ": " + resolved.reason);
-    const finalTarget = destIsDir ? import_node_path17.default.join(destResolved.abs, import_node_path17.default.basename(resolved.abs)) : destResolved.abs;
+    const finalTarget = destIsDir ? import_node_path19.default.join(destResolved.abs, import_node_path19.default.basename(resolved.abs)) : destResolved.abs;
     try {
       if (move)
-        import_node_fs15.default.renameSync(resolved.abs, finalTarget);
+        import_node_fs17.default.renameSync(resolved.abs, finalTarget);
       else
-        import_node_fs15.default.cpSync(resolved.abs, finalTarget, { recursive: flags.has("r") || flags.has("R"), force: flags.has("f") });
+        import_node_fs17.default.cpSync(resolved.abs, finalTarget, { recursive: flags.has("r") || flags.has("R"), force: flags.has("f") });
     } catch (error) {
       return fail(name + ": " + (error instanceof Error ? error.message : String(error)));
     }
@@ -24199,7 +25599,7 @@ function readHeadTail(ctx, args, head) {
     if (!resolved.ok)
       return fail("head/tail: " + resolved.reason);
     try {
-      source = import_node_fs15.default.readFileSync(resolved.abs, "utf8");
+      source = import_node_fs17.default.readFileSync(resolved.abs, "utf8");
     } catch (error) {
       return fail("head/tail: " + (error instanceof Error ? error.message : String(error)));
     }
@@ -24219,7 +25619,7 @@ function builtinWc(ctx, args) {
     if (!resolved.ok)
       return fail("wc: " + resolved.reason);
     try {
-      source = import_node_fs15.default.readFileSync(resolved.abs, "utf8");
+      source = import_node_fs17.default.readFileSync(resolved.abs, "utf8");
       label = " " + rest[0];
     } catch (error) {
       return fail("wc: " + (error instanceof Error ? error.message : String(error)));
@@ -24274,7 +25674,7 @@ function builtinGrep(ctx, args) {
       if (!resolved.ok)
         return fail("grep: " + resolved.reason);
       try {
-        scan(import_node_fs15.default.readFileSync(resolved.abs, "utf8"), target);
+        scan(import_node_fs17.default.readFileSync(resolved.abs, "utf8"), target);
       } catch (error) {
         return fail("grep: " + (error instanceof Error ? error.message : String(error)));
       }
@@ -24312,13 +25712,13 @@ function builtinWhich(ctx, args) {
     }
     const exts = process.platform === "win32" ? (ctx.env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";") : [""];
     let found = "";
-    for (const dir of (ctx.env.PATH ?? "").split(import_node_path17.default.delimiter)) {
+    for (const dir of (ctx.env.PATH ?? "").split(import_node_path19.default.delimiter)) {
       if (!dir)
         continue;
       for (const ext of exts) {
-        const candidate = import_node_path17.default.join(dir, name + ext);
+        const candidate = import_node_path19.default.join(dir, name + ext);
         try {
-          if (import_node_fs15.default.statSync(candidate).isFile()) {
+          if (import_node_fs17.default.statSync(candidate).isFile()) {
             found = candidate;
             break;
           }
@@ -24431,9 +25831,9 @@ var BUILTIN_MAP = new Map(BUILTINS.map((item) => [item.name, item]));
 var MAX_CAPTURE_BYTES = 4 * 1024 * 1024;
 function resolveCommand(name, env, cwd) {
   if (name.includes("/") || name.includes("\\")) {
-    const abs = import_node_path18.default.resolve(cwd, name);
+    const abs = import_node_path20.default.resolve(cwd, name);
     try {
-      import_node_fs16.default.accessSync(abs, import_node_fs16.default.constants.X_OK);
+      import_node_fs18.default.accessSync(abs, import_node_fs18.default.constants.X_OK);
       return abs;
     } catch {
       return null;
@@ -24441,13 +25841,13 @@ function resolveCommand(name, env, cwd) {
   }
   const pathValue = env.PATH ?? env.Path ?? "";
   const exts = process.platform === "win32" ? (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean) : [""];
-  for (const dir of pathValue.split(import_node_path18.default.delimiter)) {
+  for (const dir of pathValue.split(import_node_path20.default.delimiter)) {
     if (!dir)
       continue;
     for (const ext of exts) {
-      const candidate = import_node_path18.default.join(dir, name + ext);
+      const candidate = import_node_path20.default.join(dir, name + ext);
       try {
-        const stat2 = import_node_fs16.default.statSync(candidate);
+        const stat2 = import_node_fs18.default.statSync(candidate);
         if (!stat2.isFile())
           continue;
         if (process.platform === "win32" || (stat2.mode & 73) !== 0)
@@ -24526,9 +25926,9 @@ function writeFile2(target, data, append) {
   if (DEVICE_SINKS.has(target))
     return;
   if (append)
-    import_node_fs16.default.appendFileSync(target, data, "utf8");
+    import_node_fs18.default.appendFileSync(target, data, "utf8");
   else
-    import_node_fs16.default.writeFileSync(target, data, "utf8");
+    import_node_fs18.default.writeFileSync(target, data, "utf8");
 }
 async function runSimpleCommand(command, ctx, stdin) {
   const argv = expandWords(command.words, expandContextOf(ctx));
@@ -24560,7 +25960,7 @@ async function runSimpleCommand(command, ctx, stdin) {
 }
 function safeRead(file) {
   try {
-    return import_node_fs16.default.readFileSync(file, "utf8");
+    return import_node_fs18.default.readFileSync(file, "utf8");
   } catch {
     return "";
   }
@@ -24609,7 +26009,7 @@ async function runExternal(name, args, ctx, stdin) {
     let stderr = "";
     let child;
     try {
-      child = (0, import_node_child_process7.spawn)(resolved, args, {
+      child = (0, import_node_child_process9.spawn)(resolved, args, {
         cwd: ctx.cwd,
         env: { ...ctx.baseEnv, ...ctx.env },
         stdio: ["pipe", "pipe", "pipe"],
@@ -24625,7 +26025,7 @@ async function runExternal(name, args, ctx, stdin) {
     const onAbort = () => {
       try {
         if (process.platform === "win32" && typeof child.pid === "number") {
-          (0, import_node_child_process7.spawn)("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
+          (0, import_node_child_process9.spawn)("taskkill", ["/pid", String(child.pid), "/T", "/F"], { windowsHide: true });
         } else {
           child.kill("SIGKILL");
         }
@@ -24835,8 +26235,8 @@ async function expandCommandSubstitution(line, opts) {
 }
 
 // packages/shell-js/dist/session.js
-var import_node_fs17 = __toESM(require("node:fs"), 1);
-var import_node_path19 = __toESM(require("node:path"), 1);
+var import_node_fs19 = __toESM(require("node:fs"), 1);
+var import_node_path21 = __toESM(require("node:path"), 1);
 var DEFAULT_ENV = {
   PS1: "",
   TERM: "xterm-256color",
@@ -24859,9 +26259,9 @@ var ShellSession = class {
   jobs = [];
   lastBgPid = 0;
   constructor(opts) {
-    this.rootDir = import_node_path19.default.resolve(opts.rootDir);
-    this.cwdValue = opts.cwd ? import_node_path19.default.resolve(opts.cwd) : this.rootDir;
-    if (this.cwdValue !== this.rootDir && !this.cwdValue.startsWith(this.rootDir + import_node_path19.default.sep)) {
+    this.rootDir = import_node_path21.default.resolve(opts.rootDir);
+    this.cwdValue = opts.cwd ? import_node_path21.default.resolve(opts.cwd) : this.rootDir;
+    if (this.cwdValue !== this.rootDir && !this.cwdValue.startsWith(this.rootDir + import_node_path21.default.sep)) {
       this.cwdValue = this.rootDir;
     }
     this.envValue = { ...DEFAULT_ENV, ...opts.env ?? {} };
@@ -25032,11 +26432,11 @@ var ShellSession = class {
     if (isCommandPosition) {
       const candidates = new Set(BUILTIN_NAMES);
       const pathValue = this.envValue.PATH ?? process.env.PATH ?? "";
-      for (const dir of pathValue.split(import_node_path19.default.delimiter)) {
+      for (const dir of pathValue.split(import_node_path21.default.delimiter)) {
         if (!dir)
           continue;
         try {
-          for (const entry of import_node_fs17.default.readdirSync(dir))
+          for (const entry of import_node_fs19.default.readdirSync(dir))
             candidates.add(entry);
         } catch {
         }
@@ -25046,9 +26446,9 @@ var ShellSession = class {
     const slash = word.lastIndexOf("/");
     const dirPart = slash >= 0 ? word.slice(0, slash + 1) : "";
     const prefix = slash >= 0 ? word.slice(slash + 1) : word;
-    const base = import_node_path19.default.resolve(this.cwdValue, dirPart || ".");
+    const base = import_node_path21.default.resolve(this.cwdValue, dirPart || ".");
     try {
-      return import_node_fs17.default.readdirSync(base, { withFileTypes: true }).filter((entry) => entry.name.startsWith(prefix)).map((entry) => dirPart + entry.name + (entry.isDirectory() ? "/" : "")).sort().slice(0, 100);
+      return import_node_fs19.default.readdirSync(base, { withFileTypes: true }).filter((entry) => entry.name.startsWith(prefix)).map((entry) => dirPart + entry.name + (entry.isDirectory() ? "/" : "")).sort().slice(0, 100);
     } catch {
       return [];
     }
@@ -25063,12 +26463,12 @@ var ShellSession = class {
 };
 
 // packages/mobile-host/src/shellHistory.ts
-var import_node_fs18 = __toESM(require("node:fs"), 1);
-var import_node_path20 = __toESM(require("node:path"), 1);
+var import_node_fs20 = __toESM(require("node:fs"), 1);
+var import_node_path22 = __toESM(require("node:path"), 1);
 var MAX_LINES = 500;
 function readHistoryFile(dataDir, name) {
   try {
-    const raw = import_node_fs18.default.readFileSync(import_node_path20.default.join(dataDir, name), "utf8");
+    const raw = import_node_fs20.default.readFileSync(import_node_path22.default.join(dataDir, name), "utf8");
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed.filter((line) => typeof line === "string").slice(-MAX_LINES);
@@ -25078,11 +26478,11 @@ function readHistoryFile(dataDir, name) {
 }
 function writeHistoryFile(dataDir, name, lines) {
   try {
-    import_node_fs18.default.mkdirSync(dataDir, { recursive: true });
-    const file = import_node_path20.default.join(dataDir, name);
+    import_node_fs20.default.mkdirSync(dataDir, { recursive: true });
+    const file = import_node_path22.default.join(dataDir, name);
     const tmp = file + ".tmp";
-    import_node_fs18.default.writeFileSync(tmp, JSON.stringify(lines.slice(-MAX_LINES)), "utf8");
-    import_node_fs18.default.renameSync(tmp, file);
+    import_node_fs20.default.writeFileSync(tmp, JSON.stringify(lines.slice(-MAX_LINES)), "utf8");
+    import_node_fs20.default.renameSync(tmp, file);
   } catch {
   }
 }
@@ -25641,20 +27041,20 @@ var TodoStore = class {
 };
 
 // packages/mobile-host/src/tools.ts
-var import_node_fs19 = __toESM(require("node:fs"), 1);
-var import_node_path21 = __toESM(require("node:path"), 1);
+var import_node_fs21 = __toESM(require("node:fs"), 1);
+var import_node_path23 = __toESM(require("node:path"), 1);
 var MAX_READ_BYTES = 512 * 1024;
 var MAX_LIST_ENTRIES = 500;
 var MAX_GREP_HITS = 200;
 var SKIP_DIRS = /* @__PURE__ */ new Set(["node_modules", ".git", "dist", "build", ".loopsoar", "__pycache__", ".venv"]);
 var TEXT_EXT = /.(txt|md|markdown|json|jsonc|ya?ml|toml|ini|conf|cfg|log|csv|tsv|html?|css|scss|less|js|mjs|cjs|jsx|ts|tsx|vue|svelte|py|rb|go|rs|java|kt|kts|swift|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|ps1|bat|cmd|sql|xml|svg|gitignore|env|lock)$/i;
 function resolveInside2(root, relative) {
-  const rootResolved = import_node_path21.default.resolve(root);
-  const target = import_node_path21.default.resolve(rootResolved, relative || ".");
-  if (target !== rootResolved && !target.startsWith(rootResolved + import_node_path21.default.sep)) {
+  const rootResolved = import_node_path23.default.resolve(root);
+  const target = import_node_path23.default.resolve(rootResolved, relative || ".");
+  if (target !== rootResolved && !target.startsWith(rootResolved + import_node_path23.default.sep)) {
     return { ok: false, reason: "\u8DEF\u5F84\u8D8A\u754C\uFF1A\u53EA\u80FD\u8BBF\u95EE\u5DE5\u4F5C\u533A\u5185\u7684\u6587\u4EF6" };
   }
-  return { ok: true, target, rel: import_node_path21.default.relative(rootResolved, target) || "." };
+  return { ok: true, target, rel: import_node_path23.default.relative(rootResolved, target) || "." };
 }
 function isProbablyText(file, buffer) {
   if (TEXT_EXT.test(file)) return true;
@@ -25688,7 +27088,7 @@ function registerMobileTools(deps) {
       const resolved = resolveInside2(workspaceRoot(), String(params.path ?? ""));
       if (!resolved.ok) return { ok: false, content: "[\u9519\u8BEF] " + resolved.reason };
       try {
-        const buffer = import_node_fs19.default.readFileSync(resolved.target);
+        const buffer = import_node_fs21.default.readFileSync(resolved.target);
         if (!isProbablyText(resolved.target, buffer)) {
           return {
             ok: false,
@@ -25727,9 +27127,9 @@ function registerMobileTools(deps) {
       }
       try {
         const next = params.content ?? "";
-        const old = import_node_fs19.default.existsSync(resolved.target) && import_node_fs19.default.statSync(resolved.target).isFile() ? import_node_fs19.default.readFileSync(resolved.target, "utf8").slice(0, 2e5) : "";
-        import_node_fs19.default.mkdirSync(import_node_path21.default.dirname(resolved.target), { recursive: true });
-        import_node_fs19.default.writeFileSync(resolved.target, next, "utf8");
+        const old = import_node_fs21.default.existsSync(resolved.target) && import_node_fs21.default.statSync(resolved.target).isFile() ? import_node_fs21.default.readFileSync(resolved.target, "utf8").slice(0, 2e5) : "";
+        import_node_fs21.default.mkdirSync(import_node_path23.default.dirname(resolved.target), { recursive: true });
+        import_node_fs21.default.writeFileSync(resolved.target, next, "utf8");
         const stat2 = diffStat(old, next);
         return { ok: true, content: `\u5DF2\u5199\u5165 ${resolved.rel}\uFF08+${stat2.add} \u2212${stat2.del} \u884C\uFF0C${next.length} \u5B57\u7B26\uFF09` };
       } catch (err) {
@@ -25747,12 +27147,12 @@ function registerMobileTools(deps) {
       const resolved = resolveInside2(workspaceRoot(), String(params.path ?? ""));
       if (!resolved.ok) return { ok: false, content: "[\u9519\u8BEF] " + resolved.reason };
       try {
-        const entries = import_node_fs19.default.readdirSync(resolved.target, { withFileTypes: true }).slice(0, MAX_LIST_ENTRIES);
+        const entries = import_node_fs21.default.readdirSync(resolved.target, { withFileTypes: true }).slice(0, MAX_LIST_ENTRIES);
         if (entries.length === 0) return { ok: true, content: `\uFF08\u7A7A\u76EE\u5F55\uFF09${resolved.rel}` };
         const lines = entries.map((entry) => {
           if (entry.isDirectory()) return entry.name + "/";
           try {
-            const size = import_node_fs19.default.statSync(import_node_path21.default.join(resolved.target, entry.name)).size;
+            const size = import_node_fs21.default.statSync(import_node_path23.default.join(resolved.target, entry.name)).size;
             return `${entry.name}  (${size} B)`;
           } catch {
             return entry.name;
@@ -25791,14 +27191,14 @@ function registerMobileTools(deps) {
         if (hits.length >= MAX_GREP_HITS || depth > 8) return;
         let entries;
         try {
-          entries = import_node_fs19.default.readdirSync(dir, { withFileTypes: true });
+          entries = import_node_fs21.default.readdirSync(dir, { withFileTypes: true });
         } catch {
           return;
         }
         for (const entry of entries) {
           if (hits.length >= MAX_GREP_HITS) return;
           if (entry.name.startsWith(".") || SKIP_DIRS.has(entry.name)) continue;
-          const full = import_node_path21.default.join(dir, entry.name);
+          const full = import_node_path23.default.join(dir, entry.name);
           if (entry.isDirectory()) {
             walk(full, depth + 1);
             continue;
@@ -25808,9 +27208,9 @@ function registerMobileTools(deps) {
           if (!TEXT_EXT.test(entry.name)) continue;
           let text;
           try {
-            const stat2 = import_node_fs19.default.statSync(full);
+            const stat2 = import_node_fs21.default.statSync(full);
             if (stat2.size > 2 * 1024 * 1024) continue;
-            text = import_node_fs19.default.readFileSync(full, "utf8");
+            text = import_node_fs21.default.readFileSync(full, "utf8");
           } catch {
             continue;
           }
@@ -25819,7 +27219,7 @@ function registerMobileTools(deps) {
           for (let i = 0; i < lines.length; i += 1) {
             regex.lastIndex = 0;
             if (!regex.test(lines[i] ?? "")) continue;
-            hits.push(`${import_node_path21.default.relative(workspaceRoot(), full)}:${i + 1}:${(lines[i] ?? "").slice(0, 240)}`);
+            hits.push(`${import_node_path23.default.relative(workspaceRoot(), full)}:${i + 1}:${(lines[i] ?? "").slice(0, 240)}`);
             if (hits.length >= MAX_GREP_HITS) return;
           }
         }
@@ -26185,12 +27585,6 @@ function validSessionId(raw) {
   if (typeof raw !== "string") return void 0;
   return sanitizeSessionId(raw) ?? void 0;
 }
-function metaOf(event) {
-  const meta = {};
-  if (event.turn !== void 0) meta.turn = event.turn;
-  if (event.step !== void 0) meta.step = event.step;
-  return meta;
-}
 function categoryOfTool(name, permissions) {
   if (name.startsWith("memory_")) return "memory";
   if (name.startsWith("skill_")) return "memory";
@@ -26207,12 +27601,12 @@ function planAllowed(category) {
 }
 function createMobileHost(opts = {}) {
   const now = nowMs(opts);
-  const workspaceRoot = import_node_path22.default.resolve(opts.workspaceRoot ?? process.cwd());
-  const dataDir = import_node_path22.default.resolve(opts.dataDir ?? import_node_path22.default.join(process.cwd(), ".loopsoar/mobile-host"));
+  const workspaceRoot = import_node_path24.default.resolve(opts.workspaceRoot ?? process.cwd());
+  const dataDir = import_node_path24.default.resolve(opts.dataDir ?? import_node_path24.default.join(process.cwd(), ".loopsoar/mobile-host"));
   const instanceId = (0, import_node_crypto4.randomBytes)(8).toString("hex");
   const bootedAt = now();
-  import_node_fs20.default.mkdirSync(dataDir, { recursive: true });
-  import_node_fs20.default.mkdirSync(workspaceRoot, { recursive: true });
+  import_node_fs22.default.mkdirSync(dataDir, { recursive: true });
+  import_node_fs22.default.mkdirSync(workspaceRoot, { recursive: true });
   const env = opts.env ?? process.env;
   const settings = new SettingsStore(dataDir, {
     ...opts.llmSeed?.baseUrl ?? env.LOOPSOAR_LIVE_BASE_URL ? { baseUrl: opts.llmSeed?.baseUrl ?? env.LOOPSOAR_LIVE_BASE_URL } : {},
@@ -26240,26 +27634,13 @@ function createMobileHost(opts = {}) {
     };
   };
   const runLog = new RunLogStore(dataDir);
-  const sessionIds = runLog.sessionIds();
-  const journals = sessionIds.map((sessionId) => ({
-    sessionId,
-    events: runLog.read(sessionId).events
-  }));
-  let loadedEvents = 0;
-  for (const journal of journals) loadedEvents += journal.events.length;
-  const capacity = opts.eventCapacity ?? Math.max(DEFAULT_EVENT_LOG_CAPACITY, loadedEvents + 512);
-  const kernel = new EngineKernel({ log: new EventLog({ capacity, now }), now });
-  const replay = journals.flatMap((journal) => journal.events.map((event) => ({ sessionId: journal.sessionId, event }))).sort((a, b) => a.event.seq - b.event.seq);
-  for (const { sessionId, event } of replay) {
-    kernel.log.append(event.type, sessionId, event.data, metaOf(event));
-  }
-  const recovery = recoverInterruptedRuns({ kernel, runLog, sessionIds });
-  const journalViews = /* @__PURE__ */ new Map();
-  for (const journal of journals) {
-    journalViews.set(journal.sessionId, projectSession(journal.events));
-  }
-  for (const sessionId of sessionIds) runLog.reconcile(sessionId, kernel.log.since(0, sessionId));
-  const detachRunLog = runLog.attach(kernel);
+  const boot = replayJournals({
+    runLog,
+    now,
+    defaultCapacity: DEFAULT_EVENT_LOG_CAPACITY,
+    ...opts.eventCapacity !== void 0 ? { eventCapacity: opts.eventCapacity } : {}
+  });
+  const { kernel, journalViews, recovery, sessionIds, detachRunLog } = boot;
   const platform = createNodePlatform();
   const registry = new ToolRegistry();
   const shellRegistry = opts.shellRegistry ?? createShellProfileRegistry({ baseEnv: { ...process.env } });
@@ -26270,6 +27651,34 @@ function createMobileHost(opts = {}) {
   registry.register(createOpsRunCodeTool({ engine: execEngine }));
   const memory = new HostMemory(dataDir);
   const skills = new SkillHost(dataDir, workspaceRoot);
+  const extensions = new MobileExtensionHost({
+    dir: import_node_path24.default.join(dataDir, "extensions"),
+    stateFile: import_node_path24.default.join(dataDir, "extensions-state.json"),
+    // 候选路径由 extensionHost 自己算（APK / 开发 / 仓库三种形态各不相同）。
+    workerScript: "auto",
+    registry,
+    onChange: () => broadcast({ type: "settings/updated" }),
+    onToolsChanged: () => {
+      try {
+        sandbox.syncKnownTools(registry.list().map((tool) => tool.name));
+      } catch {
+      }
+    }
+  });
+  const mcp = new McpHost({
+    configFile: import_node_path24.default.join(dataDir, "mcp-servers.json"),
+    registry,
+    onChange: () => broadcast({ type: "mcp/updated" }),
+    // 新工具必须同步进沙箱，否则会被判「未知工具名」直接拒绝。
+    onToolsChanged: () => {
+      try {
+        sandbox.syncKnownTools(registry.list().map((tool) => tool.name));
+      } catch {
+      }
+    },
+    roots: (sessionId) => [rootOf(sessionId)],
+    resolveCommand: resolveMcpCommand
+  });
   const soul = createSoulStore(dataDir);
   const sessionMeta = new SessionMetaStore(dataDir);
   const workspaces = new WorkspaceStore(workspaceRoot, dataDir);
@@ -26350,6 +27759,7 @@ function createMobileHost(opts = {}) {
       if (event.type === "turn/start") {
         const userText = event.data?.userText;
         if (typeof userText === "string") entry.user = userText;
+        if (typeof event.ts === "number") entry.ts = event.ts;
       } else if (event.type === "turn/end") {
         const finalText = event.data?.finalText;
         if (typeof finalText === "string" && finalText.length > 0) entry.assistant = finalText;
@@ -26361,7 +27771,7 @@ function createMobileHost(opts = {}) {
   function historyOf(sessionId) {
     const out = [];
     for (const entry of turnsOf(sessionId)) {
-      out.push({ role: "user", content: entry.user });
+      out.push({ role: "user", content: entry.user, ...entry.ts !== void 0 ? { ts: entry.ts } : {} });
       out.push({
         role: "assistant",
         content: entry.assistant !== void 0 ? entry.assistant : "\uFF08\u4E0A\u4E00\u8F6E\u88AB\u4E2D\u6B62\uFF0C\u6CA1\u6709\u751F\u6210\u56DE\u590D\uFF09"
@@ -26385,12 +27795,18 @@ function createMobileHost(opts = {}) {
   function contextWindowOf() {
     const current = settings.read();
     if (current.contextWindow) return current.contextWindow;
+    const active = (current.llm.providers ?? []).find((p) => p.id === current.llm.activeProviderId);
+    const declared = active?.models.find((m) => m.id === current.llm.model)?.contextWindow;
+    if (typeof declared === "number" && declared > 0) return declared;
     const inferred = inferModelCapabilities(current.llm.model, { baseUrl: current.llm.baseUrl });
     return inferred.contextWindow ?? 32e3;
   }
   function maxOutputOf() {
     const current = settings.read();
     if (current.maxOutputTokens) return current.maxOutputTokens;
+    const active = (current.llm.providers ?? []).find((p) => p.id === current.llm.activeProviderId);
+    const declaredOut = active?.models.find((m) => m.id === current.llm.model)?.maxOutputTokens;
+    if (typeof declaredOut === "number" && declaredOut > 0) return declaredOut;
     const inferred = inferModelCapabilities(current.llm.model, { baseUrl: current.llm.baseUrl });
     return inferred.maxOutput;
   }
@@ -26424,7 +27840,9 @@ function createMobileHost(opts = {}) {
     // 权限策略：设置页四档（read/write/terminal/network）；沙箱 L0–L5 仍在后面兜底。
     permissionPolicy: () => settings.read().permissions,
     getContextWindow: () => contextWindowOf(),
-    ...settings.read().compressRatio ? { getContextCompressRatio: () => settings.read().compressRatio ?? 0.75 } : {},
+    // 压缩阈值必须一直注入：不注入时 ChatService 用 0.75 兜底，看起来一样，
+    // 但用户改了设置却不生效（设置面板里明明有这一项）。现在直接读设置，缺省 0.75。
+    getContextCompressRatio: () => settings.read().compressRatio ?? 0.75,
     ...maxOutputOf() ? { getMaxOutputTokens: () => maxOutputOf() } : {},
     // 记忆召回 + 技能提示
     getMemoryFor: (text) => memory.promptFor(text),
@@ -26533,7 +27951,8 @@ function createMobileHost(opts = {}) {
       pairRequired: opts.token === void 0,
       paired,
       sessions: allSessionIds().length,
-      eventCapacity: capacity,
+      // 容量从内核日志读：重放阶段的容量计算已搬进 bootReplay，这里不该再存一份。
+      eventCapacity: kernel.log.capacityValue(),
       llm: llmInfo(),
       soul: {
         enabled: settings.read().soulEnabled,
@@ -26595,7 +28014,7 @@ function createMobileHost(opts = {}) {
       await handleApi(req, res, url, method);
       return;
     }
-    if (serveStatic(req, res, opts.staticDir ? import_node_path22.default.resolve(opts.staticDir) : void 0)) return;
+    if (serveStatic(req, res, opts.staticDir ? import_node_path24.default.resolve(opts.staticDir) : void 0)) return;
     sendJson(res, 404, { error: "\u672A\u627E\u5230\u8BE5\u8D44\u6E90" });
   }
   async function handleApi(req, res, url, method) {
@@ -26650,7 +28069,8 @@ function createMobileHost(opts = {}) {
       const turns = view ? turnsOf(sessionId).map((entry) => ({
         turn: entry.turn,
         user: entry.user,
-        assistant: entry.assistant ?? ""
+        assistant: entry.assistant ?? "",
+        ...entry.ts !== void 0 ? { ts: entry.ts } : {}
       })) : [];
       const response = view ? { ok: true, view, turns } : { ok: false, view: null, reason: "\u4F1A\u8BDD\u5C1A\u672A\u5728\u5185\u6838\u4E2D\u521B\u5EFA" };
       sendJson(res, 200, response);
@@ -26665,117 +28085,7 @@ function createMobileHost(opts = {}) {
       sendJson(res, 200, response);
       return;
     }
-    if (pathname === "/api/sessions") {
-      if (method !== "GET") {
-        sendJson(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
-        return;
-      }
-      const sessions = allSessionIds().map((sessionId) => summarizeSession(sessionId)).sort((a, b) => b.updatedAt - a.updatedAt);
-      const response = { sessions };
-      sendJson(res, 200, response);
-      return;
-    }
-    if (await handleModelProbeRoutes({
-      pathname,
-      method,
-      readBody: async () => await readJsonBody(req),
-      sendJson,
-      res
-    })) {
-      return;
-    }
-    if (pathname === "/api/workspaces") {
-      if (method !== "GET") {
-        sendJson(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
-        return;
-      }
-      const counts = /* @__PURE__ */ new Map();
-      for (const sessionId of allSessionIds()) {
-        const id = sessionMeta.get(sessionId).workspaceId ?? DEFAULT_WORKSPACE_ID2;
-        counts.set(id, (counts.get(id) ?? 0) + 1);
-      }
-      const response = {
-        workspaces: workspaces.list().map((item) => ({
-          ...item,
-          sessionCount: counts.get(item.id) ?? 0
-        }))
-      };
-      sendJson(res, 200, response);
-      return;
-    }
-    if (pathname === "/api/workspace/create") {
-      if (method !== "POST") {
-        sendJson(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
-        return;
-      }
-      const body = await readJsonBody(req);
-      const name = asString(body.name);
-      if (!name) {
-        sendJson(res, 400, { error: "\u7F3A\u5C11 name" });
-        return;
-      }
-      const created = workspaces.create(name);
-      sendJson(res, 200, { ok: true, workspace: { ...created, sessionCount: 0 } });
-      return;
-    }
-    if (pathname === "/api/workspace/add") {
-      if (method !== "POST") {
-        sendJson(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
-        return;
-      }
-      const body = await readJsonBody(req);
-      const target = asString(body.path);
-      if (!target) {
-        sendJson(res, 400, { error: "\u7F3A\u5C11 path" });
-        return;
-      }
-      try {
-        const added = workspaces.add(target);
-        sendJson(res, 200, { ok: true, workspace: { ...added, sessionCount: 0 } });
-      } catch (err) {
-        sendJson(res, 400, { error: err instanceof Error ? err.message : "\u767B\u8BB0\u5DE5\u4F5C\u533A\u5931\u8D25" });
-      }
-      return;
-    }
-    if (pathname === "/api/session/delete") {
-      if (method !== "POST") {
-        sendJson(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
-        return;
-      }
-      const body = await readJsonBody(req);
-      const sessionId = validSessionId(body.sessionId);
-      if (!sessionId) {
-        sendJson(res, 400, { error: "sessionId \u7F3A\u5931\u6216\u4E0D\u5408\u6CD5" });
-        return;
-      }
-      if (activeSessions.has(sessionId)) {
-        sendJson(res, 409, { error: "\u8BE5\u4F1A\u8BDD\u6B63\u5728\u751F\u6210\u56DE\u590D\uFF0C\u8BF7\u5148\u505C\u6B62" });
-        return;
-      }
-      sessionMeta.markDeleted(sessionId);
-      runLog.drop(sessionId);
-      todos.clear(sessionId);
-      broadcast({ type: "session/updated", sessionId });
-      sendJson(res, 200, { ok: true, sessionId });
-      return;
-    }
-    if (pathname === "/api/session/rename") {
-      if (method !== "POST") {
-        sendJson(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
-        return;
-      }
-      const body = await readJsonBody(req);
-      const sessionId = validSessionId(body.sessionId);
-      const title = typeof body.title === "string" ? body.title.trim().slice(0, 80) : "";
-      if (!sessionId) {
-        sendJson(res, 400, { error: "sessionId \u7F3A\u5931\u6216\u4E0D\u5408\u6CD5" });
-        return;
-      }
-      sessionMeta.patch(sessionId, { title, updatedAt: Date.now() });
-      broadcast({ type: "session/updated", sessionId });
-      sendJson(res, 200, { ok: true, sessionId, title });
-      return;
-    }
+    if (await dispatchMetaRoutes({ pathname, method, url, req, res })) return;
     if (pathname === "/api/chat/send") {
       if (method !== "POST") {
         sendJson(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
@@ -26936,66 +28246,20 @@ function createMobileHost(opts = {}) {
       sendJson(res, 200, response);
       return;
     }
-    if (pathname === "/api/skills") {
-      if (method !== "GET") {
-        sendJson(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
-        return;
-      }
-      const response = {
-        skills: skills.list().map((entry) => ({
-          name: entry.name,
-          description: entry.description,
-          source: entry.source,
-          path: entry.path
-        }))
-      };
-      sendJson(res, 200, response);
-      return;
-    }
-    if (pathname === "/api/skill") {
-      if (method !== "GET") {
-        sendJson(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
-        return;
-      }
-      const name = url.searchParams.get("name") ?? "";
-      const entry = skills.get(name);
-      if (!entry) {
-        sendJson(res, 404, { error: "\u6CA1\u6709\u8FD9\u4E2A\u6280\u80FD\uFF1A" + name });
-        return;
-      }
-      const response = { name: entry.name, content: entry.body };
-      sendJson(res, 200, response);
-      return;
-    }
-    if (pathname === "/api/memory") {
-      if (method === "GET") {
-        const query = url.searchParams.get("query") ?? void 0;
-        const limit = Number(url.searchParams.get("limit") ?? 50);
-        const response = {
-          items: memory.list(query, Number.isFinite(limit) ? Math.min(200, Math.max(1, limit)) : 50)
-        };
-        sendJson(res, 200, response);
-        return;
-      }
-      if (method === "POST") {
-        const body = await readJsonBody(req);
-        const text = typeof body.text === "string" ? body.text.trim() : "";
-        if (text.length === 0) {
-          sendJson(res, 400, { error: "\u7F3A\u5C11 text" });
-          return;
-        }
-        const tags = Array.isArray(body.tags) ? body.tags.filter((tag) => typeof tag === "string") : [];
-        const added = memory.add(text, { tags, source: "user" });
-        memory.flush();
-        sendJson(res, 200, { ok: true, added: added.length });
-        return;
-      }
-      if (method === "DELETE") {
-        const id = url.searchParams.get("id") ?? "";
-        sendJson(res, 200, { ok: memory.remove(id), id });
-        return;
-      }
-      sendJson(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+    if (await handleContentRoutes({
+      pathname,
+      method,
+      url,
+      req,
+      res,
+      readBody: async () => await readJsonBody(req),
+      sendJson,
+      memory,
+      skills,
+      // 每次重新读盘：规则文件是用户手改的，缓存会让人以为「改了没生效」。
+      loadRules: () => loadRules(workspaceRoot),
+      extensions
+    })) {
       return;
     }
     if (pathname === "/api/fs/list") {
@@ -27004,31 +28268,31 @@ function createMobileHost(opts = {}) {
         return;
       }
       const relative = url.searchParams.get("path") ?? "";
-      const target = import_node_path22.default.resolve(workspaceRoot, relative);
-      if (target !== workspaceRoot && !target.startsWith(workspaceRoot + import_node_path22.default.sep)) {
+      const target = import_node_path24.default.resolve(workspaceRoot, relative);
+      if (target !== workspaceRoot && !target.startsWith(workspaceRoot + import_node_path24.default.sep)) {
         sendJson(res, 400, { error: "\u8DEF\u5F84\u8D8A\u754C\uFF1A\u53EA\u80FD\u6D4F\u89C8\u5DE5\u4F5C\u533A" });
         return;
       }
       try {
-        const entries = import_node_fs20.default.readdirSync(target, { withFileTypes: true }).map((entry) => {
-          const full = import_node_path22.default.join(target, entry.name);
+        const entries = import_node_fs22.default.readdirSync(target, { withFileTypes: true }).map((entry) => {
+          const full = import_node_path24.default.join(target, entry.name);
           let size = 0;
           let modified = 0;
           try {
-            const stat2 = import_node_fs20.default.statSync(full);
+            const stat2 = import_node_fs22.default.statSync(full);
             size = stat2.size;
             modified = stat2.mtimeMs;
           } catch {
           }
           return {
             name: entry.name,
-            path: import_node_path22.default.relative(workspaceRoot, full).split(import_node_path22.default.sep).join("/"),
+            path: import_node_path24.default.relative(workspaceRoot, full).split(import_node_path24.default.sep).join("/"),
             kind: entry.isDirectory() ? "dir" : "file",
             size,
             modified
           };
         }).sort((a, b) => a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "dir" ? -1 : 1);
-        const response = { path: import_node_path22.default.relative(workspaceRoot, target).split(import_node_path22.default.sep).join("/"), entries };
+        const response = { path: import_node_path24.default.relative(workspaceRoot, target).split(import_node_path24.default.sep).join("/"), entries };
         sendJson(res, 200, response);
       } catch (err) {
         sendJson(res, 400, { error: "\u5217\u76EE\u5F55\u5931\u8D25\uFF1A" + (err instanceof Error ? err.message : String(err)) });
@@ -27041,19 +28305,19 @@ function createMobileHost(opts = {}) {
         return;
       }
       const relative = url.searchParams.get("path") ?? "";
-      const target = import_node_path22.default.resolve(workspaceRoot, relative);
-      if (target !== workspaceRoot && !target.startsWith(workspaceRoot + import_node_path22.default.sep)) {
+      const target = import_node_path24.default.resolve(workspaceRoot, relative);
+      if (target !== workspaceRoot && !target.startsWith(workspaceRoot + import_node_path24.default.sep)) {
         sendJson(res, 400, { error: "\u8DEF\u5F84\u8D8A\u754C\uFF1A\u53EA\u80FD\u6D4F\u89C8\u5DE5\u4F5C\u533A" });
         return;
       }
       try {
-        const stat2 = import_node_fs20.default.statSync(target);
+        const stat2 = import_node_fs22.default.statSync(target);
         if (stat2.isDirectory()) {
           sendJson(res, 400, { error: "\u8FD9\u662F\u76EE\u5F55\uFF0C\u4E0D\u662F\u6587\u4EF6" });
           return;
         }
         const limit = 256 * 1024;
-        const buffer = import_node_fs20.default.readFileSync(target);
+        const buffer = import_node_fs22.default.readFileSync(target);
         const slice = buffer.subarray(0, limit);
         if (slice.includes(0)) {
           sendJson(res, 200, { error: "\u4E8C\u8FDB\u5236\u6587\u4EF6\uFF0C\u6682\u4E0D\u652F\u6301\u9884\u89C8", path: relative });
@@ -27090,6 +28354,31 @@ function createMobileHost(opts = {}) {
       return;
     }
     sendJson(res, 404, { error: "\u672A\u627E\u5230\u8BE5\u63A5\u53E3" });
+  }
+  async function dispatchMetaRoutes(input) {
+    const readBody = async () => await readJsonBody(input.req);
+    if (await handleMcpRoutes({ pathname: input.pathname, method: input.method, url: input.url, readBody, sendJson, res: input.res, mcp })) return true;
+    return handleSessionRoutes({
+      pathname: input.pathname,
+      method: input.method,
+      readBody,
+      sendJson,
+      res: input.res,
+      allSessionIds,
+      summarizeSession,
+      validSessionId,
+      isActive: (sessionId) => activeSessions.has(sessionId),
+      deleteSession: (sessionId) => {
+        sessionMeta.markDeleted(sessionId);
+        runLog.drop(sessionId);
+        todos.clear(sessionId);
+      },
+      renameSession: (sessionId, title) => sessionMeta.patch(sessionId, { title, updatedAt: Date.now() }),
+      listWorkspaces: () => workspaces.list(),
+      createWorkspace: (name) => workspaces.create(name),
+      addWorkspace: (dir) => workspaces.add(dir),
+      broadcast
+    });
   }
   const wsServer = new import_websocket_server.default({ noServer: true, maxPayload: 8 * 1024 * 1024 });
   installKernelUpgrade(
@@ -27231,6 +28520,8 @@ function createMobileHost(opts = {}) {
     chat,
     runLog,
     terminalBackend,
+    mcp,
+    extensions,
     terminalManager,
     languageRegistry,
     registry,
@@ -27259,6 +28550,7 @@ function createMobileHost(opts = {}) {
           reject(new Error("\u76D1\u542C\u6210\u529F\u4F46\u62FF\u4E0D\u5230\u5730\u5740"));
           return;
         }
+        void extensions.startEnabled().catch(() => null);
         resolve(address);
       };
       httpServer.once("error", onError);
@@ -27266,6 +28558,7 @@ function createMobileHost(opts = {}) {
       httpServer.listen(port, bindHost);
     }),
     close: async () => {
+      extensions.stopAll();
       detachRunLog();
       memory.flush();
       askBus.dispose();

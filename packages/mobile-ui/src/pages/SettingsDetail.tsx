@@ -11,6 +11,14 @@
  */
 import { useCallback, useState } from "react";
 import type { ToolsApi } from "../api/toolsApi.js";
+import type { McpApi } from "../api/mcpApi.js";
+import type { MemoryApi } from "../api/memoryApi.js";
+import type { ContentApi } from "../api/contentApi.js";
+import { McpPage } from "./McpPage.js";
+import { MemoryPage } from "./MemoryPage.js";
+import { SkillsPage } from "./SkillsPage.js";
+import { RulesPage } from "./RulesPage.js";
+import { ExtensionsPage } from "./ExtensionsPage.js";
 import type { WorkspaceSummary } from "../api/workspacesApi.js";
 import { PERMISSION_KEYS } from "../api/settingsApi.js";
 import type { HealthInfo, PermissionDecision, PermissionKey, ToolInfo } from "../api/types.js";
@@ -56,6 +64,14 @@ export interface SettingsDetailProps {
   browserPrefs: BrowserPrefs;
   /** 原生壳动作（关于页的运维入口）；null = 浏览器里预览。 */
   native?: NativeActions | null;
+  /** MCP 管理（mcp 分区用）。 */
+  mcpApi: McpApi;
+  /** 记忆管理（memory 分区用）。 */
+  memoryApi: MemoryApi;
+  /** 技能 / 规则 / 扩展（skills、rules、extensions 分区用）。 */
+  contentApi: ContentApi;
+  /** 顶部轻提示（保存/连接成功等）。 */
+  onNotice?: (text: string) => void;
 }
 
 export interface NativeActions {
@@ -214,7 +230,14 @@ export function SettingsDetail(props: SettingsDetailProps) {
               onChange={(event) => settings.update({ compressRatio: event.target.value })}
             />
           </label>
-          <div className="settings-muted">估算上下文超过窗口的该比例时压缩历史，调低更省 token、更早压缩。</div>
+          <div className="settings-muted">
+            估算上下文超过窗口的该比例时压缩历史；调低更省 token、更早压缩。
+            留空则用默认 0.75。模型自带上限（拉列表时从上游读到的）优先于「自动推断」。
+          </div>
+          <div className="settings-muted">
+            每轮固定开销来自三处：记忆召回（最多 5 条、单条 200 字）、技能提示（只给名字与一句话）、
+            以及工具清单。前两者已按"够用即可"压过；工具清单在会话里只在用到时才展开。
+          </div>
         </section>
 
         <section className="settings-section">
@@ -323,6 +346,27 @@ export function SettingsDetail(props: SettingsDetailProps) {
         </section>
       </div>
     );
+  }
+
+  if (section === "memory") {
+    return <MemoryPage api={props.memoryApi} onNotice={props.onNotice} />;
+  }
+
+  if (section === "skills") {
+    return <SkillsPage api={props.contentApi} />;
+  }
+
+  if (section === "rules") {
+    return <RulesPage api={props.contentApi} />;
+  }
+
+  if (section === "extensions") {
+    return <ExtensionsPage api={props.contentApi} onNotice={props.onNotice} />;
+  }
+
+  if (section === "mcp") {
+    // MCP 有自己的页面（增删/连接/看 stderr），这里只做转发。
+    return <McpPage api={props.mcpApi} onNotice={props.onNotice ?? (() => {})} />;
   }
 
   if (section === "workspace") {

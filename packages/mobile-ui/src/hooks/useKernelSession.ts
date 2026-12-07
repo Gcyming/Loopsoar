@@ -60,7 +60,7 @@ export interface KernelSessionHandle {
 interface ProjectionLoad {
   view: import("loopsoar-ui/kernelStreamState").KernelProjectionSource | null;
   /** 逐轮历史（宿主 v2 的 /api/view.turns）；旧宿主没有。 */
-  turns?: { turn: number; user: string; assistant: string }[];
+  turns?: { turn: number; user: string; assistant: string; ts?: number }[];
   reason?: string;
 }
 

@@ -56,6 +56,11 @@ import { AskBus } from "./askBus.js";
 import { browseFetch, browseHeaders, extractHtmlText, extractHtmlTitle, searchUrlFor } from "./browseProxy.js";
 import { handleBrowseRoutes } from "./browseRoutes.js";
 import { handleModelProbeRoutes } from "./modelProbeRoutes.js";
+import { handleMcpRoutes } from "./mcpRoutes.js";
+import { handleSessionRoutes } from "./sessionRoutes.js";
+import { handleContentRoutes } from "./contentRoutes.js";
+import { MobileExtensionHost } from "./extensionHost.js";
+import { McpHost, resolveMcpCommand } from "./mcpHost.js";
 import { installKernelUpgrade } from "./kernelSocket.js";
 import { HostAuth } from "./auth.js";
 import { describeMobileLlm, mobileLlmInfo } from "./llm.js";
@@ -95,7 +100,8 @@ import {
   type WsKernelClientMessage,
   type WsKernelServerMessage,
 } from "./protocol.js";
-import { recoverInterruptedRuns, type RunRecoverySummary } from "./recovery.js";
+import { type RunRecoverySummary } from "./recovery.js";
+import { replayJournals } from "./bootReplay.js";
 import { RunLogStore } from "./runLog.js";
 import { guardToolCall, loadRules, type RuleSet } from "./rules.js";
 import { sanitizeSessionId } from "./sessionId.js";
@@ -172,6 +178,10 @@ export interface MobileHost {
   auth: HostAuth;
   settings: SettingsStore;
   memory: HostMemory;
+  /** MCP 客户端宿主（stdio / http）。 */
+  mcp: import("./mcpHost.js").McpHost;
+  /** 本地扩展宿主（worker 子进程）。 */
+  extensions: import("./extensionHost.js").MobileExtensionHost;
   instanceId: string;
   bootedAt: number;
   llmInfo: MobileLlmInfo;
@@ -325,41 +335,16 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     };
   };
 
-  // 运行日志先读盘：重放前必须知道历史事件总量，才能把 EventLog 容量放宽到不裁历史
   const runLog = new RunLogStore(dataDir);
-  const sessionIds = runLog.sessionIds();
-  const journals: LoadedJournal[] = sessionIds.map((sessionId) => ({
-    sessionId,
-    events: runLog.read(sessionId).events,
-  }));
-  let loadedEvents = 0;
-  for (const journal of journals) loadedEvents += journal.events.length;
-  const capacity = opts.eventCapacity ?? Math.max(DEFAULT_EVENT_LOG_CAPACITY, loadedEvents + 512);
-  const kernel = new EngineKernel({ log: new EventLog({ capacity, now }), now });
 
-  // ① 重放：所有会话事件按全局 seq 合并后写入内存日志。
-  //    seq 是全进程单调的，按升序重放能把原 seq 原样复现（journal 无缺口时），
-  //    随后的恢复事件与实时事件因此能无缝续写回磁盘。
-  const replay = journals
-    .flatMap((journal) => journal.events.map((event) => ({ sessionId: journal.sessionId, event })))
-    .sort((a, b) => a.event.seq - b.event.seq);
-  for (const { sessionId, event } of replay) {
-    kernel.log.append(event.type as KernelEventType, sessionId, event.data, metaOf(event));
-  }
-
-  // ② 恢复：半轮会话补 tool/result(unknown) + turn/end(aborted)（机制与桌面壳同源）
-  const recovery = recoverInterruptedRuns({ kernel, runLog, sessionIds });
-
-  // ③ 只读投影（启动快照）：/api/view 的读盘投影失败时兜底。
-  const journalViews = new Map<string, KernelProjection>();
-  for (const journal of journals) {
-    journalViews.set(journal.sessionId, projectSession(journal.events));
-  }
-
-  // ④ 对齐磁盘（重放/恢复后内存里可能多出事件）；⑤ 开始增量落盘
-  for (const sessionId of sessionIds) runLog.reconcile(sessionId, kernel.log.since(0, sessionId));
-  const detachRunLog = runLog.attach(kernel);
-
+  // 启动重放与恢复（见 bootReplay.ts）：读 journal → 按 seq 重放 → 补半轮 → 建投影 → 开始落盘。
+  const boot = replayJournals({
+    runLog,
+    now,
+    defaultCapacity: DEFAULT_EVENT_LOG_CAPACITY,
+    ...(opts.eventCapacity !== undefined ? { eventCapacity: opts.eventCapacity } : {}),
+  });
+  const { kernel, journalViews, recovery, sessionIds, detachRunLog } = boot;
   // 平台/工具/沙箱：与桌面壳层同一套装配，只是不注册浏览器工具（移动端没有 browser 域）
   const platform = createNodePlatform();
   const registry = new ToolRegistry();
@@ -373,6 +358,43 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
 
   const memory = new HostMemory(dataDir);
   const skills = new SkillHost(dataDir, workspaceRoot);
+  /**
+   * 扩展宿主：与桌面**同一份 worker**（extensionWorker.mjs）与同一套协议，
+   * 但裁掉了市场/信任/签名与贡献点——手机上没有安装渠道，也没有消费命令/主题的 UI。
+   * 保留主线：扩展注册的工具走与本地工具完全相同的权限链。
+   */
+  const extensions = new MobileExtensionHost({
+    dir: path.join(dataDir, "extensions"),
+    stateFile: path.join(dataDir, "extensions-state.json"),
+    // 候选路径由 extensionHost 自己算（APK / 开发 / 仓库三种形态各不相同）。
+    workerScript: "auto",
+    registry,
+    onChange: () => broadcast({ type: "settings/updated" }),
+    onToolsChanged: () => {
+      try {
+        sandbox.syncKnownTools(registry.list().map((tool) => tool.name));
+      } catch {
+        // 沙箱同步失败不阻断
+      }
+    },
+  });
+
+  // MCP 客户端宿主：与桌面同一套 core 编解码，传输层按手机实际情况裁过（见 mcpHost.ts）。
+  const mcp = new McpHost({
+    configFile: path.join(dataDir, "mcp-servers.json"),
+    registry,
+    onChange: () => broadcast({ type: "mcp/updated" }),
+    // 新工具必须同步进沙箱，否则会被判「未知工具名」直接拒绝。
+    onToolsChanged: () => {
+      try {
+        sandbox.syncKnownTools(registry.list().map((tool) => tool.name));
+      } catch {
+        // 沙箱同步失败不阻断
+      }
+    },
+    roots: (sessionId?: string) => [rootOf(sessionId)],
+    resolveCommand: resolveMcpCommand,
+  });
   const soul = createSoulStore(dataDir);
   const sessionMeta = new SessionMetaStore(dataDir);
   // 工作区（"项目"）：会话按它分组，工具执行根也跟随它。
@@ -478,15 +500,18 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
    * 另外（P2-5.6）：用户发了一句就按停止时，assistant 缺失——旧实现把这一轮两头一起丢掉，
    * 下一轮模型看不到用户说过什么。现在保留用户文本，用占位符说明上一轮被中止。
    */
-  function turnsOf(sessionId: string): { turn: number; user?: string; assistant?: string }[] {
+  function turnsOf(sessionId: string): { turn: number; user?: string; assistant?: string; ts?: number }[] {
     const { events } = runLog.read(sessionId);
-    const turns = new Map<number, { user?: string; assistant?: string }>();
+    const turns = new Map<number, { user?: string; assistant?: string; ts?: number }>();
     for (const event of events) {
       const turn = event.turn ?? 0;
       const entry = turns.get(turn) ?? {};
       if (event.type === "turn/start") {
         const userText = (event.data as { userText?: unknown } | null)?.userText;
         if (typeof userText === "string") entry.user = userText;
+        // 该轮用户消息的墙钟时间：模型侧靠它判断消息新旧（messageTime 的输入），
+        // 界面侧用它显示时间戳。取 turn/start 的 ts —— 就是用户按下发送的时刻。
+        if (typeof event.ts === "number") entry.ts = event.ts;
       } else if (event.type === "turn/end") {
         const finalText = (event.data as { finalText?: unknown } | null)?.finalText;
         if (typeof finalText === "string" && finalText.length > 0) entry.assistant = finalText;
@@ -499,10 +524,12 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
       .filter((entry) => entry.user !== undefined);
   }
 
-  function historyOf(sessionId: string): { role: "user" | "assistant"; content: string }[] {
-    const out: { role: "user" | "assistant"; content: string }[] = [];
+  function historyOf(sessionId: string): { role: "user" | "assistant"; content: string; ts?: number }[] {
+    const out: { role: "user" | "assistant"; content: string; ts?: number }[] = [];
     for (const entry of turnsOf(sessionId)) {
-      out.push({ role: "user", content: entry.user! });
+      // ts 必须给：ChatService 用 withWallClockPrefix 给每条历史加 [YYYY-MM-DD HH:mm]。
+      // 没有 ts 就不加前缀，模型会把旧消息当新消息处理（"你刚才说"的指代全乱）。
+      out.push({ role: "user", content: entry.user!, ...(entry.ts !== undefined ? { ts: entry.ts } : {}) });
       out.push({
         role: "assistant",
         content: entry.assistant !== undefined ? entry.assistant : "（上一轮被中止，没有生成回复）",
@@ -534,6 +561,11 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   function contextWindowOf(): number {
     const current = settings.read();
     if (current.contextWindow) return current.contextWindow;
+    // 供应商模型自己声明的窗口优先于名字推断：拉列表时已经从上游带回来了。
+    // 用它能避免「4M 上下文的模型被按 128k 压缩」这种浪费。
+    const active = (current.llm.providers ?? []).find((p) => p.id === current.llm.activeProviderId);
+    const declared = active?.models.find((m) => m.id === current.llm.model)?.contextWindow;
+    if (typeof declared === "number" && declared > 0) return declared;
     const inferred = inferModelCapabilities(current.llm.model, { baseUrl: current.llm.baseUrl });
     return inferred.contextWindow ?? 32_000;
   }
@@ -541,6 +573,9 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   function maxOutputOf(): number | undefined {
     const current = settings.read();
     if (current.maxOutputTokens) return current.maxOutputTokens;
+    const active = (current.llm.providers ?? []).find((p) => p.id === current.llm.activeProviderId);
+    const declaredOut = active?.models.find((m) => m.id === current.llm.model)?.maxOutputTokens;
+    if (typeof declaredOut === "number" && declaredOut > 0) return declaredOut;
     const inferred = inferModelCapabilities(current.llm.model, { baseUrl: current.llm.baseUrl });
     return inferred.maxOutput;
   }
@@ -575,7 +610,9 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     // 权限策略：设置页四档（read/write/terminal/network）；沙箱 L0–L5 仍在后面兜底。
     permissionPolicy: () => settings.read().permissions,
     getContextWindow: () => contextWindowOf(),
-    ...(settings.read().compressRatio ? { getContextCompressRatio: () => settings.read().compressRatio ?? 0.75 } : {}),
+    // 压缩阈值必须一直注入：不注入时 ChatService 用 0.75 兜底，看起来一样，
+    // 但用户改了设置却不生效（设置面板里明明有这一项）。现在直接读设置，缺省 0.75。
+    getContextCompressRatio: () => settings.read().compressRatio ?? 0.75,
     ...(maxOutputOf() ? { getMaxOutputTokens: () => maxOutputOf() } : {}),
     // 记忆召回 + 技能提示
     getMemoryFor: (text) => memory.promptFor(text),
@@ -705,7 +742,8 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
       pairRequired: opts.token === undefined,
       paired,
       sessions: allSessionIds().length,
-      eventCapacity: capacity,
+      // 容量从内核日志读：重放阶段的容量计算已搬进 bootReplay，这里不该再存一份。
+      eventCapacity: kernel.log.capacityValue(),
       llm: llmInfo(),
       soul: {
         enabled: settings.read().soulEnabled,
@@ -849,6 +887,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
             turn: entry.turn,
             user: entry.user!,
             assistant: entry.assistant ?? "",
+            ...(entry.ts !== undefined ? { ts: entry.ts } : {}),
           }))
         : [];
       const response: ViewResponse = view
@@ -868,134 +907,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
       return;
     }
 
-    if (pathname === "/api/sessions") {
-      if (method !== "GET") {
-        sendJson(res, 405, { error: "方法不允许" });
-        return;
-      }
-      const sessions = allSessionIds()
-        .map((sessionId) => summarizeSession(sessionId))
-        .sort((a, b) => b.updatedAt - a.updatedAt);
-      const response: SessionsResponse = { sessions };
-      sendJson(res, 200, response);
-      return;
-    }
-
-    // 模型探测的两条路由（拉列表 / 看请求头）在 modelProbeRoutes.ts：
-    // 它们共享"用表单草稿打一次上游"的语义，放在总表里只会把两边都搅浑。
-    if (
-      await handleModelProbeRoutes({
-        pathname,
-        method,
-        readBody: async () => (await readJsonBody(req)) as Record<string, unknown>,
-        sendJson,
-        res,
-      })
-    ) {
-      return;
-    }
-
-    if (pathname === "/api/workspaces") {
-      if (method !== "GET") {
-        sendJson(res, 405, { error: "方法不允许" });
-        return;
-      }
-      // 会话数在这里现算：工作区列表是「分组视图」的一部分，
-      // 让前端再做一次 join 只会多一个可能不同步的数据源。
-      const counts = new Map<string, number>();
-      for (const sessionId of allSessionIds()) {
-        const id = sessionMeta.get(sessionId).workspaceId ?? DEFAULT_WORKSPACE_ID;
-        counts.set(id, (counts.get(id) ?? 0) + 1);
-      }
-      const response: WorkspacesResponse = {
-        workspaces: workspaces.list().map((item) => ({
-          ...item,
-          sessionCount: counts.get(item.id) ?? 0,
-        })),
-      };
-      sendJson(res, 200, response);
-      return;
-    }
-
-    if (pathname === "/api/workspace/create") {
-      if (method !== "POST") {
-        sendJson(res, 405, { error: "方法不允许" });
-        return;
-      }
-      const body = (await readJsonBody(req)) as { name?: unknown };
-      const name = asString(body.name);
-      if (!name) {
-        sendJson(res, 400, { error: "缺少 name" });
-        return;
-      }
-      const created = workspaces.create(name);
-      sendJson(res, 200, { ok: true, workspace: { ...created, sessionCount: 0 } });
-      return;
-    }
-
-    // 与 /api/workspace/create 的分工：create 是「按名字在根下新建目录」，
-    // add 是「把用户已经在系统文件管理器里选好的目录挂进来」（id 是相对根的路径）。
-    if (pathname === "/api/workspace/add") {
-      if (method !== "POST") {
-        sendJson(res, 405, { error: "方法不允许" });
-        return;
-      }
-      const body = (await readJsonBody(req)) as { path?: unknown };
-      const target = asString(body.path);
-      if (!target) {
-        sendJson(res, 400, { error: "缺少 path" });
-        return;
-      }
-      try {
-        const added = workspaces.add(target);
-        sendJson(res, 200, { ok: true, workspace: { ...added, sessionCount: 0 } });
-      } catch (err) {
-        // 目录不存在/越界/不是目录都在 add 里判过，这里统一回 400 让前端能显示原因。
-        sendJson(res, 400, { error: err instanceof Error ? err.message : "登记工作区失败" });
-      }
-      return;
-    }
-
-    if (pathname === "/api/session/delete") {
-      if (method !== "POST") {
-        sendJson(res, 405, { error: "方法不允许" });
-        return;
-      }
-      const body = (await readJsonBody(req)) as { sessionId?: unknown };
-      const sessionId = validSessionId(body.sessionId);
-      if (!sessionId) {
-        sendJson(res, 400, { error: "sessionId 缺失或不合法" });
-        return;
-      }
-      if (activeSessions.has(sessionId)) {
-        sendJson(res, 409, { error: "该会话正在生成回复，请先停止" });
-        return;
-      }
-      sessionMeta.markDeleted(sessionId);
-      runLog.drop(sessionId);
-      todos.clear(sessionId);
-      broadcast({ type: "session/updated", sessionId });
-      sendJson(res, 200, { ok: true, sessionId });
-      return;
-    }
-
-    if (pathname === "/api/session/rename") {
-      if (method !== "POST") {
-        sendJson(res, 405, { error: "方法不允许" });
-        return;
-      }
-      const body = (await readJsonBody(req)) as { sessionId?: unknown; title?: unknown };
-      const sessionId = validSessionId(body.sessionId);
-      const title = typeof body.title === "string" ? body.title.trim().slice(0, 80) : "";
-      if (!sessionId) {
-        sendJson(res, 400, { error: "sessionId 缺失或不合法" });
-        return;
-      }
-      sessionMeta.patch(sessionId, { title, updatedAt: Date.now() });
-      broadcast({ type: "session/updated", sessionId });
-      sendJson(res, 200, { ok: true, sessionId, title });
-      return;
-    }
+    if (await dispatchMetaRoutes({ pathname, method, url, req, res })) return;
 
     if (pathname === "/api/chat/send") {
       if (method !== "POST") {
@@ -1189,71 +1101,25 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
       return;
     }
 
-    if (pathname === "/api/skills") {
-      if (method !== "GET") {
-        sendJson(res, 405, { error: "方法不允许" });
-        return;
-      }
-      const response: SkillsResponse = {
-        skills: skills.list().map((entry) => ({
-          name: entry.name,
-          description: entry.description,
-          source: entry.source,
-          path: entry.path,
-        })),
-      };
-      sendJson(res, 200, response);
+    // 技能 / 记忆 / 规则 / 扩展：内容类路由统一在 contentRoutes.ts。
+    if (
+      await handleContentRoutes({
+        pathname,
+        method,
+        url,
+        req,
+        res,
+        readBody: async () => (await readJsonBody(req)) as Record<string, unknown>,
+        sendJson,
+        memory,
+        skills,
+        // 每次重新读盘：规则文件是用户手改的，缓存会让人以为「改了没生效」。
+        loadRules: () => loadRules(workspaceRoot),
+        extensions,
+      })
+    ) {
       return;
     }
-
-    if (pathname === "/api/skill") {
-      if (method !== "GET") {
-        sendJson(res, 405, { error: "方法不允许" });
-        return;
-      }
-      const name = url.searchParams.get("name") ?? "";
-      const entry = skills.get(name);
-      if (!entry) {
-        sendJson(res, 404, { error: "没有这个技能：" + name });
-        return;
-      }
-      const response: SkillResponse = { name: entry.name, content: entry.body };
-      sendJson(res, 200, response);
-      return;
-    }
-
-    if (pathname === "/api/memory") {
-      if (method === "GET") {
-        const query = url.searchParams.get("query") ?? undefined;
-        const limit = Number(url.searchParams.get("limit") ?? 50);
-        const response: MemoryListResponse = {
-          items: memory.list(query, Number.isFinite(limit) ? Math.min(200, Math.max(1, limit)) : 50),
-        };
-        sendJson(res, 200, response);
-        return;
-      }
-      if (method === "POST") {
-        const body = (await readJsonBody(req)) as { text?: unknown; tags?: unknown };
-        const text = typeof body.text === "string" ? body.text.trim() : "";
-        if (text.length === 0) {
-          sendJson(res, 400, { error: "缺少 text" });
-          return;
-        }
-        const tags = Array.isArray(body.tags) ? body.tags.filter((tag): tag is string => typeof tag === "string") : [];
-        const added = memory.add(text, { tags, source: "user" });
-        memory.flush();
-        sendJson(res, 200, { ok: true, added: added.length });
-        return;
-      }
-      if (method === "DELETE") {
-        const id = url.searchParams.get("id") ?? "";
-        sendJson(res, 200, { ok: memory.remove(id), id });
-        return;
-      }
-      sendJson(res, 405, { error: "方法不允许" });
-      return;
-    }
-
     if (pathname === "/api/fs/list") {
       if (method !== "GET") {
         sendJson(res, 405, { error: "方法不允许" });
@@ -1358,6 +1224,33 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     }
 
     sendJson(res, 404, { error: "未找到该接口" });
+  }
+
+  /** 会话/工作区/MCP 三组"元数据"路由的统一入口（实现见 sessionRoutes.ts 与 mcpRoutes.ts）。 */
+  async function dispatchMetaRoutes(input: { pathname: string; method: string; url: URL; req: IncomingMessage; res: ServerResponse }): Promise<boolean> {
+    const readBody = async (): Promise<Record<string, unknown>> => (await readJsonBody(input.req)) as Record<string, unknown>;
+    if (await handleMcpRoutes({ pathname: input.pathname, method: input.method, url: input.url, readBody, sendJson, res: input.res, mcp })) return true;
+    return handleSessionRoutes({
+      pathname: input.pathname,
+      method: input.method,
+      readBody,
+      sendJson,
+      res: input.res,
+      allSessionIds,
+      summarizeSession,
+      validSessionId,
+      isActive: (sessionId: string) => activeSessions.has(sessionId),
+      deleteSession: (sessionId: string) => {
+        sessionMeta.markDeleted(sessionId);
+        runLog.drop(sessionId);
+        todos.clear(sessionId);
+      },
+      renameSession: (sessionId: string, title: string) => sessionMeta.patch(sessionId, { title, updatedAt: Date.now() }),
+      listWorkspaces: () => workspaces.list(),
+      createWorkspace: (name: string) => workspaces.create(name),
+      addWorkspace: (dir: string) => workspaces.add(dir),
+      broadcast,
+    });
   }
 
   /* ────────────────────────── WebSocket ────────────────────────── */
@@ -1515,6 +1408,8 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     chat,
     runLog,
     terminalBackend,
+    mcp,
+    extensions,
     terminalManager,
     languageRegistry,
     registry,
@@ -1544,6 +1439,8 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
             reject(new Error("监听成功但拿不到地址"));
             return;
           }
+          // 扩展延后启动：listen 已经成功，用户能看到界面了；worker 起得慢也不影响首屏。
+          void extensions.startEnabled().catch(() => null);
           resolve(address);
         };
         httpServer.once("error", onError);
@@ -1551,6 +1448,8 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
         httpServer.listen(port, bindHost);
       }),
     close: async () => {
+      // 扩展是子进程：不显式停会留下孤儿 worker（Android 上尤其致命，进程不会被回收）。
+      extensions.stopAll();
       detachRunLog();
       memory.flush();
       askBus.dispose();

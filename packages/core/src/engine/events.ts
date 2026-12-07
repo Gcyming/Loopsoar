@@ -222,6 +222,11 @@ export class EventLog {
     };
   }
 
+  /** 当前容量（环形缓冲上限）；供 /api/health 报告，不参与裁切决策。 */
+  capacityValue(): number {
+    return this.capacity;
+  }
+
   /** 当前保留窗口的第一条 seq（0 = 还没有任何事件）。 */
   retainedFrom(): number {
     return this.events[0]?.seq ?? 0;

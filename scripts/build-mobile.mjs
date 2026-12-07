@@ -74,4 +74,12 @@ if (fs.existsSync(demoSource)) {
   );
 }
 
+// 5) 扩展 worker：与桌面**同一个文件**（协议在 core/extensionWorker.ts 里唯一）。
+//    手机上扩展同样跑在独立子进程里：crash/死循环不会拖垮宿主。
+const workerSource = path.join(root, "packages", "shell", "src", "main", "extensionWorker.mjs");
+if (fs.existsSync(workerSource)) {
+  fs.copyFileSync(workerSource, path.join(outDir, "extensionWorker.mjs"));
+  console.log("扩展 worker: " + path.join(outDir, "extensionWorker.mjs"));
+}
+
 console.log("完成：" + outDir);

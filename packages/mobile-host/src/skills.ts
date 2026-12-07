@@ -85,9 +85,15 @@ export class SkillHost {
       .sort((a, b) => b.score - a.score)
       .slice(0, 2);
     if (hits.length === 0) return "";
+    // 每条技能只给"名字 + 一句话"，正文靠 skill_read 按需取。
+    // 之前直接把 body 前 600 字塞进来，两条技能就是 1200 字——每轮都付这份钱，
+    // 而用户九成时间只用到其中一条。
     return [
-      "【可用技能】以下做法与用户请求相关，按其中的步骤执行；需要完整内容时调用 skill_read：",
-      ...hits.map(({ entry }) => `— ${entry.name} —\n${entry.description || entry.body.slice(0, 600)}`),
-    ].join("\n\n");
+      "【可用技能】以下做法与本轮相关；需要完整步骤时调用 skill_read 取正文：",
+      ...hits.map(({ entry }) => {
+        const desc = (entry.description || entry.body.replace(/\s+/g, " ")).trim();
+        return `— ${entry.name} — ${desc.length > 90 ? desc.slice(0, 90) + "…" : desc}`;
+      }),
+    ].join("\n");
   }
 }

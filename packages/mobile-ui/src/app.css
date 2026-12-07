@@ -4608,3 +4608,182 @@ html, body, #root {
 /* 思考区同样渲染 markdown，但字号小一档、颜色弱一档 */
 .msg-card-think .msg-card-step-text { white-space: pre-wrap; }
 
+
+
+/* ── MCP 服务器列表 ──────────────────────────────────────────────────── */
+.mcp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.mcp-item {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--ink-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.mcp-item-head { display: flex; align-items: center; gap: 8px; }
+.mcp-item-name { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-state-tag {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: var(--ink-4);
+  color: var(--paper-mute);
+}
+.mcp-state-tag-ready { background: rgba(255, 138, 40, .16); color: var(--ember); }
+.mcp-state-tag-error { background: rgba(211, 86, 63, .18); color: #e2775f; }
+.mcp-state-tag-connecting { background: var(--ink-4); color: var(--paper-dim); }
+.mcp-item-meta {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-size: 11.5px;
+  color: var(--paper-mute);
+  word-break: break-all;
+}
+.mcp-item-tools { font-size: 11.5px; color: var(--paper-dim); line-height: 1.5; }
+.mcp-item-error { font-size: 12px; color: #e2775f; line-height: 1.5; }
+.mcp-item-stderr {
+  margin: 0;
+  max-height: 96px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--ink-1);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--paper-mute);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.mcp-item-actions { display: flex; gap: 8px; margin-top: 2px; }
+
+
+
+/* ── 记忆页 ──────────────────────────────────────────────────────────── */
+.memory-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--ink-2);
+  color: var(--paper-mute);
+  margin-bottom: 12px;
+}
+.memory-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--paper);
+  font-size: 14px;
+  outline: none;
+}
+.memory-search-go {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--paper-dim);
+  cursor: pointer;
+  line-height: 0;
+}
+.memory-draft {
+  min-height: 72px;
+  padding: 10px 14px;
+  font-size: 14px;
+  line-height: 1.55;
+  resize: vertical;
+}
+.memory-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.memory-item {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--ink-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.memory-item-text { font-size: 13.5px; line-height: 1.55; word-break: break-word; }
+.memory-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--paper-mute);
+}
+.memory-item-del {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: var(--paper-mute);
+  cursor: pointer;
+  line-height: 0;
+}
+
+
+
+/* 消息时间：贴在气泡外侧底部，小一号、低对比——需要时能看到，不需要时不抢注意力。 */
+.msg-card-time {
+  display: block;
+  margin-top: 4px;
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--paper-mute);
+  opacity: .75;
+}
+.msg-card-user .msg-card-time { text-align: right; }
+
+
+
+/* ── 技能 / 规则 / 扩展列表（共用） ──────────────────────────────────── */
+.content-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.content-item {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--ink-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.content-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--paper);
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+.content-item-head-static { cursor: default; }
+.content-item-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.content-item-tag {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--ink-4);
+  color: var(--paper-mute);
+  font-size: 10.5px;
+  font-weight: 400;
+}
+.tag-workspace { background: rgba(255, 138, 40, .14); color: var(--ember); }
+.content-item-desc { font-size: 12px; line-height: 1.5; color: var(--paper-dim); word-break: break-word; }
+.content-item-body {
+  margin: 4px 0 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--ink-1);
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--paper-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.settings-switch-sm { transform: scale(.85); transform-origin: left center; }
+

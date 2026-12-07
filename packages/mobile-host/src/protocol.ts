@@ -306,6 +306,8 @@ export interface ViewTurn {
   user: string;
   /** 该轮助手最终文本；被中止时为空串。 */
   assistant: string;
+  /** 该轮用户消息的墙钟时间（毫秒）；旧数据没有。 */
+  ts?: number;
 }
 
 export interface ViewResponse {
@@ -410,5 +412,7 @@ export type WsKernelServerMessage =
   | { type: "todos/updated"; sessionId: string; todos: TodoItem[] }
   | { type: "session/updated"; sessionId: string }
   | { type: "settings/updated" }
+  /** MCP 服务器状态变化（连接/断开/工具集刷新）。 */
+  | { type: "mcp/updated" }
   | { type: "pong"; ts: number }
   | { type: "error"; message: string };

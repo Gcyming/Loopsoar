@@ -109,12 +109,31 @@ export class HostMemory {
     };
   }
 
-  /** 注入提示词的召回文本；没有命中就返回空串（不占上下文）。 */
+  /**
+   * 注入提示词的召回文本；没有命中就返回空串（不占上下文）。
+   *
+   * 省 token 的三条约束（都会直接影响每轮开销）：
+   *   · 条数上限 5（召回是提示，不是资料库；超过 5 条命中率骤降而成本线性涨）；
+   *   · 单条截断 200 字符（记忆是短事实，长文本该进文件而不是记忆）；
+   *   · 只保留分数最高的若干条，且**去重**（同一事实的不同措辞在 store 里可能并存）。
+   */
   promptFor(userText: string, limit = 5): string {
     const hits = this.store.recall(userText, limit, { workspaceId: WORKSPACE });
     if (hits.length === 0) return "";
-    const lines = hits.map(({ fact }, index) => `${index + 1}. ${fact.content}`);
-    return `【记忆召回】以下是与本轮相关的既往记忆（可能过时，需要时用 memory_search 复查）：\n${lines.join("\n")}`;
+    const seen = new Set<string>();
+    const lines: string[] = [];
+    for (const { fact } of hits) {
+      const text = fact.content.trim();
+      if (!text) continue;
+      // 去重键取前 24 字符：记忆条目通常短，前缀相同基本就是同一条
+      const key = text.slice(0, 24);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      lines.push(`${lines.length + 1}. ${text.length > 200 ? text.slice(0, 200) + "…" : text}`);
+      if (lines.length >= limit) break;
+    }
+    if (lines.length === 0) return "";
+    return `【记忆召回】与本轮相关的既往记忆（可能过时，需要时用 memory_search 复查）：\n${lines.join("\n")}`;
   }
 
   stats(): { total: number } {

@@ -24,7 +24,8 @@ function asTurns(value: unknown): ViewTurn[] {
     const user = typeof row.user === "string" ? row.user : "";
     const assistant = typeof row.assistant === "string" ? row.assistant : "";
     if (turn === undefined || user.length === 0) continue;
-    out.push({ turn, user, assistant });
+    const ts = asNumber(row.ts);
+    out.push({ turn, user, assistant, ...(ts !== undefined ? { ts } : {}) });
   }
   return out;
 }

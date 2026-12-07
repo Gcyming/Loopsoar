@@ -6,7 +6,18 @@
  */
 import type { IconName } from "../icons/index.js";
 
-export type SettingsSectionId = "model" | "permissions" | "general" | "browser" | "workspace" | "about";
+export type SettingsSectionId =
+  | "model"
+  | "permissions"
+  | "general"
+  | "browser"
+  | "workspace"
+  | "memory"
+  | "skills"
+  | "rules"
+  | "mcp"
+  | "extensions"
+  | "about";
 
 export interface SettingsSection {
   id: SettingsSectionId;
@@ -22,6 +33,12 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "general", icon: "settings", title: "通用", hint: "搜索引擎、上下文、小芽" },
   { id: "browser", icon: "globe", title: "浏览器", hint: "界面形态、脚本、第三方资源" },
   { id: "workspace", icon: "folders", title: "工作区与存储", hint: "目录、数据位置" },
+  { id: "memory", icon: "brain", title: "记忆", hint: "查看、搜索、添加、删除" },
+  { id: "skills", icon: "bulb", title: "技能", hint: "SKILL.md 清单与正文" },
+  { id: "rules", icon: "check", title: "规则", hint: "AGENTS.md 与生效的守卫" },
+  // MCP 放在工作区之后、关于之前：它是"接外部能力"，比"看版本"重要，但不属于日常操作。
+  { id: "mcp", icon: "plug", title: "MCP 服务器", hint: "连接外部工具服务（stdio / HTTP）" },
+  { id: "extensions", icon: "sparkle", title: "扩展", hint: "本机扩展的启停与日志" },
   { id: "about", icon: "bulb", title: "关于", hint: "版本、工具清单" },
 ];
 
