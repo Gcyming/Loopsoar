@@ -152,7 +152,7 @@ export interface SettingsHandle {
    * 于是"刚加的供应商没被保存"——表单看起来提交了，回列表却是空的。
    * 这里从 ref 取最新草稿再合并，绕开闭包捕获旧值的问题。
    */
-  saveNow: (patch: Partial<SettingsDraft>) => Promise<boolean>;
+  saveNow: (patch: Partial<SettingsDraft>, keyOverride?: string) => Promise<boolean>;
   /**
    * 用任意一份草稿参数测连接（不改当前选择的供应商）。
    *
@@ -216,12 +216,21 @@ export function useSettings(options: UseSettingsOptions): SettingsHandle {
   useEffect(() => {
     draftRef.current = draft;
   }, [draft]);
+  /**
+   * 输入框里的 Key 的"最新值"镜像。
+   *
+   * 为什么需要：`setApiKey` 是 setState，同一个事件里紧接着调保存，
+   * hook 闭包里的 `apiKey` 还是上一帧的空串——Key 因此从来没被写进配置，
+   * 表现就是"Key 填了、保存了、一说话就 401 未提供令牌"。
+   */
+  const keyRef = useRef("");
 
   const update = useCallback((patch: Partial<SettingsDraft>) => {
     setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
   }, []);
 
   const setApiKey = useCallback((value: string) => {
+    keyRef.current = value;
     setApiKeyState(value);
   }, []);
 
@@ -301,7 +310,7 @@ export function useSettings(options: UseSettingsOptions): SettingsHandle {
   }, [api, draft, apiKey]);
 
   const saveNow = useCallback(
-    async (patch: Partial<SettingsDraft>): Promise<boolean> => {
+    async (patch: Partial<SettingsDraft>, keyOverride?: string): Promise<boolean> => {
       if (!api) return false;
       const base = draftRef.current;
       if (!base) return false;
@@ -312,9 +321,11 @@ export function useSettings(options: UseSettingsOptions): SettingsHandle {
       setError(null);
       setNotice(null);
       try {
-        const next = await api.save(patchFromDraft(merged, apiKey));
+        // Key 优先用调用方显式传入的（刚敲进输入框、还没进 state 的那个）。
+        const next = await api.save(patchFromDraft(merged, keyOverride ?? keyRef.current));
         setSettings(next);
         setDraft(draftFromSettings(next));
+        keyRef.current = "";
         setApiKeyState("");
         setNotice("设置已保存");
         onSavedRef.current?.(next);
@@ -326,7 +337,7 @@ export function useSettings(options: UseSettingsOptions): SettingsHandle {
         setSaving(false);
       }
     },
-    [api, apiKey],
+    [api],
   );
 
   const test = useCallback(async () => {

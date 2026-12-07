@@ -29,6 +29,10 @@ export interface AppShellProps {
   /** 拨片点击：直接给目标引擎（左浏览器 / 右 Agent）。 */
   onEngineChange: (engine: ComposerEngine) => void;
   onOpenDrawer: () => void;
+  /** 右上角：打开终端。只在 Agent 侧出现（浏览器页放这两个键会误触）。 */
+  onTerminal?: () => void;
+  /** 右上角：新建会话。 */
+  onNewChat?: () => void;
   /** 滑轨（Agent + 浏览器两页）；不传表示用 children。 */
   stage?: ReactNode;
   drawerSlot?: ReactNode;
@@ -47,8 +51,14 @@ const PAGE_LABELS: Record<AppTab, string> = {
 export function AppShell(props: AppShellProps) {
   const {
     tab, connected, title, onBack, engine, onEngineChange,
-    onOpenDrawer, stage, drawerSlot, children,
+    onOpenDrawer, onTerminal, onNewChat, stage, drawerSlot, children,
   } = props;
+  /**
+   * 右上角动作只在 Agent 侧、一级页出现。
+   *
+   * 为什么不在浏览器页也留着：那两个键是"回会话里干活"的动作，
+   * 在浏览器页按到它们会直接把网页顶掉；而浏览器有自己的工具条。
+   */
   const backMode = Boolean(onBack);
   const pageLabel = PAGE_LABELS[tab];
   const isBrowser = engine === "browser";
@@ -107,6 +117,22 @@ export function AppShell(props: AppShellProps) {
             </>
           )}
         </div>
+
+        {/* 右侧：终端 / 新建会话。上一版把它们删了，用户找不到入口。 */}
+        {backMode || isBrowser ? null : (
+          <div className="app-topbar-actions">
+            {onTerminal ? (
+              <button type="button" className="app-icon-btn" onClick={onTerminal} aria-label="终端">
+                <Icon name="terminal" size={19} />
+              </button>
+            ) : null}
+            {onNewChat ? (
+              <button type="button" className="app-icon-btn" onClick={onNewChat} aria-label="新建会话">
+                <Icon name="newChat" size={19} />
+              </button>
+            ) : null}
+          </div>
+        )}
       </header>
 
       <main className="app-main">

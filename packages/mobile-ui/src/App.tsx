@@ -20,6 +20,7 @@ import { createFsApi } from "./api/fsApi.js";
 import { createHostHttp } from "./api/http.js";
 import { createKernelApi } from "./api/kernelApi.js";
 import { createModelsApi } from "./api/modelsApi.js";
+import { createHeadersApi } from "./api/headersApi.js";
 import { swipeAction, swipeDirection } from "./state/swipe.js";
 import { createPairApi } from "./api/pairApi.js";
 import { createRuntimesApi } from "./api/runtimesApi.js";
@@ -50,6 +51,8 @@ import { ModelPage } from "./pages/ModelPage.js";
 import { PairPage } from "./pages/PairPage.js";
 import { SettingsDetail } from "./pages/SettingsDetail.js";
 import { ProviderFormPage } from "./pages/ProviderFormPage.js";
+import { ModelSheet } from "./components/ModelSheet.js";
+import { effortLabel, normalizeEffort } from "./state/thinking.js";
 import { SettingsPage } from "./pages/SettingsPage.js";
 import { TerminalPage } from "./pages/TerminalPage.js";
 import {
@@ -71,6 +74,13 @@ const ACTIVE_SESSION_KEY = "loopsoar.mobile.activeSession";
 const WORKSPACE_KEY = "loopsoar.mobile.workspace";
 const BROWSER_MODE_KEY = "loopsoar.mobile.browserMode";
 const BROWSER_URL_KEY = "loopsoar.mobile.browserUrl";
+/**
+ * 推理等级。空串 = 不思考（不传 reasoningEffort，用厂商默认）。
+ *
+ * 为什么存在本地而不进设置：它是"这一段时间想让它想多深"的临时偏好，
+ * 换个模型往往就要换档位；写进设置会让两台设备/两次启动之间互相打架。
+ */
+const EFFORT_KEY = "loopsoar.mobile.reasoningEffort";
 
 function readStored(key: string): string | null {
   try {
@@ -133,6 +143,8 @@ export function App() {
     (readStored(BROWSER_MODE_KEY) as "normal" | "capsule" | null) ?? "capsule",
   );
   const [browserUrl, setBrowserUrl] = useState<string | null>(readStored(BROWSER_URL_KEY));
+  const [effort, setEffort] = useState<string>(readStored(EFFORT_KEY) ?? "");
+  const [modelSheetOpen, setModelSheetOpen] = useState(false);
   const [browserJs, setBrowserJs] = useState(true);
   const [browserNoThirdParty, setBrowserNoThirdParty] = useState(false);
   const pendingPageRef = useRef<{ url: string; title: string; text: string } | null>(null);
@@ -256,6 +268,7 @@ export function App() {
   const workspacesApi = useMemo(() => createWorkspacesApi(http), [http]);
   const browseApi = useMemo(() => createBrowseApi(http), [http]);
   const modelsApi = useMemo(() => createModelsApi(http), [http]);
+  const headersApi = useMemo(() => createHeadersApi(http), [http]);
 
   const kernelListenersRef = useRef(new Set<(frame: HostServerFrame) => void>());
   const terminalListenersRef = useRef(new Set<(frame: TerminalServerFrame) => void>());
@@ -350,6 +363,9 @@ export function App() {
   useEffect(() => {
     writeStored(BROWSER_MODE_KEY, browserMode);
   }, [browserMode]);
+  useEffect(() => {
+    writeStored(EFFORT_KEY, effort);
+  }, [effort]);
   useEffect(() => {
     writeStored(BROWSER_URL_KEY, browserUrl);
   }, [browserUrl]);
@@ -490,6 +506,8 @@ export function App() {
           message: trimmed,
           ...(targetSession ? { sessionId: targetSession } : {}),
           ...(workspaceId ? { workspaceId } : {}),
+          // 空串 = 不思考：不传字段，让厂商用它自己的默认（多数端点等于关闭）。
+          ...(effort ? { reasoningEffort: effort } : {}),
         });
         setLastUserTurn({ sessionId: result.sessionId, turn: result.turn, text: trimmed });
         if (session.activeId !== result.sessionId) {
@@ -505,7 +523,7 @@ export function App() {
         setSending(false);
       }
     },
-    [chatApi, refreshSessions, refreshWorkspaces, sending, session.activeId],
+    [chatApi, refreshSessions, refreshWorkspaces, sending, session.activeId, effort],
   );
 
   const stop = useCallback(async () => {
@@ -673,6 +691,8 @@ export function App() {
         setStack((prev) => (prev[prev.length - 1] === (next === "browser" ? "browser" : "chat") ? prev : [...prev.slice(0, -1), next === "browser" ? "browser" : "chat"]));
       }}
       onOpenDrawer={() => setDrawerOpen(true)}
+      onTerminal={() => openTab("terminal")}
+      onNewChat={newChat}
       drawerSlot={
         <SessionDrawer
           open={drawerOpen}
@@ -718,11 +738,13 @@ export function App() {
             lastUserTurn={lastUserTurn}
             menuItems={composerMenu}
             modelSlot={
-              <button type="button" className="composer-model-chip" onClick={() => openTab("model")}>
+              // 点它开弹窗，不是跳设置页：换模型 + 调思考深度在同一处完成。
+              <button type="button" className="composer-model-chip" onClick={() => setModelSheetOpen(true)}>
                 <span className="model-chip-dot" />
                 <span className="composer-model-name">
                   {health.health?.llm?.configured ? health.health.llm.model || "默认模型" : "未配置模型"}
                 </span>
+                {effort ? <span className="composer-model-effort">{effortLabel(effort)}</span> : null}
               </button>
             }
             onSend={(text) => send(text, undefined, activeWorkspace === "default" ? undefined : activeWorkspace)}
@@ -789,11 +811,39 @@ export function App() {
         )}
       </div>
 
+      {modelSheetOpen ? (
+        <ModelSheet
+          providers={settings.draft?.providers ?? []}
+          {...(settings.draft?.activeProviderId ? { activeProviderId: settings.draft.activeProviderId } : {})}
+          model={settings.draft?.model ?? ""}
+          effort={effort}
+          busy={settings.saving}
+          onSelectModel={(providerId, modelId) => {
+            // 换模型后旧档位可能不再被支持（例如从"支持最高"换到只支持低/中）：
+            // 就地回落成"默认"，而不是把一个无效值继续发给上游。
+            const provider = (settings.draft?.providers ?? []).find((p) => p.id === providerId);
+            const nextModel = provider?.models.find((m) => m.id === modelId);
+            setEffort((prev) => normalizeEffort(prev, nextModel));
+            settings.selectModel(providerId, modelId);
+            // 立刻落盘：用户在这里做的就是"从现在起用它"，不该等保存按钮。
+            void settings.saveNow({ activeProviderId: providerId, model: modelId });
+            // 但**不关闭弹窗**：换完模型往往还要调档位，一点就收会逼着再点开一次。
+          }}
+          onEffortChange={(next) => setEffort(next)}
+          onManage={() => {
+            setModelSheetOpen(false);
+            openTab("model");
+          }}
+          onClose={() => setModelSheetOpen(false)}
+        />
+      ) : null}
+
       <div className="app-tab-panel" style={{ display: tab === "model" ? "flex" : "none" }}>
         {providerEdit ? (
           <ProviderFormPage
             settings={settings}
             modelsApi={modelsApi}
+            headersApi={headersApi}
             provider={
               providerEdit.id
                 ? (settings.draft?.providers ?? []).find((p) => p.id === providerEdit.id) ?? null

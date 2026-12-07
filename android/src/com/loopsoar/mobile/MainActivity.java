@@ -83,7 +83,7 @@ public class MainActivity extends Activity {
     private static final String KEY_TOKEN = "token";
     private static final String KEY_PAIR_CODE = "pair_code";
     /** 运行时内容版本：改了 assets/runtime 就 +1，APP 升级后自动重新解压。 */
-    private static final String ASSET_VERSION = "7";
+    private static final String ASSET_VERSION = "9";
     private static final int HOST_PORT = 8787;
     private static final int DEMO_PORT = 4322;
 

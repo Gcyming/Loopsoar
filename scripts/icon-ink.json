@@ -1,80 +1,392 @@
 {
-  "menu": 0.827,
-  "list": 0.827,
-  "more": 0.744,
-  "close": 0.7,
-  "back": 0.575,
-  "forward": 0.575,
-  "down": 0.383,
-  "up": 0.383,
-  "next": 0.658,
-  "enter": 0.658,
-  "sidebarCollapse": 0.722,
-  "minimize": 0.825,
-  "maximize": 0.742,
-  "chat": 0.825,
-  "terminal": 0.825,
-  "files": 0.825,
-  "folder": 0.825,
-  "file": 0.825,
-  "settings": 0.871,
-  "agent": 0.751,
-  "globe": 1,
-  "home": 0.825,
-  "history": 0.825,
-  "layers": 0.742,
-  "check": 0.699,
-  "checkbox": 0.742,
-  "warning": 0.848,
-  "clock": 0.766,
-  "loading": 0.825,
-  "refresh": 0.742,
-  "reload": 0.742,
-  "restore": 0.742,
-  "plus": 0.825,
-  "search": 0.762,
-  "send": 0.825,
-  "stop": 0.876,
-  "play": 0.554,
-  "edit": 0.783,
-  "trash": 0.877,
-  "copy": 0.875,
-  "pin": 0.833,
-  "lock": 0.637,
-  "attach": 0.846,
-  "download": 0.783,
-  "upload": 0.879,
-  "share": 0.658,
-  "star": 0.758,
-  "starFilled": 0.75,
-  "sparkle": 0.813,
-  "workspaceAdd": 0.875,
-  "think": 0.825,
-  "steer": 0.875,
-  "todo": 0.825,
-  "branch": 0.75,
-  "code": 0.875,
-  "analytics": 0.763,
-  "plug": 0.881,
-  "extension": 0.881,
-  "browserPlugin": 0.82,
-  "offline": 0.695,
-  "volume": 0.998,
-  "volumeOff": 1,
-  "shieldOff": 0.781,
-  "compact": 0.825,
-  "help": 0.825,
-  "auto": 0.813,
-  "bolt": 0.825,
-  "folders": 0.825,
-  "bulb": 0.825,
-  "devtools": 0.875,
-  "brain": 0.825,
-  "tool": 0.637,
-  "bookmark": 0.758,
-  "bookmarks": 0.75,
-  "agentBot": 0.751,
-  "config": 0.763,
-  "newChat": 0.792,
-  "session": 0.825
+  "menu": {
+    "ratio": 0.827,
+    "cx": 0.501,
+    "cy": 0.5
+  },
+  "list": {
+    "ratio": 0.827,
+    "cx": 0.501,
+    "cy": 0.5
+  },
+  "more": {
+    "ratio": 0.744,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "close": {
+    "ratio": 0.7,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "back": {
+    "ratio": 0.575,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "forward": {
+    "ratio": 0.575,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "down": {
+    "ratio": 0.383,
+    "cx": 0.5,
+    "cy": 0.488
+  },
+  "up": {
+    "ratio": 0.383,
+    "cx": 0.5,
+    "cy": 0.488
+  },
+  "next": {
+    "ratio": 0.658,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "enter": {
+    "ratio": 0.658,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "sidebarCollapse": {
+    "ratio": 0.722,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "minimize": {
+    "ratio": 0.825,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "maximize": {
+    "ratio": 0.742,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "chat": {
+    "ratio": 0.825,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "terminal": {
+    "ratio": 0.825,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "files": {
+    "ratio": 0.825,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "folder": {
+    "ratio": 0.825,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "file": {
+    "ratio": 0.825,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "settings": {
+    "ratio": 0.871,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "agent": {
+    "ratio": 0.751,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "globe": {
+    "ratio": 1,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "home": {
+    "ratio": 0.825,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "history": {
+    "ratio": 0.825,
+    "cx": 0.501,
+    "cy": 0.496
+  },
+  "layers": {
+    "ratio": 0.742,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "check": {
+    "ratio": 0.699,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "checkbox": {
+    "ratio": 0.742,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "warning": {
+    "ratio": 0.848,
+    "cx": 0.495,
+    "cy": 0.483
+  },
+  "clock": {
+    "ratio": 0.766,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "loading": {
+    "ratio": 0.825,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "refresh": {
+    "ratio": 0.742,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "reload": {
+    "ratio": 0.742,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "restore": {
+    "ratio": 0.742,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "plus": {
+    "ratio": 0.825,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "search": {
+    "ratio": 0.762,
+    "cx": 0.5,
+    "cy": 0.502
+  },
+  "send": {
+    "ratio": 0.825,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "stop": {
+    "ratio": 0.876,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "play": {
+    "ratio": 0.554,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "edit": {
+    "ratio": 0.783,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "trash": {
+    "ratio": 0.877,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "copy": {
+    "ratio": 0.875,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "pin": {
+    "ratio": 0.833,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "lock": {
+    "ratio": 0.637,
+    "cx": 0.5,
+    "cy": 0.506
+  },
+  "attach": {
+    "ratio": 0.846,
+    "cx": 0.513,
+    "cy": 0.505
+  },
+  "download": {
+    "ratio": 0.783,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "upload": {
+    "ratio": 0.879,
+    "cx": 0.515,
+    "cy": 0.499
+  },
+  "share": {
+    "ratio": 0.658,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "star": {
+    "ratio": 0.758,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "starFilled": {
+    "ratio": 0.75,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "sparkle": {
+    "ratio": 0.813,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "workspaceAdd": {
+    "ratio": 0.875,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "think": {
+    "ratio": 0.825,
+    "cx": 0.5,
+    "cy": 0.498
+  },
+  "steer": {
+    "ratio": 0.875,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "todo": {
+    "ratio": 0.825,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "branch": {
+    "ratio": 0.75,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "code": {
+    "ratio": 0.875,
+    "cx": 0.5,
+    "cy": 0.508
+  },
+  "analytics": {
+    "ratio": 0.763,
+    "cx": 0.51,
+    "cy": 0.51
+  },
+  "plug": {
+    "ratio": 0.881,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "extension": {
+    "ratio": 0.881,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "browserPlugin": {
+    "ratio": 0.82,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "offline": {
+    "ratio": 0.695,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "volume": {
+    "ratio": 0.998,
+    "cx": 0.501,
+    "cy": 0.5
+  },
+  "volumeOff": {
+    "ratio": 1,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "shieldOff": {
+    "ratio": 0.781,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "compact": {
+    "ratio": 0.825,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "help": {
+    "ratio": 0.825,
+    "cx": 0.5,
+    "cy": 0.498
+  },
+  "auto": {
+    "ratio": 0.813,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "bolt": {
+    "ratio": 0.825,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "folders": {
+    "ratio": 0.825,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "bulb": {
+    "ratio": 0.825,
+    "cx": 0.5,
+    "cy": 0.498
+  },
+  "devtools": {
+    "ratio": 0.875,
+    "cx": 0.5,
+    "cy": 0.508
+  },
+  "brain": {
+    "ratio": 0.825,
+    "cx": 0.5,
+    "cy": 0.498
+  },
+  "tool": {
+    "ratio": 0.637,
+    "cx": 0.5,
+    "cy": 0.506
+  },
+  "bookmark": {
+    "ratio": 0.758,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "bookmarks": {
+    "ratio": 0.75,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "agentBot": {
+    "ratio": 0.751,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "config": {
+    "ratio": 0.763,
+    "cx": 0.5,
+    "cy": 0.5
+  },
+  "newChat": {
+    "ratio": 0.792,
+    "cx": 0.504,
+    "cy": 0.494
+  },
+  "session": {
+    "ratio": 0.825,
+    "cx": 0.501,
+    "cy": 0.496
+  }
 }

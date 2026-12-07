@@ -1,0 +1,33 @@
+#!/system/bin/sh
+# 终端 / ops_run_code 里的 python3 包装：
+#   .so 已随 APK 装进 nativeLibraryDir（Android 7+ 只信默认命名空间），
+#   这里从原生壳落盘的 .native-lib-dir 读路径，并兼容 desktop/proot 的私有 lib 目录。
+#   Python 找 stdlib 靠 PYTHONHOME / sys.prefix，必须显式设，否则报 No module named encodings。
+d="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$d/.." && pwd)"
+real="$root/python/bin/python3"
+# assets 解压不带执行位：顺手补一次（不可写/无 chmod 时静默跳过）
+if [ -f "$real" ] && [ ! -x "$real" ] && [ -x /system/bin/chmod ]; then
+  /system/bin/chmod 700 "$real" "$root/python/bin/python3.14" 2>/dev/null
+fi
+libs=""
+if [ -f "$root/.native-lib-dir" ]; then
+  native_lib="$(cat "$root/.native-lib-dir")"
+  if [ -n "$native_lib" ]; then libs="$native_lib"; fi
+fi
+for extra in "$root/lib" "$root/python/lib"; do
+  if [ -d "$extra" ]; then
+    if [ -n "$libs" ]; then libs="$libs:$extra"; else libs="$extra"; fi
+  fi
+done
+PYTHONHOME="$root/python"
+export PYTHONHOME
+if [ -f "$root/python/etc/tls/cert.pem" ]; then
+  SSL_CERT_FILE="$root/python/etc/tls/cert.pem"
+  export SSL_CERT_FILE
+fi
+if [ -n "$libs" ]; then
+  LD_LIBRARY_PATH="$libs"
+  export LD_LIBRARY_PATH
+fi
+exec "$real" "$@"

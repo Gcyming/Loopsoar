@@ -12,7 +12,8 @@
  * 两者都缺时不再 fail-fast 退出：宿主照常启动，用户在设置页里填——手机上多一个可用的
  * 设置页，比一个「进程起不来」的白屏更容易解释。缺少配置时 chat 会返回可读错误。
  */
-import { createMobileHost, formatMobileHostBanner, type MobileHostOptions } from "./server.js";
+import { createMobileHost, type MobileHostOptions } from "./server.js";
+import { formatMobileHostBanner } from "./banner.js";
 
 interface CliFlags {
   port?: number;

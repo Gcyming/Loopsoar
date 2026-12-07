@@ -11,8 +11,13 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { createAnthropicClient, createOpenAiClient, inferApiFormat, type LlmClient } from "loopsoar-core/llm";
 import { DEFAULT_PERMISSIONS, mergePermissions, type Permissions } from "loopsoar-core/permissions";
+import {
+  providerDefaultHeaders,
+  renderHeaderTemplates,
+} from "./headerTemplates.js";
 import type {
   MobileLlmMode,
   PublicSettings,
@@ -368,7 +373,15 @@ export class SettingsStore {
       if (patch.llm.apiFormat !== undefined) next.llm.apiFormat = normalizeFormat(patch.llm.apiFormat);
       if (patch.llm.headers !== undefined) next.llm.headers = String(patch.llm.headers);
       if (patch.llm.modelProfiles !== undefined) next.llm.modelProfiles = patch.llm.modelProfiles;
-      if (patch.llm.providers !== undefined) next.llm.providers = normalizeProviders(patch.llm.providers);
+      if (patch.llm.providers !== undefined) {
+        // 前端拿不到明文 Key（toPublic 只回 hasKey），所以「再保存一次」时传回来的
+        // provider 没有 apiKey 字段。这里按 id 继承旧 Key —— 否则改个模型名就会把
+        // Key 清空，表现成「配好了却一直 401」。
+        const previous = new Map((current.llm.providers ?? []).map((p) => [p.id, p.apiKey]));
+        next.llm.providers = normalizeProviders(patch.llm.providers).map((provider) =>
+          provider.apiKey.length > 0 ? provider : { ...provider, apiKey: previous.get(provider.id) ?? "" },
+        );
+      }
       if ("activeProviderId" in patch.llm) {
         if (typeof patch.llm.activeProviderId === "string") next.llm.activeProviderId = patch.llm.activeProviderId;
         else delete next.llm.activeProviderId;
@@ -439,13 +452,45 @@ export class SettingsStore {
   }
 
   /** 按设置构建 LLM 客户端；未配置返回 undefined（由 ChatService 回可读错误）。 */
-  buildClient(): LlmClient | undefined {
+  /**
+   * 实际发出去的请求头（三处共用：对话、测试连接、拉模型列表）。
+   *
+   * 合并顺序：内置默认头 → 该供应商的已知必需头 → 用户自定义头。
+   * 后写覆盖前写，所以用户永远能压掉任何一条。
+   * 最后统一过一遍模板渲染：`{{sessionId}}` 这类占位替换成运行时值。
+   *
+   * 为什么要"供应商必需头"这一层：OpenCode Go 缺 `x-opencode-session` 直接 400，
+   * 而用户不可能凭空知道要填这个模板——PC 端早就把它做成默认值了，这里对齐。
+   */
+  private headersFor(providerName: string, baseUrl: string, sessionId?: string): Record<string, string> {
+    const current = this.read();
+    const merged = {
+      ...parseHeaders(DEFAULT_HEADERS),
+      ...providerDefaultHeaders(providerName, baseUrl),
+      ...parseHeaders(current.llm.headers),
+    };
+    return renderHeaderTemplates(merged, {
+      ...(sessionId ? { sessionId } : {}),
+      provider: providerName,
+      model: current.llm.model,
+      requestId: randomUUID(),
+      timestamp: new Date().toISOString(),
+    });
+  }
+
+  /**
+   * 构建对话客户端。
+   *
+   * `sessionId` 用来渲染 `{{sessionId}}` 这类模板头——同一台设备上两个会话
+   * 不能共用同一个 session 头，否则上游会把它们当成同一个连接而互相顶掉。
+   */
+  buildClient(sessionId?: string): LlmClient | undefined {
     const current = this.read();
     // 优先走"当前供应商"：它的 baseUrl / Key / 协议是权威，
     // llm.baseUrl 只在没有供应商时（老配置）兜底。
     const provider = (current.llm.providers ?? []).find((p) => p.id === current.llm.activeProviderId);
     if (provider) {
-      const headers = { ...parseHeaders(DEFAULT_HEADERS), ...parseHeaders(current.llm.headers) };
+      const headers = this.headersFor(provider.name, provider.baseUrl, sessionId);
       const format = provider.apiFormat === "auto" ? inferApiFormat(provider.baseUrl) : provider.apiFormat;
       const root = provider.baseUrl.replace(/\/+$/, "");
       // 供应商没填 Key 时回落到全局 Key：很多用户只在"设置"里填过一次，
@@ -472,9 +517,8 @@ export class SettingsStore {
     if (!current.llm.baseUrl || !current.llm.model) return undefined;
     const format =
       current.llm.apiFormat === "auto" ? inferApiFormat(current.llm.baseUrl) : current.llm.apiFormat;
-    // 请求头：默认头在前、用户自定义在后（后者覆盖前者）。
-    // 顺序很重要——用户想改 UA 时只需要写一行 User-Agent，不必把其余默认头抄一遍。
-    const headers = { ...parseHeaders(DEFAULT_HEADERS), ...parseHeaders(current.llm.headers) };
+    // 没有供应商时（老配置）：默认头 + 用户自定义，同样过模板渲染。
+    const headers = this.headersFor("", current.llm.baseUrl, sessionId);
     if (format === "anthropic") {
       const root = current.llm.baseUrl.replace(/\/+$/, "");
       const baseUrl = /\/v1$/.test(root) ? root : root + "/v1";
@@ -528,7 +572,12 @@ export class SettingsStore {
 export async function fetchModelsFrom(
   input: { baseUrl: string; apiKey?: string; apiFormat?: ApiFormat; headers?: string },
   timeoutMs = 15_000,
-): Promise<{ supported: boolean; models: { id: string; ownedBy?: string }[]; reason?: string }> {
+): Promise<{
+  supported: boolean;
+  /** 原样保留上游的每一项：能力推断要用它（context_length / capabilities.reasoning.effort…）。 */
+  models: { id: string; ownedBy?: string; raw?: Record<string, unknown> }[];
+  reason?: string;
+}> {
   const baseUrl = (input.baseUrl ?? "").trim().replace(/\/+$/, "");
   if (!baseUrl) return { supported: false, models: [], reason: "还没有填 Base URL" };
   const format = !input.apiFormat || input.apiFormat === "auto" ? inferApiFormat(baseUrl) : input.apiFormat;
@@ -542,10 +591,16 @@ export async function fetchModelsFrom(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const headers: Record<string, string> = {
-      ...parseHeaders(DEFAULT_HEADERS),
-      ...parseHeaders(input.headers),
-    };
+    // 与真实对话同一套头：默认头 → 供应商必需头 → 用户自定义，最后渲染模板。
+    // 少了"供应商必需头"这一层，OpenCode 这类网关连 /models 都会 400。
+    const headers: Record<string, string> = renderHeaderTemplates(
+      {
+        ...parseHeaders(DEFAULT_HEADERS),
+        ...providerDefaultHeaders("", baseUrl),
+        ...parseHeaders(input.headers),
+      },
+      { requestId: randomUUID(), timestamp: new Date().toISOString(), model: "" },
+    );
     if (input.apiKey) headers.authorization = "Bearer " + input.apiKey;
     const resp = await fetch(baseUrl + "/models", { method: "GET", headers, signal: controller.signal });
     const text = await resp.text();
@@ -563,7 +618,7 @@ export async function fetchModelsFrom(
       : Array.isArray(parsed)
         ? (parsed as unknown[])
         : [];
-    const models: { id: string; ownedBy?: string }[] = [];
+    const models: { id: string; ownedBy?: string; raw?: Record<string, unknown> }[] = [];
     for (const row of rows) {
       if (typeof row === "string") {
         models.push({ id: row });
@@ -573,7 +628,9 @@ export async function fetchModelsFrom(
       const id = typeof record?.id === "string" ? record.id : typeof record?.name === "string" ? record.name : "";
       if (!id) continue;
       const ownedBy = typeof record?.owned_by === "string" ? record.owned_by : undefined;
-      models.push({ id, ...(ownedBy ? { ownedBy } : {}) });
+      // raw 原样带出去：上下文 / 输出 / 图片 / 思考档位几乎都在上游元数据里，
+      // 丢掉它就只能靠名字猜——"推理强度范围不对"就是这么来的。
+      models.push({ id, ...(ownedBy ? { ownedBy } : {}), raw: record });
     }
     models.sort((a, b) => a.id.localeCompare(b.id));
     return { supported: true, models };
@@ -583,6 +640,33 @@ export async function fetchModelsFrom(
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * 「当前会发出去的请求头」预览。
+ *
+ * 为什么要有它：默认头是隐式的，用户永远不知道自己少了什么、填的东西覆盖了哪一条。
+ * 上一版只能靠 400 报错反推——把合并结果摊开给他看，比任何文档都直接。
+ *
+ * 返回值带 source，界面据此分组：内置默认 / 该供应商必需 / 你自己填的。
+ */
+export function previewHeaders(input: {
+  baseUrl: string;
+  providerName?: string;
+  headers?: string;
+}): { name: string; value: string; source: "default" | "provider" | "custom" }[] {
+  const merged = new Map<string, { value: string; source: "default" | "provider" | "custom" }>();
+  const put = (rows: Record<string, string>, source: "default" | "provider" | "custom") => {
+    for (const [name, value] of Object.entries(rows)) {
+      merged.set(name.toLowerCase(), { value, source });
+    }
+  };
+  put(parseHeaders(DEFAULT_HEADERS), "default");
+  put(providerDefaultHeaders(input.providerName ?? "", input.baseUrl), "provider");
+  put(parseHeaders(input.headers), "custom");
+  return [...merged.entries()]
+    .map(([name, row]) => ({ name, value: row.value, source: row.source }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export async function fetchModelList(
@@ -618,7 +702,7 @@ export async function fetchModelList(
       : Array.isArray(parsed)
         ? (parsed as unknown[])
         : [];
-    const models: { id: string; ownedBy?: string }[] = [];
+    const models: { id: string; ownedBy?: string; raw?: Record<string, unknown> }[] = [];
     for (const row of rows) {
       if (typeof row === "string") {
         models.push({ id: row });
@@ -628,7 +712,9 @@ export async function fetchModelList(
       const id = typeof record?.id === "string" ? record.id : typeof record?.name === "string" ? record.name : "";
       if (!id) continue;
       const ownedBy = typeof record?.owned_by === "string" ? record.owned_by : undefined;
-      models.push({ id, ...(ownedBy ? { ownedBy } : {}) });
+      // raw 原样带出去：上下文 / 输出 / 图片 / 思考档位几乎都在上游元数据里，
+      // 丢掉它就只能靠名字猜——"推理强度范围不对"就是这么来的。
+      models.push({ id, ...(ownedBy ? { ownedBy } : {}), raw: record });
     }
     models.sort((a, b) => a.id.localeCompare(b.id));
     return { supported: true, models };
@@ -663,8 +749,14 @@ export async function testConnection(
     const url = isAnthropic ? root + "/messages" : root + "/chat/completions";
     const headers: Record<string, string> = {
       "content-type": "application/json",
-      ...parseHeaders(DEFAULT_HEADERS),
-      ...parseHeaders(req.headers ?? current.llm.headers),
+      ...renderHeaderTemplates(
+        {
+          ...parseHeaders(DEFAULT_HEADERS),
+          ...providerDefaultHeaders("", baseUrl),
+          ...parseHeaders(req.headers ?? current.llm.headers),
+        },
+        { requestId: randomUUID(), timestamp: new Date().toISOString(), model },
+      ),
     };
     if (apiKey) {
       if (isAnthropic) {

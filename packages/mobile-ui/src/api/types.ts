@@ -241,6 +241,14 @@ export interface ProviderConfig {
   apiFormat: "auto" | "openai" | "anthropic";
   /** 是否已保存 Key（宿主不回传明文）。 */
   hasKey: boolean;
+  /**
+   * 只写不读的 Key：保存时随供应商一起提交，读回来永远是 undefined。
+   *
+   * 为什么让 Key 跟着供应商走：换成"全局一份 Key"时，切供应商就得重新填；
+   * 而现实中每家上游的 Key 都不同。宿主侧对空值做继承（见 settings.patch），
+   * 所以"改个模型名"不会把 Key 抹掉。
+   */
+  apiKey?: string;
   models: ProviderModel[];
 }
 

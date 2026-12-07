@@ -1,0 +1,33 @@
+{
+  "ok": true,
+  "apk": "D:\\tool\\AI\\real-project\\Loopsoar\\_mobile-build\\out\\Loopsoar-0.0.2-x86_64.apk",
+  "bytes": 69043063,
+  "sha256": "2f7c2efcffd7e48863f5d855a09bf3dc4d71952542b88d4dd19cd3865474c493",
+  "versionName": "0.0.2",
+  "versionCode": 14,
+  "minSdk": 23,
+  "targetSdk": 28,
+  "package": "com.loopsoar.mobile",
+  "badging": [
+    "package: name='com.loopsoar.mobile' versionCode='14' versionName='0.0.2' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'",
+    "sdkVersion:'23'",
+    "targetSdkVersion:'28'",
+    "launchable-activity: name='com.loopsoar.mobile.MainActivity'  label='' icon=''",
+    "native-code: 'x86_64'"
+  ],
+  "schemes": [
+    "Verified using v1 scheme (JAR signing): true",
+    "Verified using v2 scheme (APK Signature Scheme v2): true",
+    "Verified using v3 scheme (APK Signature Scheme v3): false",
+    "Verified using v3.1 scheme (APK Signature Scheme v3.1): false",
+    "Verified using v4 scheme (APK Signature Scheme v4): false"
+  ],
+  "certificateSha256": "1c4ccd99df118d98d3cc12c143720373719499c3835f81c8b5b8e9c568943d0a",
+  "keystore": "D:\\tool\\AI\\real-project\\Loopsoar\\Parent file\\android\\keystore\\loopsoar-release.jks",
+  "keyAlias": "loopsoar",
+  "buildTools": "36.0.0",
+  "platform": "android-36",
+  "java": "D:\\tool\\jdk-21",
+  "runtimeDir": "D:\\tool\\AI\\real-project\\Loopsoar\\_mobile-build\\runtime-x86_64",
+  "assetFiles": 719
+}

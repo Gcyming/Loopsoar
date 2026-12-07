@@ -60,6 +60,43 @@ export function ChatPage(props: ChatPageProps) {
   } = props;
   const [draft, setDraft] = useState("");
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const streamRef = useRef<HTMLDivElement | null>(null);
+  /**
+   * 是否"锁定最新位置"。
+   *
+   * 语义是「用户在底部」而不是一个手动开关：只要用户自己往上滚，就不再自动跟随；
+   * 滚回底部（或点「回到最新」）自动恢复。这样长回复滚动时不会和手指抢，
+   * 而新内容到来时又不会把人甩到不知道哪里去。
+   */
+  const [pinned, setPinned] = useState(true);
+  const [unread, setUnread] = useState(0);
+
+  const distanceFromBottom = (): number => {
+    const el = streamRef.current;
+    if (!el) return 0;
+    return el.scrollHeight - el.scrollTop - el.clientHeight;
+  };
+
+  const scrollToLatest = (smooth = true) => {
+    bottomRef.current?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "end" });
+    setPinned(true);
+    setUnread(0);
+  };
+
+  const onStreamScroll = () => {
+    const gap = distanceFromBottom();
+    // 40px 容差：iOS 的橡皮筋与亚像素会让"到底"永远差一两像素。
+    const atBottom = gap < 40;
+    setPinned(atBottom);
+    if (atBottom) setUnread(0);
+  };
+  /**
+   * 已关闭的错误文本。
+   *
+   * 为什么记文本而不是布尔：同一句错误被关掉后，若上游又报一次（换了 Key 还是 401），
+   * 它应该重新出现；用布尔就会永远静音。存文本 = "这一条我已经看过"。
+   */
+  const [dismissedError, setDismissedError] = useState<string | null>(null);
 
   // 新会话（尚未发第一句）时内核 phase 是 idle，但 WS 其实已经连着——
   // 直接显示「未连接」会让用户以为坏了。这里按「有没有会话」区分文案。
@@ -81,8 +118,15 @@ export function ChatPage(props: ChatPageProps) {
     return merged as unknown as MobileChatMessage[];
   }, [kernel.stream.messages, lastUserTurn, sessionId]);
 
+  // 只有"锁在最新"时才自动跟随；用户往上翻之后不抢滚动，改为累计未读数。
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    if (pinned) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+      return;
+    }
+    setUnread((n) => n + 1);
+    // 只关心"有新内容"，不关心具体是哪一条
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messages.length, pending.length, todos.todos.length]);
 
   const submit = async () => {
@@ -102,6 +146,23 @@ export function ChatPage(props: ChatPageProps) {
 
   const running = kernel.stream.running;
 
+  /**
+   * 错误文案：命令失败 / 鉴权失败 / 网络异常都从这里进。
+   *
+   * 为什么要分「标题 + 正文」：上游原文常常是几百字的 JSON（还带 request id），
+   * 全部塞进一行只会变成一列竖排的红字。标题说清"哪一类问题"，正文保留原文。
+   */
+  const rawError = kernel.stream.error ?? kernel.viewError ?? sendError ?? "";
+  const errorText = rawError && rawError !== dismissedError ? rawError : "";
+  const errorTitle = useMemo(() => {
+    if (/401|403|鉴权|api key|unauthor/i.test(rawError)) return "上游鉴权失败（API Key 无效或未过期）";
+    if (/404|model/i.test(rawError)) return "模型或接口不存在";
+    if (/timeout|ETIMEDOUT|超时/i.test(rawError)) return "上游响应超时";
+    if (/ENOTFOUND|ECONNREFUSED|network|fetch failed/i.test(rawError)) return "连不上上游";
+    return "这一轮没有完成";
+  }, [rawError]);
+  const clearError = () => setDismissedError(rawError);
+
   return (
     <div className="chat-page">
       <div className="chat-statusbar">
@@ -111,11 +172,28 @@ export function ChatPage(props: ChatPageProps) {
         </span>
         {contextLabel ? <span className="chat-metric">{contextLabel}</span> : null}
         {kernel.resyncCount > 0 ? <span className="chat-metric">同步 {kernel.resyncCount}</span> : null}
-        {kernel.stream.error ? <span className="chat-status-error">{kernel.stream.error}</span> : null}
-        {kernel.viewError ? <span className="chat-status-error">{kernel.viewError}</span> : null}
       </div>
 
-      <div className="chat-stream">
+      {/*
+        错误搬到对话区顶部，而不是塞在状态条里。
+        状态条只有一行、又被左侧"已连接 / 2k / 512k"挤着，长错误会逐字换行——
+        宽 30px 的一列红字，既读不了也点不到。这里给整行宽度、可滚动，并带「知道了」。
+      */}
+      {errorText ? (
+        <div className="chat-error-card" role="alert">
+          <Icon name="warning" size={15} />
+          <div className="chat-error-body">
+            <div className="chat-error-title">{errorTitle}</div>
+            <div className="chat-error-detail">{errorText}</div>
+            <div className="chat-error-hint">常见原因：API Key 失效或未保存、Base URL 少了 /v1、上游要求额外的身份头。</div>
+          </div>
+          <button type="button" className="chat-error-dismiss" onClick={() => clearError()} aria-label="知道了">
+            <Icon name="close" size={14} />
+          </button>
+        </div>
+      ) : null}
+
+      <div className="chat-stream" ref={streamRef} onScroll={onStreamScroll}>
         {pending.length > 0 ? (
           <div className="chat-approvals">
             {pending.map((request) => (
@@ -165,6 +243,17 @@ export function ChatPage(props: ChatPageProps) {
         ) : null}
         <div ref={bottomRef} />
       </div>
+
+      {/*
+        「回到最新」：只在用户往上翻、且确实有新内容时才出现。
+        常驻会挡住正文，而滚动中突然出现又太吵——所以两者都要满足。
+      */}
+      {!pinned ? (
+        <button type="button" className="chat-jump-latest" onClick={() => scrollToLatest()}>
+          <Icon name="down" size={15} />
+          {unread > 0 ? `有新内容 · ${unread}` : "回到最新"}
+        </button>
+      ) : null}
 
       {sendError ? <div className="chat-send-error">{sendError}</div> : null}
       {approvals.error ? (

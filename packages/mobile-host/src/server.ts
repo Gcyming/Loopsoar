@@ -38,7 +38,7 @@ import {
   type KernelEventType,
   type KernelProjection,
 } from "loopsoar-core";
-import { inferModelCapabilities } from "loopsoar-core/modelCapabilities";
+import { enrichModelSpec, inferModelCapabilities } from "loopsoar-core/modelCapabilities";
 import type { LlmClient } from "loopsoar-core/llm";
 import { ToolRegistry, type ToolDefinition } from "loopsoar-core/tools/registry";
 import { ChatService, type ChatStreamResult, type PermissionRequestEvent } from "loopsoar-services";
@@ -55,6 +55,7 @@ import {
 import { AskBus } from "./askBus.js";
 import { browseFetch, browseHeaders, extractHtmlText, extractHtmlTitle, searchUrlFor } from "./browseProxy.js";
 import { handleBrowseRoutes } from "./browseRoutes.js";
+import { handleModelProbeRoutes } from "./modelProbeRoutes.js";
 import { installKernelUpgrade } from "./kernelSocket.js";
 import { HostAuth } from "./auth.js";
 import { describeMobileLlm, mobileLlmInfo } from "./llm.js";
@@ -101,7 +102,7 @@ import { sanitizeSessionId } from "./sessionId.js";
 import { SessionMetaStore } from "./sessionMeta.js";
 import { DEFAULT_WORKSPACE_ID, WorkspaceStore } from "./workspaces.js";
 // 类型从 protocol 走：协议是唯一对外契约，别在路由里自造形状。
-import { SettingsStore, fetchModelsFrom, testConnection, type SettingsSeed } from "./settings.js";
+import { SettingsStore, fetchModelsFrom, previewHeaders, testConnection, type SettingsSeed } from "./settings.js";
 import { createSoulStore } from "./soulStore.js";
 import { SkillHost } from "./skills.js";
 import { HostSpillStore } from "./spill.js";
@@ -547,7 +548,8 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   const chat = new ChatService({
     ...(injectedLlm ? { llm: injectedLlm } : {}),
     // 惰性取客户端：设置页保存后下一轮就生效，不需要重启宿主。
-    getLlm: () => injectedLlm ?? settings.buildClient(),
+    // sessionId 会渲染进 {{sessionId}} 这类模板头（OpenCode 要求每会话一个）。
+    getLlm: (sessionId?: string) => injectedLlm ?? settings.buildClient(sessionId),
     platform,
     registry,
     sandbox,
@@ -879,41 +881,17 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
       return;
     }
 
-    // /api/models/fetch：用**表单草稿**里的连接信息拉一次模型列表（不落盘）。
-    //
-    // 为什么参数化：供应商还在填写阶段，Key 与 Base URL 只在内存里。
-    // 若要求"先保存再拉取"，一旦 Key 错了就会在磁盘上留一份坏配置，
-    // 用户下次打开看到的是一堆报错而不是"再试一次"。
-    if (pathname === "/api/models/fetch") {
-      if (method !== "POST") {
-        sendJson(res, 405, { error: "方法不允许" });
-        return;
-      }
-      const body = (await readJsonBody(req)) as {
-        baseUrl?: unknown;
-        apiKey?: unknown;
-        apiFormat?: unknown;
-        headers?: unknown;
-      };
-      const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl : "";
-      if (!baseUrl.trim()) {
-        sendJson(res, 400, { error: "缺少 Base URL" });
-        return;
-      }
-      const listed = await fetchModelsFrom({
-        baseUrl,
-        ...(typeof body.apiKey === "string" && body.apiKey ? { apiKey: body.apiKey } : {}),
-        ...(typeof body.apiFormat === "string"
-          ? { apiFormat: body.apiFormat as "auto" | "openai" | "anthropic" }
-          : {}),
-        ...(typeof body.headers === "string" ? { headers: body.headers } : {}),
-      });
-      sendJson(res, 200, {
-        ok: true,
-        supported: listed.supported,
-        ...(listed.reason ? { reason: listed.reason } : {}),
-        models: listed.models,
-      } satisfies ModelsResponse);
+    // 模型探测的两条路由（拉列表 / 看请求头）在 modelProbeRoutes.ts：
+    // 它们共享"用表单草稿打一次上游"的语义，放在总表里只会把两边都搅浑。
+    if (
+      await handleModelProbeRoutes({
+        pathname,
+        method,
+        readBody: async () => (await readJsonBody(req)) as Record<string, unknown>,
+        sendJson,
+        res,
+      })
+    ) {
       return;
     }
 
@@ -1029,6 +1007,8 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
         message?: unknown;
         mode?: unknown;
         workspaceId?: unknown;
+        /** 推理等级（低/中/高…）；缺省表示"按模型默认"，不传即不思考。 */
+        reasoningEffort?: unknown;
       };
       const message = asString(body.message);
       if (!message) {
@@ -1055,7 +1035,11 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
       // stream() 同步段已完成 startTurn，所以紧接着读到的 turn 就是本轮号
       let stream: Promise<ChatStreamResult>;
       try {
-        stream = chat.stream({ message, sessionId, mode });
+        const effort =
+          typeof body.reasoningEffort === "string" && body.reasoningEffort.trim()
+            ? body.reasoningEffort.trim()
+            : undefined;
+        stream = chat.stream({ message, sessionId, mode, ...(effort ? { reasoningEffort: effort } : {}) });
       } catch (err) {
         activeSessions.delete(sessionId);
         sendJson(res, 500, { error: err instanceof Error ? err.message : "启动对话失败" });
@@ -1603,17 +1587,3 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
 
   return host;
 }
-
-/** 启动日志（绝不含 token / apiKey）。 */
-export function formatMobileHostBanner(host: MobileHost, address: MobileHostAddress): string {
-  return [
-    "Loopsoar 移动端宿主已启动",
-    "  " + address.url,
-    "  数据目录 " + host.dataDir,
-    "  工作区 " + host.workspaceRoot,
-    "  工具 " + host.registry.list().length + " 个",
-    "  配对码 " + host.auth.code + "（单次有效，配对后失效）",
-    "  " + describeMobileLlm(host.llmInfo),
-  ].join("\n");
-}
-

@@ -3287,61 +3287,6 @@ button:active:not(:disabled) { transform: scale(0.985); }
    ═══════════════════════════════════════════════════════════════════════ */
 
 /* ── 顶栏：引擎拨片 ───────────────────────────────────────────────────── */
-.app-engine-pill {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 34px;
-  padding: 2px;
-  border-radius: 999px;
-  background: var(--ink-3);
-  flex: 0 0 auto;
-}
-.app-engine-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 32px;
-  height: 30px;
-  border-radius: 999px;
-  background: var(--ember);
-  transition: transform 180ms var(--ease-out), background 180ms var(--ease-out);
-  z-index: 0;
-}
-.app-engine-thumb.is-browser { transform: translateX(32px); }
-.app-engine-opt {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 30px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--paper-mute);
-  cursor: pointer;
-  transition: color 160ms var(--ease-out);
-}
-.app-engine-opt.is-active { color: #0a0a0b; }
-.app-engine-sep { width: 1px; height: 16px; background: var(--ink-4); margin: 0 2px; z-index: 1; }
-.app-engine-expand {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 30px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--paper-dim);
-  cursor: pointer;
-}
-.app-engine-expand:active { background: var(--ink-4); }
 
 /* 顶栏去掉那根横线：改用底部渐隐阴影，视觉上仍然"压住"内容但不切一刀 */
 .app-topbar {
@@ -3634,71 +3579,7 @@ button:active:not(:disabled) { transform: scale(0.985); }
 }
 
 /* 拨片：永远在最左，两档 + 列表按钮。列表按钮在浏览器侧收起。 */
-.app-engine-pill {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  height: 34px;
-  padding: 2px;
-  border-radius: 999px;
-  background: var(--ink-3);
-  flex: 0 0 auto;
-  overflow: hidden;
-}
-.app-engine-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 32px;
-  height: 30px;
-  border-radius: 999px;
-  background: var(--ember);
-  transition: transform 220ms var(--ease-out);
-  z-index: 0;
-}
-.app-engine-thumb.is-browser { transform: translateX(32px); }
-.app-engine-opt {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 30px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--paper-mute);
-  cursor: pointer;
-  transition: color 180ms var(--ease-out);
-}
-.app-engine-opt.is-active { color: #0a0a0b; }
-.app-engine-list {
-  position: relative;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 30px;
-  margin-left: 2px;
-  border: 0;
-  border-left: 1px solid var(--ink-4);
-  border-radius: 0 999px 999px 0;
-  background: transparent;
-  color: var(--paper-dim);
-  cursor: pointer;
-  overflow: hidden;
-  transition: width 220ms var(--ease-out), opacity 160ms var(--ease-out), margin 220ms var(--ease-out);
-}
 /* 收起态：宽度与透明度一起过渡，而不是 display:none —— 后者会"啪"地消失。 */
-.app-engine-list.is-hidden {
-  width: 0;
-  margin-left: 0;
-  opacity: 0;
-  border-left-color: transparent;
-  pointer-events: none;
-}
 
 /* 右下角设置：固定位置，落在拇指自然落点。 */
 .app-fab-settings {
@@ -3814,16 +3695,6 @@ button:active:not(:disabled) { transform: scale(0.985); }
 
 /* 图标在容器里必须严格居中：line-height 与 vertical-align 会让某些图标偏上/偏下。 */
 .app-icon-btn svg,
-.app-engine-opt svg,
-.app-engine-list svg,
-.app-fab-settings svg,
-.settings-nav-icon svg,
-.settings-action svg,
-.drawer-row svg,
-.composer-model-chip svg {
-  display: block;
-  margin: 0;
-}
 .app-icon-btn, .app-engine-opt, .app-engine-list, .app-fab-settings,
 .settings-nav-icon, .settings-action, .drawer-row {
   line-height: 0;
@@ -3831,19 +3702,9 @@ button:active:not(:disabled) { transform: scale(0.985); }
 
 
 /* 拨片滑块：默认在左（浏览器），.is-agent 时推到右（Agent）。 */
-.app-engine-thumb { transform: translateX(0); }
-.app-engine-thumb.is-agent { transform: translateX(32px); }
-.app-engine-thumb.is-browser { transform: translateX(0); }
 
 /* 拨片宽度必须恒定：列表按钮收起时若让容器变窄，"滑块"看起来会整体左移（截图里对不上的真因）。
    保留按钮占位，只淡出内容 —— 位置稳定，视觉上仍然"只剩拨片"。 */
-.app-engine-list.is-hidden {
-  width: 30px;
-  margin-left: 2px;
-  opacity: 0;
-  border-left-color: var(--ink-4);
-  pointer-events: none;
-}
 
 /* 跟手拖动期间关掉过渡：否则每一帧都在追动画，手感发黏。 */
 .drawer.is-dragging { transition: none; }
@@ -3880,26 +3741,8 @@ button:active:not(:disabled) { transform: scale(0.985); }
    用户要的是"框格跟着收起"，所以这里必须真的减宽（不是留占位）。
    位置不会跑：拨片贴顶栏左侧，减宽发生在右端；滑块按 left 定位，
    所以"滑块对不上界面"不会再出现。 */
-.app-engine-pill {
-  transition: none;
-}
-.app-engine-list {
-  transition: width 200ms var(--ease-out), opacity 110ms linear, margin 200ms var(--ease-out),
-    padding 200ms var(--ease-out);
-}
-.app-engine-list.is-hidden {
-  width: 0;
-  min-width: 0;
-  padding: 0;
-  margin-left: 0;
-  border-left-color: transparent;
-  opacity: 0;
-  pointer-events: none;
-  overflow: hidden;
-}
 /* 收起时图标不参与压缩：容器宽度归零，图标保持原尺寸被裁掉，
    否则会被 flex 挤成一条竖线（"图标显示异常"就是这个）。 */
-.app-engine-list svg { flex: none; }
 
 /* ── 手势可用性的关键一行 ────────────────────────────────────────────────
    没有 touch-action 时，横向拖动会被浏览器当成"滚动/回弹"吞掉，
@@ -4162,3 +4005,525 @@ button:active:not(:disabled) { transform: scale(0.985); }
   font-size: 12px;
   cursor: pointer;
 }
+
+
+/* ═══════════════════════════════════════════════════════════════════════
+   顶栏拨片（唯一一份定义）
+   ═══════════════════════════════════════════════════════════════════════
+   之前这份样式在 app.css 里出现了五次，彼此覆盖：有的写 30px、有的 32px，
+   有的把滑块推到右边、有的留在左边。结果就是"滑块和图标怎么看都不对齐"。
+   现在只保留这一份，数值全部对齐到同一套栅格：
+
+     pill 高 36 = padding 2 + opt 高 32
+     opt  宽 34 = thumb 宽 34（滑块与档位同宽同高，居中就是天然对齐）
+
+   图标本身的居中靠 flex + line-height: 0：行内 SVG 的基线偏移（vertical-align）
+   在按钮里会把图标往下压，这一行必须显式写。
+   ─────────────────────────────────────────────────────────────────────── */
+.app-engine-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--ink-3);
+  flex: 0 0 auto;
+  overflow: hidden;
+  /* 收起列表键时整体变窄：宽度变化要有过渡，否则框格是"跳"而不是"收" */
+  transition: padding-right 200ms var(--ease-out);
+}
+
+/* 滑块与档位同尺寸，left 定位，位移正好一个档位宽 */
+.app-engine-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 34px;
+  height: 32px;
+  border-radius: 999px;
+  background: var(--ember);
+  transform: translateX(0);
+  transition: transform 220ms var(--ease-out);
+  z-index: 0;
+}
+/* 左档=浏览器、右档=Agent：滑块跟着"当前在哪一侧"走 */
+.app-engine-thumb.is-agent { transform: translateX(34px); }
+
+.app-engine-opt {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--paper-mute);
+  cursor: pointer;
+  line-height: 0;
+  transition: color 160ms var(--ease-out);
+}
+.app-engine-opt.is-active { color: #0a0a0b; }
+.app-engine-opt svg { display: block; margin: 0; }
+
+/* 列表键：默认展开，浏览器侧整格收窄（宽度与内边距一起过渡） */
+.app-engine-list {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--ink-4);
+  border-radius: 0 999px 999px 0;
+  background: transparent;
+  color: var(--paper-dim);
+  cursor: pointer;
+  line-height: 0;
+  overflow: hidden;
+  transition: width 200ms var(--ease-out), margin 200ms var(--ease-out),
+    border-color 160ms linear, opacity 120ms linear;
+}
+.app-engine-list svg { display: block; margin: 0; flex: none; }
+.app-engine-list.is-hidden {
+  width: 0;
+  margin-left: 0;
+  border-left-color: transparent;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 顶栏里的图标按钮同样按 line-height:0 处理（行盒会把 SVG 压偏） */
+.app-icon-btn { line-height: 0; }
+.app-icon-btn svg { display: block; margin: 0; }
+
+
+
+/* ═══════════════════════════════════════════════════════════════════════
+   底部弹窗（sheet）：模型选择 / 思考深度
+   ═══════════════════════════════════════════════════════════════════════
+   之前模型选择弹窗"错位且能上下滑"的真因：
+     .dialog-backdrop 是 position:fixed，但 .dialog 没有自己的定位上下文，
+     高度靠内容撑开（max-height:82vh），而 .model-picker-list 又是 flex:1 + overflow:auto。
+     两者一叠加，列表内部滚动和弹窗自身的滚动同时存在，
+     弹窗就随着内容高度在视口里"浮"起来了。
+   现在把弹窗钉在底部：fixed + inset(0,0,0,0) 的 flex 容器，
+   弹窗本体 margin-top:auto 贴底，高度固定 78vh，滚动只发生在列表里。
+   ─────────────────────────────────────────────────────────────────────── */
+.sheet-backdrop,
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  background: rgba(0, 0, 0, .68);
+  /* 遮罩自身不滚动：任何滚动都该发生在弹窗内部 */
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.sheet,
+.dialog {
+  position: relative;
+  width: 100%;
+  max-width: 620px;
+  margin: 0 auto;
+  height: 76vh;
+  max-height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  background: var(--ink-1);
+  border-radius: 22px 22px 0 0;
+  padding: 8px 16px calc(14px + env(safe-area-inset-bottom));
+  box-shadow: 0 -14px 44px rgba(0, 0, 0, .65);
+  overflow: hidden;
+}
+
+.sheet-grip {
+  width: 40px;
+  height: 4px;
+  margin: 0 auto 8px;
+  border-radius: 999px;
+  background: var(--ink-4);
+  flex: none;
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 10px;
+  flex: none;
+}
+.sheet-title { flex: 1; font-size: 16px; font-weight: 700; color: var(--paper); }
+.sheet-close {
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ink-3);
+  color: var(--paper-dim);
+  cursor: pointer;
+  line-height: 0;
+}
+
+/* 供应商切换：横向滚动条带，不换行 */
+.sheet-tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 8px;
+  flex: none;
+  scrollbar-width: none;
+}
+.sheet-tabs::-webkit-scrollbar { display: none; }
+.sheet-tab {
+  flex: none;
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ink-2);
+  color: var(--paper-dim);
+  font-size: 13px;
+  cursor: pointer;
+}
+.sheet-tab.is-on { background: var(--ink-4); color: var(--paper); font-weight: 600; }
+
+/* 模型列表：唯一的滚动区域 */
+.sheet-models,
+.model-picker-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sheet-model {
+  width: 100%;
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 13px;
+  background: var(--ink-2);
+  color: var(--paper);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.sheet-model.is-on { border-color: var(--ember); background: var(--ink-3); }
+.sheet-model-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-model-provider { flex: none; font-size: 11.5px; color: var(--paper-mute); }
+.sheet-radio {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--ink-4);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #0a0a0b;
+  line-height: 0;
+}
+.sheet-radio.is-on { background: var(--ember); border-color: var(--ember); }
+
+/* 思考深度：等分按钮组，一行放得下就不换行 */
+.sheet-section { flex: none; padding-top: 12px; }
+.sheet-section-label { font-size: 12px; color: var(--paper-mute); margin-bottom: 8px; }
+.sheet-levels {
+  display: grid;
+  gap: 4px;
+  grid-template-columns: repeat(5, 1fr);
+}
+.sheet-levels.is-tight { grid-template-columns: repeat(2, 1fr); }
+.sheet-level {
+  min-height: 38px;
+  border: 0;
+  border-radius: 11px;
+  background: var(--ink-2);
+  color: var(--paper-dim);
+  font-size: 13px;
+  cursor: pointer;
+}
+.sheet-level.is-on { background: var(--ink-4); color: var(--paper); font-weight: 600; }
+.sheet-hint { margin-top: 8px; font-size: 11.5px; line-height: 1.5; color: var(--paper-mute); }
+
+.sheet-manage {
+  flex: none;
+  margin-top: 10px;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  border-radius: 13px;
+  background: transparent;
+  color: var(--ember);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.sheet-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--paper-mute);
+  text-align: center;
+  padding: 0 20px;
+}
+.sheet-empty-title { color: var(--paper); font-size: 15px; font-weight: 600; }
+.sheet-empty-sub { font-size: 12.5px; line-height: 1.6; }
+.sheet-empty .settings-btn { margin-top: 6px; }
+
+/* 模型选择弹窗（供应商页里那个）也套用固定高度，不再"随内容浮" */
+.model-picker-head, .model-picker-count, .model-picker-foot { flex: none; }
+
+/* ── 会话错误卡片 ─────────────────────────────────────────────────────
+   状态条只有一行，被左侧"已连接 / 2k / 512k"挤到只剩三十来像素，
+   长错误会在那里逐字换行成一列红字。错误改成对话区顶部的整宽卡片：
+   给足宽度、可读、可关闭，并明确写出常见原因。 */
+.chat-error-card {
+  flex: none;
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 8px 14px 0;
+  padding: 12px 12px 12px 14px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--danger, #d3563f) 14%, var(--ink-1));
+  color: var(--paper);
+}
+.chat-error-card > svg { flex: none; margin-top: 2px; color: var(--danger, #d3563f); }
+.chat-error-body { flex: 1; min-width: 0; }
+.chat-error-title { font-size: 13.5px; font-weight: 700; margin-bottom: 4px; }
+.chat-error-detail {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--paper-dim);
+  /* 原文可能是几百字 JSON：最多四行，超出才省略，仍然可复制 */
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+.chat-error-hint { margin-top: 6px; font-size: 11.5px; color: var(--paper-mute); }
+.chat-error-dismiss {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--paper-mute);
+  cursor: pointer;
+  line-height: 0;
+}
+
+/* 状态条不再承载错误：单行、可截断，只留状态与数字 */
+.chat-statusbar { flex-wrap: nowrap; overflow: hidden; }
+.chat-statusbar > * { flex: none; }
+.chat-status-error { display: none; }
+
+/* ── 顶栏右上角动作 ─────────────────────────────────────────────────── */
+.app-topbar-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+
+/* 模型 chip 上的思考档位小标签 */
+.composer-model-effort {
+  flex: none;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--ink-4);
+  color: var(--paper-dim);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+/* ── 整页只有一个滚动容器 ─────────────────────────────────────────────
+   症状：会话内能滚，右侧还多出一条"整页"滚动条。
+   原因：#root 是 100dvh，但 .app-shell 里的滑轨 .app-stage 宽 200%，
+   横向溢出把 html 也撑出了滚动区（overflow-x:hidden 只挡住了 x，
+   y 方向仍可被内容顶开）。
+   修法：html/body/#root 全部锁定 dvh 且 overflow:hidden，
+   滚动只允许发生在 .chat-stream / .sheet-models 这些明确的容器里。 */
+html, body, #root {
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.app-shell { height: 100dvh; max-height: 100dvh; overflow: hidden; }
+.app-main { overflow: hidden; }
+.app-stage { overflow: hidden; }
+.app-page { overflow: hidden; }
+.chat-page { min-height: 0; overflow: hidden; }
+.chat-stream { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+
+
+
+/* 弹窗高度改为"内容决定，但有上限"：
+   固定 76vh 在只有两三个模型时是一大片空气，而列表很长时又要靠内部滚动。
+   现在弹窗本身按内容长，模型列表单独设上限（42vh）并在内部滚动——
+   滚动条永远只出现在列表里，弹窗位置不会随内容上下浮动。 */
+.sheet,
+.dialog {
+  height: auto;
+  max-height: calc(100dvh - 56px);
+}
+.sheet-models,
+.model-picker-list {
+  flex: 0 1 auto;
+  max-height: 42vh;
+}
+.sheet-empty { min-height: 220px; }
+
+
+/* 模型行右侧：供应商名与单选圈之间留出间距，否则长名会顶到圈上 */
+.sheet-model-provider { margin-right: 4px; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+
+/* 固定项（不可勾选）：只用来"告知"，因此不给按下态，也不抢焦点 */
+.model-effort-chip.is-fixed {
+  cursor: default;
+  background: var(--ink-2);
+  opacity: .92;
+}
+.model-effort-fixed-tag {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--paper-mute);
+}
+
+/* 档位后面标出真实发出去的字符串：让人一眼知道"高"对应的是 high，
+   排查 400 时不用猜到底发了什么。 */
+.model-effort-value {
+  margin-left: auto;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-size: 11px;
+  color: var(--paper-mute);
+}
+
+/* 弹窗底部：主按钮「完成」+ 次要入口「管理模型与供应商」 */
+.sheet-actions {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+}
+.sheet-done {
+  min-height: 46px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--ember);
+  color: #0a0a0b;
+  font-size: 14.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.sheet-actions .sheet-manage { margin-top: 0; }
+
+/* ── 「回到最新」浮动条 ────────────────────────────────────────────────
+   只在用户往上翻时出现（锁在底部时不占位），并显示期间积累的新消息数。
+   放在输入框上方一点点：既在拇指范围内，又不挡正文最后一行。 */
+.chat-page { position: relative; }
+.chat-jump-latest {
+  position: absolute;
+  left: 50%;
+  bottom: calc(96px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ink-4);
+  color: var(--paper);
+  font-size: 12.5px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .55);
+  cursor: pointer;
+  animation: jump-in 160ms var(--ease-out) both;
+}
+.chat-jump-latest svg { display: block; }
+@keyframes jump-in {
+  from { opacity: 0; transform: translate(-50%, 8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+
+/* ── 「实际会发出的请求头」预览 ────────────────────────────────────────
+   默认头是隐式的：不给用户看，他就只能靠 400 反推缺什么。
+   这里按来源上色——灰=默认、橙=供应商必需、白=自己填的。 */
+.provider-headers-preview {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--ink-2);
+}
+.provider-headers-title { font-size: 11.5px; color: var(--paper-mute); margin-bottom: 6px; }
+.provider-headers-preview ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.hp-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-family: ui-monospace, "SFMono-Regular", Menlo, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.hp-name { flex: none; color: var(--paper); }
+.hp-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--paper-dim);
+}
+.hp-src {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+  background: var(--ink-4);
+  color: var(--paper-mute);
+}
+.hp-default .hp-value { color: var(--paper-mute); }
+.hp-provider .hp-name, .hp-provider .hp-src { color: var(--ember); }
+.hp-custom .hp-name { color: var(--paper); font-weight: 600; }
+

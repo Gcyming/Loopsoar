@@ -470,7 +470,13 @@ try {
   const srcRoot = path.join(ANDROID_DIR, 'src');
   const javas = fs.existsSync(srcRoot) ? walk(srcRoot).filter((f) => f.endsWith('.java')) : [];
   if (!javas.length) die('src 下没有 .java：' + srcRoot);
-  fs.writeFileSync(D.sources, javas.map((f) => path.join(srcRoot, f).replace(/\\/g, '/')).join('\n') + '\n', 'utf8');
+  // javac 的 @argfile 按**空白**切分参数，路径里有空格（"Parent file"）就会被拆成
+  // 两个"文件名"。argfile 支持用双引号包住整条路径，这里逐行加引号。
+  fs.writeFileSync(
+    D.sources,
+    javas.map((f) => '"' + path.join(srcRoot, f).replace(/\\/g, '/') + '"').join('\n') + '\n',
+    'utf8',
+  );
   fs.mkdirSync(D.classes, { recursive: true });
   run('3/10 javac', JAVAC, [
     '-source', SRC_LANG, '-target', SRC_LANG,

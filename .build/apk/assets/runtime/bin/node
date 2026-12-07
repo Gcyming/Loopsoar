@@ -1,0 +1,18 @@
+#!/system/bin/sh
+# 终端 / ops_run_code 里的 node 包装：
+#   .so 已随 APK 装进 nativeLibraryDir（Android 7+ 只信默认命名空间），
+#   这里从原生壳落盘的 .native-lib-dir 读路径，并兼容 desktop/proot 的私有 lib 目录。
+d="$(cd "$(dirname "$0")" && pwd)"
+root="$(cd "$d/.." && pwd)"
+libs=""
+if [ -f "$root/.native-lib-dir" ]; then
+  native_lib="$(cat "$root/.native-lib-dir")"
+  if [ -n "$native_lib" ]; then libs="$native_lib"; fi
+fi
+if [ -d "$root/lib" ]; then
+  if [ -n "$libs" ]; then libs="$libs:$root/lib"; else libs="$root/lib"; fi
+fi
+if [ -n "$libs" ]; then
+  LD_LIBRARY_PATH="$libs" exec "$d/node.real" "$@"
+fi
+exec "$d/node.real" "$@"

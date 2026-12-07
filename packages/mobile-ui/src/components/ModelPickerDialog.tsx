@@ -9,9 +9,21 @@
  */
 import { useMemo, useState } from "react";
 import { Icon } from "../icons/index.js";
+import { Portal } from "./Portal.js";
 
+/**
+ * 弹窗里的一行。
+ *
+ * 除 id 外还带宿主推断出的能力：选中时一并写进模型配置，
+ * 用户进去改的是"不对的那一项"，而不是从空白开始填。
+ */
 export interface ModelOption {
   id: string;
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  vision?: boolean;
+  thinking?: boolean;
+  thinkingEfforts?: string[];
   /** 已经在供应商里的模型：默认勾上，取消勾选即移除。 */
   existing?: boolean;
 }
@@ -55,6 +67,7 @@ export function ModelPickerDialog({ options, initialSelected, onCancel, onConfir
   };
 
   return (
+    <Portal>
     <div className="dialog-backdrop" onClick={onCancel} role="presentation">
       <div className="dialog model-picker" onClick={(event) => event.stopPropagation()} role="dialog" aria-modal="true">
         <div className="model-picker-head">
@@ -126,5 +139,6 @@ export function ModelPickerDialog({ options, initialSelected, onCancel, onConfir
         </div>
       </div>
     </div>
+    </Portal>
   );
 }

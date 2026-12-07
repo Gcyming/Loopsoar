@@ -11,23 +11,44 @@
  * 为什么拉列表要用草稿参数而不是已保存设置：此时 Key 只在内存里。
  * 若强制"先保存再拉取"，一旦 Key 写错，磁盘上就留了一份坏配置。
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Icon } from "../icons/index.js";
 import { Segmented } from "../components/Segmented.js";
 import { ModelPickerDialog, type ModelOption } from "../components/ModelPickerDialog.js";
 import type { ModelsApi } from "../api/modelsApi.js";
+import type { HeaderPreviewRow, HeadersApi } from "../api/headersApi.js";
 import type { ProviderConfig, ProviderModel } from "../api/types.js";
 import type { SettingsHandle } from "../hooks/useSettings.js";
 
 export interface ProviderFormPageProps {
   settings: SettingsHandle;
   modelsApi: ModelsApi;
+  headersApi: HeadersApi;
   /** null = 新建。 */
   provider: ProviderConfig | null;
   onDone: () => void;
 }
 
-const EFFORTS = ["低", "中", "高", "超高", "最高"];
+/**
+ * 思考档位。
+ *
+ * "默认"不是第六个档位，而是**关闭**：不传 reasoningEffort，厂商用它自己的默认
+ * （绝大多数 OpenAI 兼容端点等于不思考）。放在第一位且永远可选——
+ * 用户需要"这一问别想那么久"的出口，而不是只能在五个档位里挑一个。
+ */
+/**
+ * 档位的**值**必须是上游词汇（minimal/low/medium/high/xhigh/max）。
+ * 这里显示中文、存英文：把中文当值发出去会被 400 拒掉。
+ */
+const EFFORTS: { value: string; label: string }[] = [
+  { value: "minimal", label: "极低" },
+  { value: "low", label: "低" },
+  { value: "medium", label: "中" },
+  { value: "high", label: "高" },
+  { value: "xhigh", label: "超高" },
+  { value: "max", label: "最高" },
+];
+const DEFAULT_EFFORT_LABEL = "默认（关闭思考）";
 
 function blankProvider(): ProviderConfig {
   return {
@@ -40,7 +61,7 @@ function blankProvider(): ProviderConfig {
   };
 }
 
-export function ProviderFormPage({ settings, modelsApi, provider, onDone }: ProviderFormPageProps) {
+export function ProviderFormPage({ settings, modelsApi, headersApi, provider, onDone }: ProviderFormPageProps) {
   const [form, setForm] = useState<ProviderConfig>(provider ?? blankProvider());
   const [apiKey, setApiKey] = useState("");
   const [headers, setHeaders] = useState(settings.draft?.headers ?? "");
@@ -55,6 +76,13 @@ export function ProviderFormPage({ settings, modelsApi, provider, onDone }: Prov
   const patch = (next: Partial<ProviderConfig>) => setForm((prev) => ({ ...prev, ...next }));
 
   const [testing, setTesting] = useState(false);
+  /**
+   * 实际会发出去的请求头（含内置默认与供应商必需头）。
+   *
+   * 为什么要展示：默认头是隐式的，用户看不到自己少了什么、填的覆盖了哪一条。
+   * 之前只能靠 400 报错反推——把合并结果摊开比任何文档都直接。
+   */
+  const [effectiveHeaders, setEffectiveHeaders] = useState<HeaderPreviewRow[]>([]);
   const [testResult, setTestResult] = useState<{ ok: boolean; latencyMs?: number; error?: string } | null>(null);
 
   const canFetch = form.baseUrl.trim().length > 0;
@@ -100,7 +128,8 @@ export function ProviderFormPage({ settings, modelsApi, provider, onDone }: Prov
         setPicking(true);
         return;
       }
-      setOptions(result.models.map((row) => ({ id: row.id })));
+      // 把宿主推断好的能力一起带进弹窗：选中后直接填进模型，用户只需修正不对的地方。
+      setOptions(result.models.map((row) => row));
       setNotice(`拉到 ${result.models.length} 个模型`);
       setPicking(true);
     } catch (err) {
@@ -113,7 +142,24 @@ export function ProviderFormPage({ settings, modelsApi, provider, onDone }: Prov
   const confirmPick = (ids: string[]) => {
     setForm((prev) => {
       const existing = new Map(prev.models.map((m) => [m.id, m]));
-      const models: ProviderModel[] = ids.map((id) => existing.get(id) ?? { id });
+      const fetched = new Map(options.map((option) => [option.id, option]));
+      const models: ProviderModel[] = ids.map((id) => {
+        const before = existing.get(id);
+        if (before) return before;
+        // 新选的模型：把宿主推断出的能力直接落进表单。
+        const caps = fetched.get(id);
+        if (!caps) return { id };
+        return {
+          id,
+          ...(caps.contextWindow !== undefined ? { contextWindow: caps.contextWindow } : {}),
+          ...(caps.maxOutputTokens !== undefined ? { maxOutputTokens: caps.maxOutputTokens } : {}),
+          ...(caps.vision !== undefined ? { vision: caps.vision } : {}),
+          ...(caps.thinking !== undefined ? { thinking: caps.thinking } : {}),
+          ...(caps.thinkingEfforts && caps.thinkingEfforts.length > 0
+            ? { thinkingEfforts: caps.thinkingEfforts }
+            : {}),
+        };
+      });
       return { ...prev, models };
     });
     setPicking(false);
@@ -136,6 +182,8 @@ export function ProviderFormPage({ settings, modelsApi, provider, onDone }: Prov
       ...form,
       name: form.name.trim(),
       baseUrl: form.baseUrl.trim().replace(/\/+$/, ""),
+      // Key 随供应商一起存（空串在宿主侧会继承旧值，不会把已存的抹掉）。
+      ...(apiKey ? { apiKey } : {}),
       hasKey: form.hasKey || apiKey.length > 0,
     };
     const existing = settings.draft?.providers ?? [];
@@ -145,17 +193,36 @@ export function ProviderFormPage({ settings, modelsApi, provider, onDone }: Prov
     const isFirstProvider = providers.length === 1;
     const activeId = settings.draft?.activeProviderId;
 
-    if (apiKey) settings.setApiKey(apiKey);
     // 一次性合并 + 保存：请求头是全局设置（描述"这台设备发出的所有请求"），
     // 新建第一家时顺手把第一个模型设为当前，省掉"配好了却还是未配置"的困惑。
-    const ok = await settings.saveNow({
-      providers,
-      headers,
-      ...(isFirstProvider || !activeId ? { activeProviderId: saved.id, model: first } : {}),
-      ...(isFirstProvider || !activeId ? { baseUrl: saved.baseUrl, apiFormat: saved.apiFormat } : {}),
-    });
+    // Key 用参数显式传：此时 setApiKey 还没进 state，靠闭包读会拿到空串。
+    const ok = await settings.saveNow(
+      {
+        providers,
+        headers,
+        ...(isFirstProvider || !activeId ? { activeProviderId: saved.id, model: first } : {}),
+        ...(isFirstProvider || !activeId ? { baseUrl: saved.baseUrl, apiFormat: saved.apiFormat } : {}),
+      },
+      apiKey,
+    );
     if (ok) onDone();
   };
+
+  // 连接信息一变就重新取一次"最终请求头"：这是用户唯一能直观核对的地方。
+  useEffect(() => {
+    let alive = true;
+    void headersApi
+      .preview({ baseUrl: form.baseUrl.trim(), providerName: form.name, headers })
+      .then((rows) => {
+        if (alive) setEffectiveHeaders(rows);
+      })
+      .catch(() => {
+        if (alive) setEffectiveHeaders([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [headersApi, form.baseUrl, form.name, headers]);
 
   const firstModel = useMemo(() => form.models[0]?.id ?? "", [form.models]);
 
@@ -223,10 +290,34 @@ export function ProviderFormPage({ settings, modelsApi, provider, onDone }: Prov
             className="settings-input provider-headers"
             value={headers}
             rows={3}
-            placeholder={"x-opencode-session: xxx\nHTTP-Referer: https://example.com"}
+            placeholder={"x-tenant: my-org\nHTTP-Referer: https://example.com"}
             onChange={(event) => setHeaders(event.target.value)}
           />
-          <span className="settings-hint">每行一条 Name: Value，会覆盖同名默认头。</span>
+          <span className="settings-hint">
+            每行一条 Name: Value，会覆盖同名默认头。支持变量 {"{{sessionId}}"}、{"{{requestId}}"}、
+            {"{{timestamp}}"}、{"{{model}}"}（按会话/请求替换）。
+          </span>
+          <span className="settings-hint">
+            默认头已内置：User-Agent / Accept / X-Title；OpenCode Go 还会自动带上 x-opencode-session。
+            这里只需填「上游额外要求」的那些。
+          </span>
+
+          {effectiveHeaders.length > 0 ? (
+            <div className="provider-headers-preview">
+              <div className="provider-headers-title">实际会发出的请求头</div>
+              <ul>
+                {effectiveHeaders.map((row) => (
+                  <li key={row.name} className={"hp-row hp-" + row.source}>
+                    <span className="hp-name">{row.name}</span>
+                    <span className="hp-value">{row.value}</span>
+                    <span className="hp-src">
+                      {row.source === "default" ? "默认" : row.source === "provider" ? "供应商" : "你填的"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </label>
       </section>
 
@@ -290,8 +381,15 @@ export function ProviderFormPage({ settings, modelsApi, provider, onDone }: Prov
                         onClick={() => {
                           // 选为当前 = 改 activeProviderId + model，并立即落盘：
                           // 这是"我要用它"，不是草稿的一部分，不该等保存按钮。
-                          settings.upsertProvider({ ...form, models: form.models });
-                          void settings.saveNow({ activeProviderId: form.id, model: model.id, baseUrl: form.baseUrl, apiFormat: form.apiFormat });
+                          settings.upsertProvider({
+                            ...form,
+                            models: form.models,
+                            ...(apiKey ? { apiKey } : {}),
+                          } as ProviderConfig);
+                          void settings.saveNow(
+                            { activeProviderId: form.id, model: model.id, baseUrl: form.baseUrl, apiFormat: form.apiFormat },
+                            apiKey,
+                          );
                         }}
                       >
                         设为当前
@@ -368,12 +466,26 @@ export function ProviderFormPage({ settings, modelsApi, provider, onDone }: Prov
                         <>
                           <div className="settings-hint">支持哪些档位（可多选）</div>
                           <div className="model-effort-grid">
+                            {/*
+                              「默认（关闭思考）」是**固定项**，不是可勾选的档位。
+                              它表示"这一问不传 reasoningEffort，用厂商默认"，
+                              任何开了思考的模型都天然支持它；做成复选框只会让人以为
+                              "不勾就用不了"，然后去勾一个本来就不存在的档位。
+                              所以这里画成只读行，说明它的存在。
+                            */}
+                            <div className="model-effort-chip is-on is-fixed" aria-disabled="true">
+                              <span className="model-effort-box is-on">
+                                <Icon name="check" size={12} />
+                              </span>
+                              {DEFAULT_EFFORT_LABEL}
+                              <span className="model-effort-fixed-tag">始终可用</span>
+                            </div>
                             {EFFORTS.map((item) => {
                               const list = model.thinkingEfforts ?? [];
-                              const on = list.includes(item);
+                              const on = list.includes(item.value);
                               return (
                                 <button
-                                  key={item}
+                                  key={item.value}
                                   type="button"
                                   aria-pressed={on}
                                   className={"model-effort-chip" + (on ? " is-on" : "")}
@@ -384,8 +496,8 @@ export function ProviderFormPage({ settings, modelsApi, provider, onDone }: Prov
                                           ? {
                                               ...m,
                                               thinkingEfforts: on
-                                                ? list.filter((x) => x !== item)
-                                                : [...list, item],
+                                                ? list.filter((x) => x !== item.value)
+                                                : [...list, item.value],
                                             }
                                           : m,
                                       ),
@@ -395,7 +507,8 @@ export function ProviderFormPage({ settings, modelsApi, provider, onDone }: Prov
                                   <span className={"model-effort-box" + (on ? " is-on" : "")}>
                                     {on ? <Icon name="check" size={12} /> : null}
                                   </span>
-                                  {item}
+                                  {item.label}
+                                  <span className="model-effort-value">{item.value}</span>
                                 </button>
                               );
                             })}

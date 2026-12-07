@@ -43,34 +43,59 @@ const OUT = path.resolve(arg('out', path.join(root, 'packages/mobile-ui/src/icon
  * 同一个人在手机和电脑上看到的是两个产品。现在两边同源，换图标只需同步这一个目录。
  */
 /**
- * 墨迹占位比（实测，见 scripts/icon-ink.json）。
- * 没有记录的图标按 1 处理，即不做缩放——新加图标先按原样渲染，等这次测量补上再归一。
+ * 每枚图标的实测墨迹（scripts/icon-ink.json，由 .tmp/measure-icons.mjs 在真浏览器里量出）。
+ *
+ *   ratio —— 墨迹包围盒最长边 / viewBox 边长
+ *   cx/cy —— 墨迹包围盒中心的归一化坐标（0~1）
+ *
+ * 没有记录的图标跳过归一：新加图标先按原样渲染，等下次测量补上。
  */
 const INK = JSON.parse(fs.readFileSync(path.join(root, 'scripts/icon-ink.json'), 'utf8'));
 
-/** 归一目标：把墨迹放进 0.84 的包围盒里；只放大，最多 1.45 倍。 */
-const INK_TARGET = 0.84;
-const INK_MAX_SCALE = 1.45;
+/**
+ * 归一目标：墨迹最长边占 viewBox 的 0.86。
+ *
+ * 缩放是**双向**的：只放大解决不了"地球满版、箭头三成"的问题——
+ * 满版图标不缩小，它和放大后的箭头仍然差着 16%，一眼就看得出来。
+ * 上下限只是防止极端图源被糊成一坨或缩成点。
+ */
+const INK_TARGET = 0.86;
+const INK_MIN_SCALE = 0.62;
+const INK_MAX_SCALE = 1.6;
+/** 与目标的差距小于这个值就不动，少写一堆 transform。 */
+const INK_EPSILON = 0.02;
 
 /** 需要旋转 180° 的语义名：源文件只有向下的箭头，向上由同一枚翻过来。 */
 const FLIP = new Set(['up']);
 
 /**
- * 按墨迹占位给图标的 body 套一层 transform。
+ * 光学归一：把墨迹摆到**正中间**，并缩放到统一的视觉大小。
  *
- * transform 写在内容外层而不是改 viewBox：viewBox 一动，所有图标的
- * 坐标系就各不相同了（现在已经全是 1024，别打破这一点）。
+ * 为什么两件事都要做：
+ *   · 只缩放不居中 —— 墨迹偏在左上角的图标（下箭头、锁）放大后更歪，
+ *     看起来就像"图标不在框图里"；
+ *   · 只居中不缩放 —— 地球仍是满版、箭头仍只有三成，一眼就能看出大小不一。
+ * 中心化是这里必须的一步：设计稿里的图标是按各自形状画的，包围盒中心普遍不在 512,512。
+ *
+ * transform 写在内容外层而不是改 viewBox：viewBox 一动，所有图标的坐标系就各不相同了
+ * （现在统一是 0 0 1024 1024，这个统一性值得保住）。
  */
-function opticalFixup(semanticName, body) {
-  const ratio = INK[semanticName] ?? 1;
-  const scale = ratio > 0 && ratio < INK_TARGET ? Math.min(INK_MAX_SCALE, INK_TARGET / ratio) : 1;
+function opticalFixup(semanticName, body, viewBox) {
+  const ink = INK[semanticName];
   const flip = FLIP.has(semanticName);
-  if (scale === 1 && !flip) return body;
-  // 以 viewBox 中心为原点缩放/旋转（所有图标都是 1024×1024）
-  const half = 512;
+  if (!ink || !ink.ratio) return flip ? `<g transform="rotate(180 512 512)">${body}</g>` : body;
+
+  const [, , w = 1024, h = 1024] = viewBox.split(/\s+/).map(Number);
+  const side = Math.max(w, h);
+  const raw = Math.abs(ink.ratio - INK_TARGET) < INK_EPSILON ? 1 : INK_TARGET / ink.ratio;
+  const scale = Math.min(INK_MAX_SCALE, Math.max(INK_MIN_SCALE, raw));
+  // 墨迹中心（viewBox 坐标）
+  const centerX = ink.cx * side;
+  const centerY = ink.cy * side;
   const ops = [];
   if (flip) ops.push('rotate(180 512 512)');
-  if (scale !== 1) ops.push(`translate(${half} ${half}) scale(${scale.toFixed(3)}) translate(${-half} ${-half})`);
+  // 先缩放到目标大小，再把「墨迹中心」搬到 512,512。
+  ops.push(`translate(${(512).toFixed(2)} ${(512).toFixed(2)}) scale(${scale.toFixed(3)}) translate(${(-centerX).toFixed(2)} ${(-centerY).toFixed(2)})`);
   return `<g transform="${ops.join(' ')}">${body}</g>`;
 }
 
@@ -195,7 +220,7 @@ for (const [name, design] of Object.entries(MAP)) {
   }
   const raw = fs.readFileSync(file, 'utf8');
   const { viewBox, body } = extract(raw);
-  entries.push({ name, design, viewBox, body: opticalFixup(name, body) });
+  entries.push({ name, design, viewBox, body: opticalFixup(name, body, viewBox) });
 }
 
 const lines = [];
