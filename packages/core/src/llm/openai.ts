@@ -273,14 +273,17 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
       if (!res.body || contentType.includes("application/json")) {
         const data = (await res.json()) as {
           choices?: {
-            message?: { content?: string; reasoning_content?: string; tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[] };
+            message?: { content?: string; reasoning_content?: string; reasoning?: string; tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[] };
             finish_reason?: string;
           }[];
           usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number };
         };
         const choice = data.choices?.[0] ?? {};
         const msg = choice.message ?? {};
-        if (msg.reasoning_content) yield { kind: "reasoning", text: msg.reasoning_content };
+        // 思考字段有两种约定：DeepSeek 系的 reasoning_content，SubQ 等用 reasoning。
+        // 只认前者会让这些模型的思考在界面上完全消失（正文正常、思考永远为空）。
+        const reasoningText = msg.reasoning_content ?? msg.reasoning;
+        if (reasoningText) yield { kind: "reasoning", text: reasoningText };
         if (msg.content) yield { kind: "text", text: msg.content };
         for (const tc of msg.tool_calls ?? []) {
           yield {
@@ -350,7 +353,7 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
         if (payload === "[DONE]") return true;
         let obj: {
           choices?: {
-            delta?: { content?: string; reasoning_content?: string; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] };
+            delta?: { content?: string; reasoning_content?: string; reasoning?: string; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] };
             finish_reason?: string | null;
           }[];
           usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number };
@@ -371,7 +374,8 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
         }
         const choice = obj.choices?.[0];
         const delta = choice?.delta ?? {};
-        if (delta.reasoning_content) yield { kind: "reasoning", text: delta.reasoning_content };
+        const deltaReasoning = delta.reasoning_content ?? delta.reasoning;
+        if (deltaReasoning) yield { kind: "reasoning", text: deltaReasoning };
         if (delta.content) yield { kind: "text", text: delta.content };
         for (const tc of delta.tool_calls ?? []) {
           const key = tc.index ?? 0;

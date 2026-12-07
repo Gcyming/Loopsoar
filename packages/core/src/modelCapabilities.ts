@@ -149,6 +149,50 @@ export function findVendorCapability(
  * 顺序：NVIDIA NIM 官方目录（用户提供的最新数据）→ slime 家族表 → 未知（返回空能力）。
  * 非对话模型（embedding/rerank/图像/音频/视频生成）直接返回 `nonChat: true`，不推断思考/工具。
  */
+/**
+ * 手写补充表：自动生成的内置表覆盖不到、但**已确认**的厂商。
+ *
+ * 为什么不塞进 modelCapabilities.data.ts：那个文件是脚本生成的（勿手改），
+ * 每次重新生成都会覆盖掉。这里的内容只放"查过官方文档、确定无误"的条目。
+ */
+const SUPPLEMENT_VENDORS: VendorCapabilities[] = [
+  {
+    key: "subq",
+    label: "SubQ（Savant / Snap）",
+    models: [
+      {
+        // 官方文档（docs.subq.ai）：Savant 永远先思考再回答，档位只有 low / high / max，
+        // 且**不能关闭**（reasoning_effort: "none" 会 400）；上下文 4M。
+        match: "^subq[-_]?savant",
+        thinking: true,
+        efforts: ["low", "high", "max"],
+        context: 4_000_000,
+        // 官方建议 max_tokens 超过 16000（思考与正文共用这份预算），
+        // 这里给 64k：既够长答案，也不会把上游默认的 4096 顶死。
+        maxOut: 64_000,
+      },
+      {
+        match: "^subq[-_]?snap",
+        thinking: true,
+        efforts: ["low", "high", "max"],
+        context: 1_000_000,
+        maxOut: 64_000,
+      },
+    ],
+  },
+];
+
+/** 在补充表里找（与内置表同构，直接复用 findVendorCapability 的逻辑）。 */
+function findSupplementCapability(id: string): { vendor: VendorCapabilities; model: VendorModelCapability } | undefined {
+  for (const vendor of SUPPLEMENT_VENDORS) {
+    for (const model of vendor.models) {
+      const re = new RegExp(model.match, "i");
+      if (re.test(id)) return { vendor, model };
+    }
+  }
+  return undefined;
+}
+
 export function inferModelCapabilities(
   modelId: string,
   options: CapabilityInferenceOptions = {},
@@ -163,7 +207,8 @@ export function inferModelCapabilities(
 
   if (isNonChatModel(id)) return { source: "none", nonChat: true };
 
-  const hit = findVendorCapability(id);
+  // 手写补充表优先：它只包含"查过文档、确认无误"的条目，比生成表更可信。
+  const hit = findSupplementCapability(id) ?? findVendorCapability(id);
   if (!hit) return { source: "none" };
   const { vendor, model } = hit;
   const capabilities: InferredCapabilities = {

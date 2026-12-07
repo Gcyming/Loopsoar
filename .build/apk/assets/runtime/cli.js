@@ -5840,8 +5840,9 @@ function createOpenAiClient(opts) {
         const data = await res.json();
         const choice = data.choices?.[0] ?? {};
         const msg = choice.message ?? {};
-        if (msg.reasoning_content)
-          yield { kind: "reasoning", text: msg.reasoning_content };
+        const reasoningText = msg.reasoning_content ?? msg.reasoning;
+        if (reasoningText)
+          yield { kind: "reasoning", text: reasoningText };
         if (msg.content)
           yield { kind: "text", text: msg.content };
         for (const tc of msg.tool_calls ?? []) {
@@ -5918,8 +5919,9 @@ function createOpenAiClient(opts) {
         }
         const choice = obj.choices?.[0];
         const delta = choice?.delta ?? {};
-        if (delta.reasoning_content)
-          yield { kind: "reasoning", text: delta.reasoning_content };
+        const deltaReasoning = delta.reasoning_content ?? delta.reasoning;
+        if (deltaReasoning)
+          yield { kind: "reasoning", text: deltaReasoning };
         if (delta.content)
           yield { kind: "text", text: delta.content };
         for (const tc of delta.tool_calls ?? []) {
@@ -18433,6 +18435,42 @@ function findVendorCapability(modelId) {
   }
   return void 0;
 }
+var SUPPLEMENT_VENDORS = [
+  {
+    key: "subq",
+    label: "SubQ\uFF08Savant / Snap\uFF09",
+    models: [
+      {
+        // 官方文档（docs.subq.ai）：Savant 永远先思考再回答，档位只有 low / high / max，
+        // 且**不能关闭**（reasoning_effort: "none" 会 400）；上下文 4M。
+        match: "^subq[-_]?savant",
+        thinking: true,
+        efforts: ["low", "high", "max"],
+        context: 4e6,
+        // 官方建议 max_tokens 超过 16000（思考与正文共用这份预算），
+        // 这里给 64k：既够长答案，也不会把上游默认的 4096 顶死。
+        maxOut: 64e3
+      },
+      {
+        match: "^subq[-_]?snap",
+        thinking: true,
+        efforts: ["low", "high", "max"],
+        context: 1e6,
+        maxOut: 64e3
+      }
+    ]
+  }
+];
+function findSupplementCapability(id) {
+  for (const vendor of SUPPLEMENT_VENDORS) {
+    for (const model of vendor.models) {
+      const re = new RegExp(model.match, "i");
+      if (re.test(id))
+        return { vendor, model };
+    }
+  }
+  return void 0;
+}
 function inferModelCapabilities(modelId, options = {}) {
   const id = String(modelId ?? "").trim();
   if (!id)
@@ -18444,7 +18482,7 @@ function inferModelCapabilities(modelId, options = {}) {
   }
   if (isNonChatModel(id))
     return { source: "none", nonChat: true };
-  const hit2 = findVendorCapability(id);
+  const hit2 = findSupplementCapability(id) ?? findVendorCapability(id);
   if (!hit2)
     return { source: "none" };
   const { vendor, model } = hit2;
