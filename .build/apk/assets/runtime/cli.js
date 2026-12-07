@@ -18922,6 +18922,63 @@ function inferModelCapabilities(modelId, options = {}) {
   };
   return capabilities;
 }
+function parseUpstreamCapabilities(raw) {
+  const num = (v) => typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : void 0;
+  const limit = raw.limit;
+  const opencodeCaps = raw.capabilities;
+  const contextWindow = num(raw.context_length) ?? num(raw.context_window) ?? num(raw.max_context_length) ?? num(raw.context_size) ?? num(raw.top_provider?.context_length) ?? num(raw.model_info?.context_length) ?? num(limit?.context);
+  const maxOutput = num(raw.max_output) ?? num(raw.max_output_tokens) ?? num(raw.max_completion_tokens) ?? num(raw.max_tokens) ?? num(raw.top_provider?.max_completion_tokens) ?? num(limit?.output);
+  const modalitiesRaw = Array.isArray(raw.input_modalities) ? raw.input_modalities : Array.isArray(raw.architecture?.input_modalities) ? raw.architecture.input_modalities : Array.isArray(raw.modalities?.input) ? raw.modalities.input : [];
+  const normalizeModality = (m) => {
+    if (typeof m !== "string")
+      return void 0;
+    const value = m.trim().toLowerCase();
+    if (value === "text")
+      return "text";
+    if (value.startsWith("image"))
+      return "image";
+    if (value.startsWith("audio"))
+      return "audio";
+    if (value.startsWith("video"))
+      return "video";
+    return void 0;
+  };
+  const inputModalities = [...new Set(modalitiesRaw.map(normalizeModality).filter((m) => m !== void 0))].slice(0, 4);
+  const reasoning = raw.reasoning;
+  const effortsRaw = Array.isArray(raw.thinking_efforts) ? raw.thinking_efforts : Array.isArray(reasoning?.supported_efforts) ? reasoning.supported_efforts : Array.isArray(opencodeCaps?.reasoning?.effort) ? opencodeCaps.reasoning.effort : void 0;
+  const thinkingEfforts = effortsRaw?.filter((x) => typeof x === "string").slice(0, 10);
+  const vision = raw.vision === true || raw.supports_vision === true || inputModalities.includes("image");
+  const thinking = raw.thinking === true || Boolean(reasoning) || (thinkingEfforts?.length ?? 0) > 0;
+  const functionCalling = raw.supports_function_calling === true || raw.supports_tool_calling === true || raw.function_calling === true || raw.tool_call === true || opencodeCaps?.tools?.supported === true;
+  const structuredOutput = raw.supports_structured_output === true || raw.structured_output === true || raw.response_format === true || opencodeCaps?.structured_output === true;
+  return {
+    ...contextWindow !== void 0 ? { contextWindow } : {},
+    ...maxOutput !== void 0 ? { maxOutput } : {},
+    ...inputModalities.length > 0 ? { inputModalities } : {},
+    ...vision ? { vision: true } : {},
+    ...thinking ? { thinking: true } : {},
+    ...thinkingEfforts && thinkingEfforts.length > 0 ? { thinkingEfforts } : {},
+    ...functionCalling ? { functionCalling: true } : {},
+    ...structuredOutput ? { structuredOutput: true } : {}
+  };
+}
+function enrichModelSpec(raw, options = {}) {
+  const id = typeof raw.id === "string" ? raw.id.trim() : "";
+  if (!id)
+    return { id: "" };
+  const upstream = parseUpstreamCapabilities(raw);
+  const inferred = inferModelCapabilities(id, options);
+  const { source: _source, vendor: _vendor, nonChat: _nonChat, ...inferredCaps } = inferred;
+  void _source;
+  void _vendor;
+  void _nonChat;
+  const merged = { ...inferredCaps, ...upstream };
+  if (merged.vision === void 0 && merged.inputModalities?.includes("image"))
+    merged.vision = true;
+  if (merged.vision === true && !merged.inputModalities)
+    merged.inputModalities = ["text", "image"];
+  return { id, ...merged };
+}
 
 // packages/services/dist/events.js
 var StreamChunkBatcher = class {
@@ -21941,6 +21998,598 @@ async function handleBrowseRoutes(deps, res) {
   return true;
 }
 
+// packages/mobile-host/src/settings.ts
+var import_node_fs3 = __toESM(require("node:fs"), 1);
+var import_node_path5 = __toESM(require("node:path"), 1);
+var import_node_crypto2 = require("node:crypto");
+
+// packages/mobile-host/src/headerTemplates.ts
+var HEADER_TEMPLATE_VARIABLES = ["sessionId", "provider", "model", "requestId", "timestamp"];
+var PLACEHOLDER = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
+function providerDefaultHeaders(provider, baseUrl) {
+  const defaults = {};
+  if (/(^|\/\/)opencode\.ai\/inference\//i.test(baseUrl) || /^opencode-?(go|zen)$/i.test(provider.trim())) {
+    defaults["User-Agent"] = "Loopsoar/1.0";
+    defaults["x-opencode-session"] = "{{sessionId}}";
+  }
+  return defaults;
+}
+function renderHeaderValue(value, vars) {
+  return value.replace(PLACEHOLDER, (match, rawName) => {
+    const name = rawName;
+    if (!HEADER_TEMPLATE_VARIABLES.includes(name)) return match;
+    return vars[name] ?? "";
+  });
+}
+function renderHeaderTemplates(headers, vars) {
+  if (!headers) return {};
+  const output = {};
+  for (const [key, value] of Object.entries(headers)) {
+    output[key] = renderHeaderValue(value, vars);
+  }
+  return output;
+}
+
+// packages/mobile-host/src/settings.ts
+function newProviderId() {
+  return "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
+function normalizeProviders(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item;
+    const baseUrl = typeof row.baseUrl === "string" ? row.baseUrl.trim() : "";
+    const name = typeof row.name === "string" && row.name.trim() ? row.name.trim() : "";
+    if (!baseUrl || !name) continue;
+    const models = [];
+    if (Array.isArray(row.models)) {
+      for (const m of row.models) {
+        const rec = typeof m === "string" ? { id: m } : m;
+        const id = rec && typeof rec.id === "string" ? rec.id.trim() : "";
+        if (!id) continue;
+        models.push({
+          id,
+          ...typeof rec?.contextWindow === "number" ? { contextWindow: rec.contextWindow } : {},
+          ...typeof rec?.maxOutputTokens === "number" ? { maxOutputTokens: rec.maxOutputTokens } : {},
+          ...typeof rec?.vision === "boolean" ? { vision: rec.vision } : {},
+          ...typeof rec?.thinking === "boolean" ? { thinking: rec.thinking } : {},
+          ...Array.isArray(rec?.thinkingEfforts) ? { thinkingEfforts: rec.thinkingEfforts.filter((x) => typeof x === "string") } : {}
+        });
+      }
+    }
+    out.push({
+      id: typeof row.id === "string" && row.id ? row.id : newProviderId(),
+      name,
+      baseUrl,
+      apiFormat: normalizeFormat(row.apiFormat),
+      apiKey: typeof row.apiKey === "string" ? row.apiKey : "",
+      models
+    });
+  }
+  return out;
+}
+var DEFAULT_HEADERS = [
+  "User-Agent: Loopsoar-Mobile/0.0.2",
+  "Accept: application/json",
+  "X-Title: Loopsoar"
+].join("\n");
+function parseHeaders(raw) {
+  const out = {};
+  for (const line of (raw ?? "").split("\n")) {
+    const text = line.trim();
+    if (!text || text.startsWith("#")) continue;
+    const at = text.indexOf(":");
+    if (at <= 0) continue;
+    const name = text.slice(0, at).trim();
+    const value = text.slice(at + 1).trim();
+    if (name) out[name] = value;
+  }
+  return out;
+}
+var DEFAULTS = {
+  version: 1,
+  llm: { mode: "demo", baseUrl: "", model: "", apiFormat: "auto", headers: DEFAULT_HEADERS, modelProfiles: {} },
+  apiKey: "",
+  permissions: { ...DEFAULT_PERMISSIONS },
+  contextWindow: null,
+  maxOutputTokens: null,
+  compressRatio: null,
+  searchEngine: "bing",
+  soulEnabled: true
+};
+function cloneDefaults() {
+  return {
+    ...DEFAULTS,
+    llm: { ...DEFAULTS.llm },
+    permissions: { ...DEFAULTS.permissions, workspaceRoots: [] }
+  };
+}
+function normalizeMode(raw) {
+  return raw === "openai" || raw === "anthropic" || raw === "demo" ? raw : "demo";
+}
+function normalizeFormat(raw) {
+  return raw === "openai" || raw === "anthropic" ? raw : "auto";
+}
+function normalizeEngine(raw) {
+  return raw === "duckduckgo" ? "duckduckgo" : "bing";
+}
+function normalizePositive(raw, min, max) {
+  if (raw === null || raw === void 0) return null;
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.min(max, Math.max(min, Math.floor(n)));
+}
+function normalizeRatio(raw) {
+  if (raw === null || raw === void 0) return null;
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n)) return null;
+  return Math.min(0.95, Math.max(0.3, Math.round(n * 100) / 100));
+}
+var SettingsStore = class {
+  constructor(dataDir, seed = {}) {
+    this.dataDir = dataDir;
+    this.file = import_node_path5.default.join(dataDir, "settings.json");
+    this.cache = this.load(seed);
+  }
+  file;
+  cache;
+  cacheKey = "";
+  listeners = /* @__PURE__ */ new Set();
+  seedFromEnv(seed) {
+    const base = cloneDefaults();
+    const baseUrl = (seed.baseUrl ?? process.env.LOOPSOAR_LIVE_BASE_URL ?? "").trim();
+    const model = (seed.model ?? process.env.LOOPSOAR_LIVE_MODEL ?? "").trim();
+    const apiKey = (seed.apiKey ?? process.env.LOOPSOAR_LIVE_API_KEY ?? "").trim();
+    const format = seed.format ?? "auto";
+    if (baseUrl || model) {
+      base.llm = {
+        mode: baseUrl.includes("127.0.0.1") || baseUrl.includes("localhost") ? "demo" : "openai",
+        baseUrl,
+        model,
+        apiFormat: format
+      };
+      base.apiKey = apiKey;
+    }
+    return base;
+  }
+  load(seed) {
+    try {
+      const stat2 = import_node_fs3.default.statSync(this.file);
+      const raw = import_node_fs3.default.readFileSync(this.file, "utf8");
+      this.cacheKey = stat2.size + ":" + stat2.mtimeMs;
+      const parsed = JSON.parse(raw);
+      return this.validate(parsed, this.seedFromEnv(seed));
+    } catch {
+      const seeded = this.seedFromEnv(seed);
+      this.cacheKey = "";
+      return seeded;
+    }
+  }
+  validate(parsed, fallback) {
+    const merged = {
+      version: 1,
+      llm: {
+        mode: normalizeMode(parsed.llm?.mode ?? fallback.llm.mode),
+        baseUrl: String(parsed.llm?.baseUrl ?? fallback.llm.baseUrl ?? "").trim(),
+        model: String(parsed.llm?.model ?? fallback.llm.model ?? "").trim(),
+        apiFormat: normalizeFormat(parsed.llm?.apiFormat ?? fallback.llm.apiFormat),
+        headers: typeof parsed.llm?.headers === "string" ? parsed.llm.headers : fallback.llm.headers,
+        modelProfiles: parsed.llm?.modelProfiles && typeof parsed.llm.modelProfiles === "object" ? parsed.llm.modelProfiles : fallback.llm.modelProfiles,
+        providers: normalizeProviders(parsed.llm?.providers),
+        ...typeof parsed.llm?.activeProviderId === "string" ? { activeProviderId: parsed.llm.activeProviderId } : {}
+      },
+      apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : fallback.apiKey,
+      permissions: fallback.permissions,
+      contextWindow: normalizePositive(parsed.contextWindow ?? fallback.contextWindow, 1024, 4e6),
+      maxOutputTokens: normalizePositive(parsed.maxOutputTokens ?? fallback.maxOutputTokens, 64, 2e5),
+      compressRatio: normalizeRatio(parsed.compressRatio ?? fallback.compressRatio),
+      searchEngine: normalizeEngine(parsed.searchEngine ?? fallback.searchEngine),
+      soulEnabled: typeof parsed.soulEnabled === "boolean" ? parsed.soulEnabled : fallback.soulEnabled
+    };
+    try {
+      merged.permissions = parsed.permissions ? mergePermissions(parsed.permissions) : fallback.permissions;
+    } catch {
+      merged.permissions = fallback.permissions;
+    }
+    return merged;
+  }
+  /** 当前设置（带 mtime 缓存；外部改文件也能被感知）。 */
+  read() {
+    try {
+      const stat2 = import_node_fs3.default.statSync(this.file);
+      const key = stat2.size + ":" + stat2.mtimeMs;
+      if (key !== this.cacheKey) {
+        this.cacheKey = key;
+        this.cache = this.validate(
+          JSON.parse(import_node_fs3.default.readFileSync(this.file, "utf8")),
+          cloneDefaults()
+        );
+      }
+    } catch {
+    }
+    return this.cache;
+  }
+  onChange(listener) {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+  persist(next) {
+    import_node_fs3.default.mkdirSync(this.dataDir, { recursive: true });
+    const tmp = this.file + ".tmp";
+    import_node_fs3.default.writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", { mode: 384 });
+    import_node_fs3.default.renameSync(tmp, this.file);
+    try {
+      import_node_fs3.default.chmodSync(this.file, 384);
+    } catch {
+    }
+    this.cache = next;
+    try {
+      const stat2 = import_node_fs3.default.statSync(this.file);
+      this.cacheKey = stat2.size + ":" + stat2.mtimeMs;
+    } catch {
+      this.cacheKey = "";
+    }
+  }
+  /** 局部更新；返回落盘后的完整设置。 */
+  patch(patch) {
+    const current = this.read();
+    const next = {
+      ...current,
+      llm: { ...current.llm },
+      permissions: { ...current.permissions }
+    };
+    if (patch.llm) {
+      if (patch.llm.mode !== void 0) next.llm.mode = normalizeMode(patch.llm.mode);
+      if (patch.llm.baseUrl !== void 0) next.llm.baseUrl = String(patch.llm.baseUrl).trim();
+      if (patch.llm.model !== void 0) next.llm.model = String(patch.llm.model).trim();
+      if (patch.llm.apiFormat !== void 0) next.llm.apiFormat = normalizeFormat(patch.llm.apiFormat);
+      if (patch.llm.headers !== void 0) next.llm.headers = String(patch.llm.headers);
+      if (patch.llm.modelProfiles !== void 0) next.llm.modelProfiles = patch.llm.modelProfiles;
+      if (patch.llm.providers !== void 0) {
+        const previous = new Map((current.llm.providers ?? []).map((p) => [p.id, p.apiKey]));
+        next.llm.providers = normalizeProviders(patch.llm.providers).map(
+          (provider) => provider.apiKey.length > 0 ? provider : { ...provider, apiKey: previous.get(provider.id) ?? "" }
+        );
+      }
+      if ("activeProviderId" in patch.llm) {
+        if (typeof patch.llm.activeProviderId === "string") next.llm.activeProviderId = patch.llm.activeProviderId;
+        else delete next.llm.activeProviderId;
+      }
+    }
+    if (patch.clearApiKey === true) next.apiKey = "";
+    else if (typeof patch.apiKey === "string" && patch.apiKey.length > 0) next.apiKey = patch.apiKey.trim();
+    if (patch.permissions) {
+      next.permissions = mergePermissions({ ...next.permissions, ...patch.permissions });
+    }
+    if (patch.contextWindow !== void 0) next.contextWindow = normalizePositive(patch.contextWindow, 1024, 4e6);
+    if (patch.maxOutputTokens !== void 0) next.maxOutputTokens = normalizePositive(patch.maxOutputTokens, 64, 2e5);
+    if (patch.compressRatio !== void 0) next.compressRatio = normalizeRatio(patch.compressRatio);
+    if (patch.searchEngine !== void 0) next.searchEngine = normalizeEngine(patch.searchEngine);
+    if (patch.soulEnabled !== void 0) next.soulEnabled = patch.soulEnabled === true;
+    this.persist(next);
+    for (const listener of this.listeners) {
+      try {
+        listener(next);
+      } catch {
+      }
+    }
+    return next;
+  }
+  /** 对外公开视图（绝不含密钥明文）。 */
+  toPublic(workspaceRoot) {
+    const current = this.read();
+    const providers = (current.llm.providers ?? []).map((p) => ({
+      id: p.id,
+      name: p.name,
+      baseUrl: p.baseUrl,
+      apiFormat: p.apiFormat,
+      hasKey: p.apiKey.length > 0,
+      models: p.models
+    }));
+    return {
+      llm: {
+        ...current.llm,
+        // Key 永不回传：ProviderConfig.apiKey 换成 hasKey 布尔。
+        providers
+      },
+      secretSet: current.apiKey.length > 0,
+      workspaceRoot,
+      permissions: {
+        read: current.permissions.read,
+        write: current.permissions.write,
+        terminal: current.permissions.terminal,
+        network: current.permissions.network,
+        confirmDangerousAlways: current.permissions.confirmDangerousAlways
+      },
+      contextWindow: current.contextWindow,
+      maxOutputTokens: current.maxOutputTokens,
+      compressRatio: current.compressRatio,
+      searchEngine: current.searchEngine,
+      soulEnabled: current.soulEnabled
+    };
+  }
+  /** 真实端点是否已配齐（demo 模式由启动参数指向内置假上游，同样走这里）。 */
+  isConfigured() {
+    const current = this.read();
+    const provider = (current.llm.providers ?? []).find((p) => p.id === current.llm.activeProviderId);
+    if (provider) return provider.models.some((m) => m.id === current.llm.model);
+    return current.llm.baseUrl.length > 0 && current.llm.model.length > 0;
+  }
+  /** 按设置构建 LLM 客户端；未配置返回 undefined（由 ChatService 回可读错误）。 */
+  /**
+   * 实际发出去的请求头（三处共用：对话、测试连接、拉模型列表）。
+   *
+   * 合并顺序：内置默认头 → 该供应商的已知必需头 → 用户自定义头。
+   * 后写覆盖前写，所以用户永远能压掉任何一条。
+   * 最后统一过一遍模板渲染：`{{sessionId}}` 这类占位替换成运行时值。
+   *
+   * 为什么要"供应商必需头"这一层：OpenCode Go 缺 `x-opencode-session` 直接 400，
+   * 而用户不可能凭空知道要填这个模板——PC 端早就把它做成默认值了，这里对齐。
+   */
+  headersFor(providerName, baseUrl, sessionId) {
+    const current = this.read();
+    const merged = {
+      ...parseHeaders(DEFAULT_HEADERS),
+      ...providerDefaultHeaders(providerName, baseUrl),
+      ...parseHeaders(current.llm.headers)
+    };
+    return renderHeaderTemplates(merged, {
+      ...sessionId ? { sessionId } : {},
+      provider: providerName,
+      model: current.llm.model,
+      requestId: (0, import_node_crypto2.randomUUID)(),
+      timestamp: (/* @__PURE__ */ new Date()).toISOString()
+    });
+  }
+  /**
+   * 构建对话客户端。
+   *
+   * `sessionId` 用来渲染 `{{sessionId}}` 这类模板头——同一台设备上两个会话
+   * 不能共用同一个 session 头，否则上游会把它们当成同一个连接而互相顶掉。
+   */
+  buildClient(sessionId) {
+    const current = this.read();
+    const provider = (current.llm.providers ?? []).find((p) => p.id === current.llm.activeProviderId);
+    if (provider) {
+      const headers2 = this.headersFor(provider.name, provider.baseUrl, sessionId);
+      const format2 = provider.apiFormat === "auto" ? inferApiFormat(provider.baseUrl) : provider.apiFormat;
+      const root = provider.baseUrl.replace(/\/+$/, "");
+      const key = provider.apiKey || current.apiKey;
+      if (format2 === "anthropic") {
+        const baseUrl = /\/v1$/.test(root) ? root : root + "/v1";
+        return createAnthropicClient({
+          baseUrl,
+          apiKey: key,
+          model: current.llm.model,
+          maxRetries: 0,
+          headers: headers2
+        });
+      }
+      return createOpenAiClient({
+        baseUrl: root,
+        ...key ? { apiKey: key } : {},
+        model: current.llm.model,
+        maxRetries: 0,
+        headers: headers2
+      });
+    }
+    if (!current.llm.baseUrl || !current.llm.model) return void 0;
+    const format = current.llm.apiFormat === "auto" ? inferApiFormat(current.llm.baseUrl) : current.llm.apiFormat;
+    const headers = this.headersFor("", current.llm.baseUrl, sessionId);
+    if (format === "anthropic") {
+      const root = current.llm.baseUrl.replace(/\/+$/, "");
+      const baseUrl = /\/v1$/.test(root) ? root : root + "/v1";
+      return createAnthropicClient({
+        baseUrl,
+        apiKey: current.apiKey,
+        model: current.llm.model,
+        maxRetries: 0,
+        headers
+      });
+    }
+    return createOpenAiClient({
+      baseUrl: current.llm.baseUrl.replace(/\/+$/, ""),
+      ...current.apiKey ? { apiKey: current.apiKey } : {},
+      model: current.llm.model,
+      maxRetries: 0,
+      headers
+    });
+  }
+  /** 供 health 摘要：只给 mode/model/baseUrl。 */
+  summary() {
+    const current = this.read();
+    return {
+      mode: current.llm.mode,
+      ...current.llm.model ? { model: current.llm.model } : {},
+      ...current.llm.baseUrl ? { baseUrl: current.llm.baseUrl } : {}
+    };
+  }
+};
+async function fetchModelsFrom(input, timeoutMs = 15e3) {
+  const baseUrl = (input.baseUrl ?? "").trim().replace(/\/+$/, "");
+  if (!baseUrl) return { supported: false, models: [], reason: "\u8FD8\u6CA1\u6709\u586B Base URL" };
+  const format = !input.apiFormat || input.apiFormat === "auto" ? inferApiFormat(baseUrl) : input.apiFormat;
+  if (format === "anthropic") {
+    return {
+      supported: false,
+      models: [],
+      reason: "Anthropic \u6CA1\u6709\u6A21\u578B\u5217\u8868\u7AEF\u70B9\uFF1B\u8BF7\u76F4\u63A5\u7528\u300C\u624B\u52A8\u8F93\u5165\u6A21\u578B\u540D\u300D\u6DFB\u52A0"
+    };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const headers = renderHeaderTemplates(
+      {
+        ...parseHeaders(DEFAULT_HEADERS),
+        ...providerDefaultHeaders("", baseUrl),
+        ...parseHeaders(input.headers)
+      },
+      { requestId: (0, import_node_crypto2.randomUUID)(), timestamp: (/* @__PURE__ */ new Date()).toISOString(), model: "" }
+    );
+    if (input.apiKey) headers.authorization = "Bearer " + input.apiKey;
+    const resp = await fetch(baseUrl + "/models", { method: "GET", headers, signal: controller.signal });
+    const text = await resp.text();
+    if (!resp.ok) {
+      return { supported: false, models: [], reason: `HTTP ${resp.status}\uFF1A${text.slice(0, 200)}` };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      return { supported: false, models: [], reason: "\u4E0A\u6E38\u8FD4\u56DE\u7684\u4E0D\u662F JSON" };
+    }
+    const rows = Array.isArray(parsed?.data) ? parsed.data : Array.isArray(parsed) ? parsed : [];
+    const models = [];
+    for (const row of rows) {
+      if (typeof row === "string") {
+        models.push({ id: row });
+        continue;
+      }
+      const record = row;
+      const id = typeof record?.id === "string" ? record.id : typeof record?.name === "string" ? record.name : "";
+      if (!id) continue;
+      const ownedBy = typeof record?.owned_by === "string" ? record.owned_by : void 0;
+      models.push({ id, ...ownedBy ? { ownedBy } : {}, raw: record });
+    }
+    models.sort((a, b) => a.id.localeCompare(b.id));
+    return { supported: true, models };
+  } catch (err) {
+    const message = err instanceof Error ? err.name === "AbortError" ? "\u8BF7\u6C42\u8D85\u65F6" : err.message : String(err);
+    return { supported: false, models: [], reason: message };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function previewHeaders(input) {
+  const merged = /* @__PURE__ */ new Map();
+  const put = (rows, source) => {
+    for (const [name, value] of Object.entries(rows)) {
+      merged.set(name.toLowerCase(), { value, source });
+    }
+  };
+  put(parseHeaders(DEFAULT_HEADERS), "default");
+  put(providerDefaultHeaders(input.providerName ?? "", input.baseUrl), "provider");
+  put(parseHeaders(input.headers), "custom");
+  return [...merged.entries()].map(([name, row]) => ({ name, value: row.value, source: row.source })).sort((a, b) => a.name.localeCompare(b.name));
+}
+async function testConnection(req, store, timeoutMs = 2e4) {
+  const current = store.read();
+  const baseUrl = (req.baseUrl ?? current.llm.baseUrl ?? "").trim().replace(/\/+$/, "");
+  const model = (req.model ?? current.llm.model ?? "").trim();
+  const apiKey = typeof req.apiKey === "string" && req.apiKey.length > 0 ? req.apiKey.trim() : current.apiKey;
+  const format = (req.apiFormat ?? current.llm.apiFormat ?? "auto") === "auto" ? inferApiFormat(baseUrl) : req.apiFormat ?? current.llm.apiFormat;
+  if (!baseUrl || !model) return { ok: false, error: "\u8BF7\u5148\u586B\u5199\u63A5\u53E3\u5730\u5740\u4E0E\u6A21\u578B\u540D" };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const startedAt = Date.now();
+  try {
+    const isAnthropic = format === "anthropic";
+    const root = isAnthropic ? /(^|\/)v1$/.test(baseUrl) ? baseUrl : baseUrl + "/v1" : baseUrl;
+    const url = isAnthropic ? root + "/messages" : root + "/chat/completions";
+    const headers = {
+      "content-type": "application/json",
+      ...renderHeaderTemplates(
+        {
+          ...parseHeaders(DEFAULT_HEADERS),
+          ...providerDefaultHeaders("", baseUrl),
+          ...parseHeaders(req.headers ?? current.llm.headers)
+        },
+        { requestId: (0, import_node_crypto2.randomUUID)(), timestamp: (/* @__PURE__ */ new Date()).toISOString(), model }
+      )
+    };
+    if (apiKey) {
+      if (isAnthropic) {
+        headers["x-api-key"] = apiKey;
+        headers["anthropic-version"] = "2023-06-01";
+      } else {
+        headers.authorization = "Bearer " + apiKey;
+      }
+    }
+    const body = isAnthropic ? { model, max_tokens: 16, messages: [{ role: "user", content: "ping" }] } : { model, max_tokens: 16, stream: false, messages: [{ role: "user", content: "ping" }] };
+    const resp = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+    const text = await resp.text();
+    const latencyMs = Date.now() - startedAt;
+    if (!resp.ok) {
+      return { ok: false, latencyMs, model, error: `HTTP ${resp.status}\uFF1A${text.slice(0, 300)}` };
+    }
+    return { ok: true, latencyMs, model };
+  } catch (err) {
+    const message = err instanceof Error ? err.name === "AbortError" ? "\u8BF7\u6C42\u8D85\u65F6" : err.message : String(err);
+    return { ok: false, model, error: message };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// packages/mobile-host/src/modelProbeRoutes.ts
+async function handleModelProbeRoutes(deps) {
+  const { pathname, method, readBody, sendJson: sendJson2, res } = deps;
+  if (pathname === "/api/models/fetch") {
+    if (method !== "POST") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    const body = await readBody();
+    const baseUrl = typeof body.baseUrl === "string" ? body.baseUrl : "";
+    if (!baseUrl.trim()) {
+      sendJson2(res, 400, { error: "\u7F3A\u5C11 Base URL" });
+      return true;
+    }
+    const listed = await fetchModelsFrom({
+      baseUrl,
+      ...typeof body.apiKey === "string" && body.apiKey ? { apiKey: body.apiKey } : {},
+      ...typeof body.apiFormat === "string" ? { apiFormat: body.apiFormat } : {},
+      ...typeof body.headers === "string" ? { headers: body.headers } : {}
+    });
+    const models = listed.models.map((row) => {
+      const spec = enrichModelSpec({ id: row.id, ...row.raw ?? {} }, { baseUrl: baseUrl.trim() });
+      return {
+        id: spec.id || row.id,
+        ...row.ownedBy ? { ownedBy: row.ownedBy } : {},
+        ...spec.contextWindow !== void 0 ? { contextWindow: spec.contextWindow } : {},
+        ...spec.maxOutput !== void 0 ? { maxOutputTokens: spec.maxOutput } : {},
+        ...spec.vision !== void 0 ? { vision: spec.vision } : {},
+        ...spec.thinking !== void 0 ? { thinking: spec.thinking } : {},
+        ...spec.thinkingEfforts && spec.thinkingEfforts.length > 0 ? { thinkingEfforts: spec.thinkingEfforts } : {}
+      };
+    });
+    sendJson2(res, 200, {
+      ok: true,
+      supported: listed.supported,
+      ...listed.reason ? { reason: listed.reason } : {},
+      models
+    });
+    return true;
+  }
+  if (pathname === "/api/models/headers") {
+    if (method !== "POST") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    const body = await readBody();
+    sendJson2(res, 200, {
+      ok: true,
+      headers: previewHeaders({
+        baseUrl: typeof body.baseUrl === "string" ? body.baseUrl : "",
+        ...typeof body.providerName === "string" ? { providerName: body.providerName } : {},
+        ...typeof body.headers === "string" ? { headers: body.headers } : {}
+      })
+    });
+    return true;
+  }
+  return false;
+}
+
 // packages/mobile-host/src/mcpRoutes.ts
 async function handleMcpRoutes(deps) {
   const { pathname, method, url, readBody, sendJson: sendJson2, res, mcp } = deps;
@@ -22094,7 +22743,7 @@ async function handleSessionRoutes(deps) {
 }
 
 // packages/mobile-host/src/contentRoutes.ts
-var import_node_fs3 = __toESM(require("node:fs"), 1);
+var import_node_fs4 = __toESM(require("node:fs"), 1);
 async function handleContentRoutes(deps) {
   const { pathname, method, url, sendJson: sendJson2, res, memory, skills, extensions } = deps;
   if (pathname === "/api/skills") {
@@ -22230,7 +22879,7 @@ async function handleContentRoutes(deps) {
     }
     try {
       if (kind === "memory") {
-        const text = import_node_fs3.default.readFileSync(filePath, "utf8");
+        const text = import_node_fs4.default.readFileSync(filePath, "utf8");
         const lines = text.split(/\r?\n/).map((line) => line.replace(/^\s*[-*\d.、]+\s*/, "").trim()).filter((line) => line.length > 0 && !line.startsWith("#"));
         let added = 0;
         for (const line of lines.slice(0, 500)) {
@@ -22311,9 +22960,9 @@ async function handleContentRoutes(deps) {
 }
 
 // packages/mobile-host/src/sessionOps.ts
-var import_node_fs4 = __toESM(require("node:fs"), 1);
-var import_node_path5 = __toESM(require("node:path"), 1);
-var import_node_crypto2 = require("node:crypto");
+var import_node_fs5 = __toESM(require("node:fs"), 1);
+var import_node_path6 = __toESM(require("node:path"), 1);
+var import_node_crypto3 = require("node:crypto");
 
 // packages/mobile-host/src/sessionId.ts
 var SESSION_ID_MAX_LENGTH = 120;
@@ -22337,10 +22986,10 @@ function keepTurns(events, keepTurnsCount) {
 function rewriteJournal(deps, sessionId, events) {
   const file = deps.runLog.fileOf(sessionId);
   const tmp = file + ".tmp";
-  import_node_fs4.default.mkdirSync(import_node_path5.default.dirname(file), { recursive: true });
+  import_node_fs5.default.mkdirSync(import_node_path6.default.dirname(file), { recursive: true });
   const body = events.map((event) => JSON.stringify(event)).join("\n");
-  import_node_fs4.default.writeFileSync(tmp, body.length > 0 ? body + "\n" : "", "utf8");
-  import_node_fs4.default.renameSync(tmp, file);
+  import_node_fs5.default.writeFileSync(tmp, body.length > 0 ? body + "\n" : "", "utf8");
+  import_node_fs5.default.renameSync(tmp, file);
 }
 function rehydrate(deps, sessionId, events) {
   deps.kernel.drop(sessionId);
@@ -22409,7 +23058,7 @@ async function handleSessionOpsRoutes(deps) {
       sendJson2(res, 400, { error: "\u8FD9\u4E00\u6BB5\u6CA1\u6709\u53EF\u590D\u5236\u7684\u5386\u53F2" });
       return true;
     }
-    const newId = "mobile-" + deps.now().toString(36) + "-" + (0, import_node_crypto2.randomBytes)(3).toString("hex");
+    const newId = "mobile-" + deps.now().toString(36) + "-" + (0, import_node_crypto3.randomBytes)(3).toString("hex");
     const copied = kept.map((event) => ({ ...event, sessionId: newId }));
     const sourceTitle = sessionMeta.get(sourceId).title ?? "\u4F1A\u8BDD";
     const title = typeof body.title === "string" && body.title.trim() ? body.title.trim().slice(0, 80) : sourceTitle + " \xB7 \u5206\u652F";
@@ -22487,43 +23136,43 @@ async function handleSessionOpsRoutes(deps) {
 }
 
 // packages/mobile-host/src/contentImport.ts
-var import_node_fs5 = __toESM(require("node:fs"), 1);
-var import_node_path6 = __toESM(require("node:path"), 1);
+var import_node_fs6 = __toESM(require("node:fs"), 1);
+var import_node_path7 = __toESM(require("node:path"), 1);
 function sanitizeName(value) {
   return value.trim().toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60);
 }
 function importContentFile(ctx, kind, filePath) {
   let stat2;
   try {
-    stat2 = import_node_fs5.default.statSync(filePath);
+    stat2 = import_node_fs6.default.statSync(filePath);
   } catch {
     return { ok: false, kind, error: "\u6587\u4EF6\u4E0D\u5B58\u5728\uFF1A" + filePath };
   }
   if (!stat2.isFile()) return { ok: false, kind, error: "\u53EA\u80FD\u5BFC\u5165\u6587\u4EF6" };
   if (stat2.size > 1024 * 1024) return { ok: false, kind, error: "\u6587\u4EF6\u592A\u5927\uFF08\u4E0A\u9650 1MB\uFF09" };
   if (kind === "skill") {
-    const text = import_node_fs5.default.readFileSync(filePath, "utf8");
+    const text = import_node_fs6.default.readFileSync(filePath, "utf8");
     const parsed = parseSkillMarkdown(text);
-    const name = sanitizeName(parsed?.frontmatter?.name ?? import_node_path6.default.basename(filePath, import_node_path6.default.extname(filePath)));
+    const name = sanitizeName(parsed?.frontmatter?.name ?? import_node_path7.default.basename(filePath, import_node_path7.default.extname(filePath)));
     if (!name) return { ok: false, kind, error: "\u65E0\u6CD5\u786E\u5B9A\u6280\u80FD\u540D\u5B57\uFF08\u6587\u4EF6\u91CC\u6CA1\u6709 name\uFF0C\u6587\u4EF6\u540D\u4E5F\u4E0D\u53EF\u7528\uFF09" };
-    const dir = import_node_path6.default.join(ctx.workspaceRoot, ".loopsoar", "skills", name);
-    import_node_fs5.default.mkdirSync(dir, { recursive: true });
-    const target = import_node_path6.default.join(dir, "SKILL.md");
-    import_node_fs5.default.writeFileSync(target, text, "utf8");
+    const dir = import_node_path7.default.join(ctx.workspaceRoot, ".loopsoar", "skills", name);
+    import_node_fs6.default.mkdirSync(dir, { recursive: true });
+    const target = import_node_path7.default.join(dir, "SKILL.md");
+    import_node_fs6.default.writeFileSync(target, text, "utf8");
     return { ok: true, kind, target };
   }
   if (kind === "rule") {
-    const text = import_node_fs5.default.readFileSync(filePath, "utf8");
+    const text = import_node_fs6.default.readFileSync(filePath, "utf8");
     if (text.trim().length === 0) return { ok: false, kind, error: "\u6587\u4EF6\u662F\u7A7A\u7684" };
-    const target = import_node_path6.default.join(ctx.workspaceRoot, "AGENTS.md");
-    if (import_node_fs5.default.existsSync(target)) {
-      import_node_fs5.default.copyFileSync(target, target + ".bak-" + Date.now());
+    const target = import_node_path7.default.join(ctx.workspaceRoot, "AGENTS.md");
+    if (import_node_fs6.default.existsSync(target)) {
+      import_node_fs6.default.copyFileSync(target, target + ".bak-" + Date.now());
     }
-    import_node_fs5.default.writeFileSync(target, text, "utf8");
+    import_node_fs6.default.writeFileSync(target, text, "utf8");
     return { ok: true, kind, target };
   }
   if (kind === "extension") {
-    const ext = import_node_path6.default.extname(filePath).toLowerCase();
+    const ext = import_node_path7.default.extname(filePath).toLowerCase();
     if (ext !== ".json") {
       return {
         ok: false,
@@ -22533,19 +23182,19 @@ function importContentFile(ctx, kind, filePath) {
     }
     let manifest;
     try {
-      manifest = JSON.parse(import_node_fs5.default.readFileSync(filePath, "utf8"));
+      manifest = JSON.parse(import_node_fs6.default.readFileSync(filePath, "utf8"));
     } catch {
       return { ok: false, kind, error: "\u4E0D\u662F\u5408\u6CD5 JSON" };
     }
     const rawId = typeof manifest.id === "string" ? manifest.id : typeof manifest.name === "string" ? manifest.name : "";
     const id = sanitizeName(rawId);
     if (!id) return { ok: false, kind, error: "\u6E05\u5355\u91CC\u6CA1\u6709 id \u6216 name" };
-    const dir = import_node_path6.default.join(ctx.dataDir, "extensions", id);
-    import_node_fs5.default.mkdirSync(dir, { recursive: true });
-    const target = import_node_path6.default.join(dir, "loopsoar.extension.json");
-    import_node_fs5.default.copyFileSync(filePath, target);
+    const dir = import_node_path7.default.join(ctx.dataDir, "extensions", id);
+    import_node_fs6.default.mkdirSync(dir, { recursive: true });
+    const target = import_node_path7.default.join(dir, "loopsoar.extension.json");
+    import_node_fs6.default.copyFileSync(filePath, target);
     const mainRel = typeof manifest.main === "string" ? manifest.main : "";
-    if (mainRel && !import_node_fs5.default.existsSync(import_node_path6.default.join(dir, mainRel))) {
+    if (mainRel && !import_node_fs6.default.existsSync(import_node_path7.default.join(dir, mainRel))) {
       return {
         ok: true,
         kind,
@@ -22559,8 +23208,8 @@ function importContentFile(ctx, kind, filePath) {
 }
 
 // packages/mobile-host/src/attachment.ts
-var import_node_fs6 = __toESM(require("node:fs"), 1);
-var import_node_path7 = __toESM(require("node:path"), 1);
+var import_node_fs7 = __toESM(require("node:fs"), 1);
+var import_node_path8 = __toESM(require("node:path"), 1);
 var MIME_BY_EXT = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -22570,19 +23219,19 @@ var MIME_BY_EXT = {
 };
 var MAX_BYTES = 8 * 1024 * 1024;
 function readImageAttachment(roots, filePath) {
-  const ext = import_node_path7.default.extname(filePath).toLowerCase();
+  const ext = import_node_path8.default.extname(filePath).toLowerCase();
   const mime = MIME_BY_EXT[ext];
   if (!mime) return { error: "\u4E0D\u662F\u652F\u6301\u7684\u56FE\u7247\u683C\u5F0F\uFF08png/jpg/webp/gif\uFF09" };
-  const resolved = import_node_path7.default.resolve(filePath);
+  const resolved = import_node_path8.default.resolve(filePath);
   const allowed = [roots.workspaceRoot, roots.dataDir].some(
-    (root) => resolved === root || resolved.startsWith(root + import_node_path7.default.sep)
+    (root) => resolved === root || resolved.startsWith(root + import_node_path8.default.sep)
   );
   if (!allowed) return { error: "\u53EA\u80FD\u9644\u52A0\u5DE5\u4F5C\u533A\u6216\u6570\u636E\u76EE\u5F55\u5185\u7684\u56FE\u7247" };
   try {
-    const stat2 = import_node_fs6.default.statSync(resolved);
+    const stat2 = import_node_fs7.default.statSync(resolved);
     if (!stat2.isFile()) return { error: "\u4E0D\u662F\u6587\u4EF6" };
     if (stat2.size > MAX_BYTES) return { error: "\u56FE\u7247\u8D85\u8FC7 8MB" };
-    return { mime, base64: import_node_fs6.default.readFileSync(resolved).toString("base64") };
+    return { mime, base64: import_node_fs7.default.readFileSync(resolved).toString("base64") };
   } catch {
     return { error: "\u8BFB\u4E0D\u5230\u8FD9\u4E2A\u6587\u4EF6" };
   }
@@ -22626,8 +23275,8 @@ function allSessionIds(deps) {
 
 // packages/mobile-host/src/extensionHost.ts
 var import_node_child_process7 = require("node:child_process");
-var import_node_fs7 = __toESM(require("node:fs"), 1);
-var import_node_path8 = __toESM(require("node:path"), 1);
+var import_node_fs8 = __toESM(require("node:fs"), 1);
+var import_node_path9 = __toESM(require("node:path"), 1);
 var import_node_readline = __toESM(require("node:readline"), 1);
 
 // packages/core/dist/extensionWorker.js
@@ -22728,7 +23377,7 @@ var MobileExtensionHost = class {
   initialized = false;
   loadEnabled() {
     try {
-      const raw = JSON.parse(import_node_fs7.default.readFileSync(this.opts.stateFile, "utf8"));
+      const raw = JSON.parse(import_node_fs8.default.readFileSync(this.opts.stateFile, "utf8"));
       if (Array.isArray(raw.enabled)) {
         this.enabled = new Set(raw.enabled.filter((x) => typeof x === "string"));
         this.initialized = true;
@@ -22738,8 +23387,8 @@ var MobileExtensionHost = class {
   }
   saveEnabled() {
     try {
-      import_node_fs7.default.mkdirSync(import_node_path8.default.dirname(this.opts.stateFile), { recursive: true });
-      import_node_fs7.default.writeFileSync(this.opts.stateFile, JSON.stringify({ enabled: [...this.enabled], version: 1 }, null, 2), "utf8");
+      import_node_fs8.default.mkdirSync(import_node_path9.default.dirname(this.opts.stateFile), { recursive: true });
+      import_node_fs8.default.writeFileSync(this.opts.stateFile, JSON.stringify({ enabled: [...this.enabled], version: 1 }, null, 2), "utf8");
     } catch {
     }
   }
@@ -22748,16 +23397,16 @@ var MobileExtensionHost = class {
     const out = [];
     let entries;
     try {
-      entries = import_node_fs7.default.readdirSync(this.opts.dir, { withFileTypes: true });
+      entries = import_node_fs8.default.readdirSync(this.opts.dir, { withFileTypes: true });
     } catch {
       return out;
     }
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
-      const dir = import_node_path8.default.join(this.opts.dir, entry.name);
+      const dir = import_node_path9.default.join(this.opts.dir, entry.name);
       let raw;
       try {
-        raw = JSON.parse(import_node_fs7.default.readFileSync(import_node_path8.default.join(dir, MANIFEST_FILE), "utf8"));
+        raw = JSON.parse(import_node_fs8.default.readFileSync(import_node_path9.default.join(dir, MANIFEST_FILE), "utf8"));
       } catch {
         continue;
       }
@@ -22825,16 +23474,16 @@ var MobileExtensionHost = class {
   resolveWorker() {
     const candidates = this.opts.workerScript === "auto" ? [
       // APK：worker 与 cli.js 同目录（assets/runtime/），node 在 bin/ 下
-      import_node_path8.default.join(import_node_path8.default.dirname(process.argv[1] ?? ""), "extensionWorker.mjs"),
-      import_node_path8.default.join(import_node_path8.default.dirname(process.execPath), "extensionWorker.mjs"),
-      import_node_path8.default.join(import_node_path8.default.dirname(process.execPath), "..", "extensionWorker.mjs"),
+      import_node_path9.default.join(import_node_path9.default.dirname(process.argv[1] ?? ""), "extensionWorker.mjs"),
+      import_node_path9.default.join(import_node_path9.default.dirname(process.execPath), "extensionWorker.mjs"),
+      import_node_path9.default.join(import_node_path9.default.dirname(process.execPath), "..", "extensionWorker.mjs"),
       // 开发：仓库源码目录
-      import_node_path8.default.resolve("packages/shell/src/main/extensionWorker.mjs")
+      import_node_path9.default.resolve("packages/shell/src/main/extensionWorker.mjs")
     ] : Array.isArray(this.opts.workerScript) ? this.opts.workerScript : [this.opts.workerScript];
     for (const candidate of candidates) {
       if (!candidate) continue;
       try {
-        if (import_node_fs7.default.statSync(candidate).isFile()) return candidate;
+        if (import_node_fs8.default.statSync(candidate).isFile()) return candidate;
       } catch {
       }
     }
@@ -23027,8 +23676,8 @@ var MobileExtensionHost = class {
 
 // packages/mobile-host/src/mcpHost.ts
 var import_node_child_process8 = require("node:child_process");
-var import_node_fs8 = __toESM(require("node:fs"), 1);
-var import_node_path9 = __toESM(require("node:path"), 1);
+var import_node_fs9 = __toESM(require("node:fs"), 1);
+var import_node_path10 = __toESM(require("node:path"), 1);
 var CONNECT_TIMEOUT_MS = 2e4;
 var CALL_TIMEOUT_MS2 = 3e4;
 var STDERR_RING = 40;
@@ -23050,8 +23699,8 @@ var McpHost = class {
   /* ─────────────────────────── 配置 ─────────────────────────── */
   readConfig() {
     try {
-      if (!import_node_fs8.default.existsSync(this.opts.configFile)) return [];
-      const raw = JSON.parse(import_node_fs8.default.readFileSync(this.opts.configFile, "utf8"));
+      if (!import_node_fs9.default.existsSync(this.opts.configFile)) return [];
+      const raw = JSON.parse(import_node_fs9.default.readFileSync(this.opts.configFile, "utf8"));
       if (!Array.isArray(raw)) return [];
       return raw.map((item) => {
         try {
@@ -23065,8 +23714,8 @@ var McpHost = class {
     }
   }
   writeConfig(list) {
-    import_node_fs8.default.mkdirSync(import_node_path9.default.dirname(this.opts.configFile), { recursive: true });
-    import_node_fs8.default.writeFileSync(this.opts.configFile, JSON.stringify(list, null, 2), "utf8");
+    import_node_fs9.default.mkdirSync(import_node_path10.default.dirname(this.opts.configFile), { recursive: true });
+    import_node_fs9.default.writeFileSync(this.opts.configFile, JSON.stringify(list, null, 2), "utf8");
   }
   slug(name, existing) {
     const base = name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "mcp";
@@ -23311,8 +23960,8 @@ var McpHost = class {
       if (msg.method === "roots/list") {
         try {
           const roots = (this.opts.roots?.(conn.rootsSessionId) ?? []).map((root) => ({
-            uri: "file://" + import_node_path9.default.resolve(root).replace(/\\/g, "/"),
-            name: import_node_path9.default.basename(root) || root
+            uri: "file://" + import_node_path10.default.resolve(root).replace(/\\/g, "/"),
+            name: import_node_path10.default.basename(root) || root
           }));
           this.sendRaw(conn, { jsonrpc: "2.0", id: msg.id, result: { roots } });
         } catch {
@@ -23654,13 +24303,13 @@ var McpHost = class {
 function resolveMcpCommand(command) {
   const name = command.trim();
   if (!name) return name;
-  if (import_node_path9.default.isAbsolute(name)) return name;
-  const base = import_node_path9.default.basename(name).replace(/\.exe$/i, "").toLowerCase();
+  if (import_node_path10.default.isAbsolute(name)) return name;
+  const base = import_node_path10.default.basename(name).replace(/\.exe$/i, "").toLowerCase();
   const exe = process.execPath;
   if (base === "node" || base === "nodejs") return exe;
   if (base === "bash" || base === "sh") {
-    const sibling = import_node_path9.default.join(import_node_path9.default.dirname(exe), "bash");
-    return import_node_fs8.default.existsSync(sibling) ? sibling : name;
+    const sibling = import_node_path10.default.join(import_node_path10.default.dirname(exe), "bash");
+    return import_node_fs9.default.existsSync(sibling) ? sibling : name;
   }
   if (base === "npx" || base === "npm" || base === "pnpm" || base === "yarn" || base === "uvx" || base === "uv") {
     throw new Error(
@@ -23724,31 +24373,31 @@ function installKernelUpgrade(deps, server) {
 }
 
 // packages/mobile-host/src/auth.ts
-var import_node_crypto3 = require("node:crypto");
-var import_node_fs9 = __toESM(require("node:fs"), 1);
-var import_node_path10 = __toESM(require("node:path"), 1);
+var import_node_crypto4 = require("node:crypto");
+var import_node_fs10 = __toESM(require("node:fs"), 1);
+var import_node_path11 = __toESM(require("node:path"), 1);
 function sameSecret(a, b) {
-  const da = (0, import_node_crypto3.createHash)("sha256").update(a).digest();
-  const db = (0, import_node_crypto3.createHash)("sha256").update(b).digest();
-  return (0, import_node_crypto3.timingSafeEqual)(da, db);
+  const da = (0, import_node_crypto4.createHash)("sha256").update(a).digest();
+  const db = (0, import_node_crypto4.createHash)("sha256").update(b).digest();
+  return (0, import_node_crypto4.timingSafeEqual)(da, db);
 }
 function loadOrCreateToken(dataDir) {
-  const file = import_node_path10.default.join(dataDir, "mobile-token.json");
+  const file = import_node_path11.default.join(dataDir, "mobile-token.json");
   try {
-    const parsed = JSON.parse(import_node_fs9.default.readFileSync(file, "utf8"));
+    const parsed = JSON.parse(import_node_fs10.default.readFileSync(file, "utf8"));
     if (typeof parsed.token === "string" && parsed.token.length >= 32) return parsed.token;
   } catch {
   }
-  const token = (0, import_node_crypto3.randomBytes)(32).toString("base64url");
+  const token = (0, import_node_crypto4.randomBytes)(32).toString("base64url");
   try {
-    import_node_fs9.default.mkdirSync(dataDir, { recursive: true });
-    import_node_fs9.default.writeFileSync(
+    import_node_fs10.default.mkdirSync(dataDir, { recursive: true });
+    import_node_fs10.default.writeFileSync(
       file,
       JSON.stringify({ token, createdAt: (/* @__PURE__ */ new Date()).toISOString() }) + "\n",
       { mode: 384 }
     );
     try {
-      import_node_fs9.default.chmodSync(file, 384);
+      import_node_fs10.default.chmodSync(file, 384);
     } catch {
     }
   } catch {
@@ -23760,7 +24409,7 @@ var HostAuth = class {
   pairingCode;
   pairingUsed = false;
   constructor(dataDir, init = {}) {
-    this.pairingCode = init.pairingCode ?? String((0, import_node_crypto3.randomInt)(1e5, 1e6));
+    this.pairingCode = init.pairingCode ?? String((0, import_node_crypto4.randomInt)(1e5, 1e6));
     this.token = init.token ?? loadOrCreateToken(dataDir);
   }
   /** 本次启动的配对码（CLI 打印给用户）。 */
@@ -23804,14 +24453,14 @@ function describeMobileLlm(info) {
 }
 
 // packages/mobile-host/src/memory.ts
-var import_node_fs10 = __toESM(require("node:fs"), 1);
-var import_node_path11 = __toESM(require("node:path"), 1);
+var import_node_fs11 = __toESM(require("node:fs"), 1);
+var import_node_path12 = __toESM(require("node:path"), 1);
 var WORKSPACE = "default";
 var AGENT = "loopsoar-mobile";
 var HostMemory = class {
   constructor(dataDir) {
     this.dataDir = dataDir;
-    this.file = import_node_path11.default.join(dataDir, "memory.json");
+    this.file = import_node_path12.default.join(dataDir, "memory.json");
     this.store = new MemoryStore({ agentId: AGENT, workspaceId: WORKSPACE });
     this.load();
   }
@@ -23820,7 +24469,7 @@ var HostMemory = class {
   writeTimer = null;
   load() {
     try {
-      const raw = import_node_fs10.default.readFileSync(this.file, "utf8");
+      const raw = import_node_fs11.default.readFileSync(this.file, "utf8");
       const parsed = JSON.parse(raw);
       this.store.restore(parsed);
     } catch {
@@ -23837,10 +24486,10 @@ var HostMemory = class {
   }
   flush() {
     try {
-      import_node_fs10.default.mkdirSync(this.dataDir, { recursive: true });
+      import_node_fs11.default.mkdirSync(this.dataDir, { recursive: true });
       const tmp = this.file + ".tmp";
-      import_node_fs10.default.writeFileSync(tmp, JSON.stringify(this.store.snapshot()), "utf8");
-      import_node_fs10.default.renameSync(tmp, this.file);
+      import_node_fs11.default.writeFileSync(tmp, JSON.stringify(this.store.snapshot()), "utf8");
+      import_node_fs11.default.renameSync(tmp, this.file);
     } catch {
     }
   }
@@ -24067,25 +24716,25 @@ function replayJournals(opts) {
 }
 
 // packages/mobile-host/src/runLog.ts
-var import_node_fs11 = __toESM(require("node:fs"), 1);
-var import_node_path12 = __toESM(require("node:path"), 1);
+var import_node_fs12 = __toESM(require("node:fs"), 1);
+var import_node_path13 = __toESM(require("node:path"), 1);
 var RunLogStore = class {
   dir;
   streams = /* @__PURE__ */ new Map();
   stats = { written: 0, skipped: 0, conflicts: 0, failed: 0 };
   constructor(dataDir) {
-    this.dir = import_node_path12.default.join(dataDir, "runs");
-    import_node_fs11.default.mkdirSync(this.dir, { recursive: true });
+    this.dir = import_node_path13.default.join(dataDir, "runs");
+    import_node_fs12.default.mkdirSync(this.dir, { recursive: true });
   }
   fileOf(sessionId) {
-    return import_node_path12.default.join(this.dir, sanitizeSessionId(sessionId) + ".jsonl");
+    return import_node_path13.default.join(this.dir, sanitizeSessionId(sessionId) + ".jsonl");
   }
   /** 读取某会话的完整运行日志（含坏行与缺口，交给调用方决定怎么呈现）。 */
   read(sessionId) {
     const file = this.fileOf(sessionId);
-    if (!import_node_fs11.default.existsSync(file)) return { events: [], corrupt: [], lastSeq: 0, gaps: [] };
+    if (!import_node_fs12.default.existsSync(file)) return { events: [], corrupt: [], lastSeq: 0, gaps: [] };
     try {
-      return readJournal(import_node_fs11.default.readFileSync(file, "utf8"));
+      return readJournal(import_node_fs12.default.readFileSync(file, "utf8"));
     } catch (err) {
       return {
         events: [],
@@ -24099,7 +24748,7 @@ var RunLogStore = class {
   sessionIds() {
     try {
       const ids = [];
-      for (const entry of import_node_fs11.default.readdirSync(this.dir)) {
+      for (const entry of import_node_fs12.default.readdirSync(this.dir)) {
         if (!entry.endsWith(".jsonl")) continue;
         const id = sanitizeSessionId(entry.slice(0, entry.length - ".jsonl".length));
         if (id !== null) ids.push(id);
@@ -24117,14 +24766,14 @@ var RunLogStore = class {
     const sink = {
       append: (line) => {
         try {
-          import_node_fs11.default.appendFileSync(file, line, "utf8");
+          import_node_fs12.default.appendFileSync(file, line, "utf8");
         } catch {
           this.stats.failed += 1;
         }
       },
       size: () => {
         try {
-          return import_node_fs11.default.statSync(file).size;
+          return import_node_fs12.default.statSync(file).size;
         } catch {
           return 0;
         }
@@ -24179,7 +24828,7 @@ var RunLogStore = class {
     this.streams.delete(sessionId);
     try {
       const file = this.fileOf(sessionId);
-      if (import_node_fs11.default.existsSync(file)) import_node_fs11.default.rmSync(file, { force: true });
+      if (import_node_fs12.default.existsSync(file)) import_node_fs12.default.rmSync(file, { force: true });
       return true;
     } catch {
       return false;
@@ -24188,8 +24837,8 @@ var RunLogStore = class {
 };
 
 // packages/mobile-host/src/rules.ts
-var import_node_fs12 = __toESM(require("node:fs"), 1);
-var import_node_path13 = __toESM(require("node:path"), 1);
+var import_node_fs13 = __toESM(require("node:fs"), 1);
+var import_node_path14 = __toESM(require("node:path"), 1);
 
 // packages/core/dist/rules/document.js
 var NEGATIVE = /(不要|禁止|不得|不能|不允许|严禁|别再|请勿|绝不|never|do not|don't|must not|cannot|can't)/i;
@@ -24430,20 +25079,20 @@ function checkCommandGuards(guards, command) {
 }
 
 // packages/mobile-host/src/rules.ts
-var RULE_FILES = ["AGENTS.md", "agents.md", import_node_path13.default.join(".loopsoar", "AGENTS.md")];
+var RULE_FILES = ["AGENTS.md", "agents.md", import_node_path14.default.join(".loopsoar", "AGENTS.md")];
 var MAX_RULE_BYTES = 64 * 1024;
 var EMPTY = { sources: [], guards: [], commandGuards: [], prompt: "" };
 function loadRules(workspaceRoot) {
   const sources = [];
   const seen = /* @__PURE__ */ new Set();
   for (const relative of RULE_FILES) {
-    const file = import_node_path13.default.resolve(workspaceRoot, relative);
+    const file = import_node_path14.default.resolve(workspaceRoot, relative);
     try {
-      const stat2 = import_node_fs12.default.statSync(file);
+      const stat2 = import_node_fs13.default.statSync(file);
       if (!stat2.isFile() || stat2.size > MAX_RULE_BYTES) continue;
       const real = (() => {
         try {
-          return import_node_fs12.default.realpathSync(file);
+          return import_node_fs13.default.realpathSync(file);
         } catch {
           return file;
         }
@@ -24451,7 +25100,7 @@ function loadRules(workspaceRoot) {
       const key = process.platform === "win32" || process.platform === "darwin" ? real.toLowerCase() : real;
       if (seen.has(key)) continue;
       seen.add(key);
-      const text = import_node_fs12.default.readFileSync(file, "utf8");
+      const text = import_node_fs13.default.readFileSync(file, "utf8");
       if (text.trim().length === 0) continue;
       sources.push({ id: relative, text });
     } catch {
@@ -24489,14 +25138,14 @@ function guardToolCall(rules, input) {
 }
 
 // packages/mobile-host/src/sessionMeta.ts
-var import_node_fs13 = __toESM(require("node:fs"), 1);
-var import_node_path14 = __toESM(require("node:path"), 1);
+var import_node_fs14 = __toESM(require("node:fs"), 1);
+var import_node_path15 = __toESM(require("node:path"), 1);
 var SessionMetaStore = class {
   constructor(dataDir) {
     this.dataDir = dataDir;
-    this.file = import_node_path14.default.join(dataDir, "sessions.json");
+    this.file = import_node_path15.default.join(dataDir, "sessions.json");
     try {
-      const parsed = JSON.parse(import_node_fs13.default.readFileSync(this.file, "utf8"));
+      const parsed = JSON.parse(import_node_fs14.default.readFileSync(this.file, "utf8"));
       if (parsed && typeof parsed === "object") this.data = parsed;
     } catch {
     }
@@ -24527,18 +25176,18 @@ var SessionMetaStore = class {
   }
   save() {
     try {
-      import_node_fs13.default.mkdirSync(this.dataDir, { recursive: true });
+      import_node_fs14.default.mkdirSync(this.dataDir, { recursive: true });
       const tmp = this.file + ".tmp";
-      import_node_fs13.default.writeFileSync(tmp, JSON.stringify(this.data, null, 2) + "\n", "utf8");
-      import_node_fs13.default.renameSync(tmp, this.file);
+      import_node_fs14.default.writeFileSync(tmp, JSON.stringify(this.data, null, 2) + "\n", "utf8");
+      import_node_fs14.default.renameSync(tmp, this.file);
     } catch {
     }
   }
 };
 
 // packages/mobile-host/src/workspaces.ts
-var import_node_fs14 = __toESM(require("node:fs"), 1);
-var import_node_path15 = __toESM(require("node:path"), 1);
+var import_node_fs15 = __toESM(require("node:fs"), 1);
+var import_node_path16 = __toESM(require("node:path"), 1);
 var DEFAULT_WORKSPACE_ID3 = "default";
 var NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u;
 var REGISTRY_FILE = "workspaces.json";
@@ -24559,9 +25208,9 @@ function resolveInside(rootDir, id) {
   if (!id || id === DEFAULT_WORKSPACE_ID3) return null;
   const relative = toPosixRelative(id);
   if (!relative) return null;
-  const target = import_node_path15.default.resolve(rootDir, relative);
+  const target = import_node_path16.default.resolve(rootDir, relative);
   if (target === rootDir) return null;
-  if (!target.startsWith(rootDir + import_node_path15.default.sep)) return null;
+  if (!target.startsWith(rootDir + import_node_path16.default.sep)) return null;
   return target;
 }
 var WorkspaceStore = class {
@@ -24570,8 +25219,8 @@ var WorkspaceStore = class {
   /** 已登记的相对路径（"/" 分隔，去重、去越界）。 */
   registered;
   constructor(rootDir, dataDir) {
-    this.rootDir = import_node_path15.default.resolve(rootDir);
-    this.registryPath = import_node_path15.default.join(import_node_path15.default.resolve(dataDir), REGISTRY_FILE);
+    this.rootDir = import_node_path16.default.resolve(rootDir);
+    this.registryPath = import_node_path16.default.join(import_node_path16.default.resolve(dataDir), REGISTRY_FILE);
     this.registered = this.readRegistry();
   }
   /**
@@ -24582,7 +25231,7 @@ var WorkspaceStore = class {
   readRegistry() {
     let parsed;
     try {
-      parsed = JSON.parse(import_node_fs14.default.readFileSync(this.registryPath, "utf8"));
+      parsed = JSON.parse(import_node_fs15.default.readFileSync(this.registryPath, "utf8"));
     } catch {
       return [];
     }
@@ -24598,8 +25247,8 @@ var WorkspaceStore = class {
     return out;
   }
   writeRegistry() {
-    import_node_fs14.default.mkdirSync(import_node_path15.default.dirname(this.registryPath), { recursive: true });
-    import_node_fs14.default.writeFileSync(this.registryPath, JSON.stringify(this.registered, null, 2) + "\n", "utf8");
+    import_node_fs15.default.mkdirSync(import_node_path16.default.dirname(this.registryPath), { recursive: true });
+    import_node_fs15.default.writeFileSync(this.registryPath, JSON.stringify(this.registered, null, 2) + "\n", "utf8");
   }
   /** 默认 + 根下一层子目录 ∪ 登记表（按 id 去重；登记项即使不是直接子目录也列出）。 */
   list() {
@@ -24609,7 +25258,7 @@ var WorkspaceStore = class {
     const seen = /* @__PURE__ */ new Set([DEFAULT_WORKSPACE_ID3]);
     let entries = [];
     try {
-      entries = import_node_fs14.default.readdirSync(this.rootDir, { withFileTypes: true });
+      entries = import_node_fs15.default.readdirSync(this.rootDir, { withFileTypes: true });
     } catch {
       entries = [];
     }
@@ -24621,7 +25270,7 @@ var WorkspaceStore = class {
       items.push({
         id: entry.name,
         name: entry.name,
-        path: import_node_path15.default.join(this.rootDir, entry.name),
+        path: import_node_path16.default.join(this.rootDir, entry.name),
         exists: true
       });
     }
@@ -24632,7 +25281,7 @@ var WorkspaceStore = class {
       seen.add(relative);
       items.push({
         id: relative,
-        name: import_node_path15.default.basename(absolute),
+        name: import_node_path16.default.basename(absolute),
         path: absolute,
         exists: isDirectory(absolute)
       });
@@ -24650,25 +25299,25 @@ var WorkspaceStore = class {
   add(rawPath) {
     const trimmed = rawPath.trim();
     if (!trimmed) throw badRequest("\u7F3A\u5C11\u76EE\u5F55\u8DEF\u5F84");
-    const absolute = import_node_path15.default.resolve(trimmed);
+    const absolute = import_node_path16.default.resolve(trimmed);
     if (absolute === this.rootDir) throw badRequest("\u6839\u76EE\u5F55\u5DF2\u662F\u9ED8\u8BA4\u5DE5\u4F5C\u533A\uFF0C\u4E0D\u9700\u8981\u91CD\u590D\u767B\u8BB0");
-    if (!absolute.startsWith(this.rootDir + import_node_path15.default.sep)) {
+    if (!absolute.startsWith(this.rootDir + import_node_path16.default.sep)) {
       throw badRequest("\u76EE\u5F55\u4E0D\u5728\u5DE5\u4F5C\u533A\u6839\u5185\uFF1A" + absolute);
     }
     let stat2;
     try {
-      stat2 = import_node_fs14.default.statSync(absolute);
+      stat2 = import_node_fs15.default.statSync(absolute);
     } catch {
       throw badRequest("\u76EE\u5F55\u4E0D\u5B58\u5728\uFF1A" + absolute);
     }
     if (!stat2.isDirectory()) throw badRequest("\u4E0D\u662F\u76EE\u5F55\uFF1A" + absolute);
-    const relative = toPosixRelative(import_node_path15.default.relative(this.rootDir, absolute));
+    const relative = toPosixRelative(import_node_path16.default.relative(this.rootDir, absolute));
     if (!relative) throw badRequest("\u76EE\u5F55\u4E0D\u5728\u5DE5\u4F5C\u533A\u6839\u5185\uFF1A" + absolute);
     if (!this.registered.includes(relative)) {
       this.registered.push(relative);
       this.writeRegistry();
     }
-    return { id: relative, name: import_node_path15.default.basename(absolute) || relative, path: absolute, exists: true };
+    return { id: relative, name: import_node_path16.default.basename(absolute) || relative, path: absolute, exists: true };
   }
   /**
    * 建工作区。名字直接当目录名，所以必须先校验：
@@ -24682,13 +25331,13 @@ var WorkspaceStore = class {
     if (name === DEFAULT_WORKSPACE_ID3) {
       throw Object.assign(new Error("\u8BE5\u540D\u5B57\u88AB\u4FDD\u7559"), { statusCode: 400 });
     }
-    const target = import_node_path15.default.join(this.rootDir, name);
+    const target = import_node_path16.default.join(this.rootDir, name);
     const root = this.rootDir;
-    const resolved = import_node_path15.default.resolve(target);
-    if (resolved !== root && !resolved.startsWith(root + import_node_path15.default.sep)) {
+    const resolved = import_node_path16.default.resolve(target);
+    if (resolved !== root && !resolved.startsWith(root + import_node_path16.default.sep)) {
       throw Object.assign(new Error("\u5DE5\u4F5C\u533A\u8DEF\u5F84\u8D8A\u754C"), { statusCode: 400 });
     }
-    import_node_fs14.default.mkdirSync(resolved, { recursive: true });
+    import_node_fs15.default.mkdirSync(resolved, { recursive: true });
     return { id: name, name, path: resolved, exists: true };
   }
   /** 会话工作根：未知/缺失一律回落到根目录（不抛错，避免一条坏 meta 让会话打不开）。 */
@@ -24702,474 +25351,9 @@ var WorkspaceStore = class {
 };
 function isDirectory(target) {
   try {
-    return import_node_fs14.default.statSync(target).isDirectory();
+    return import_node_fs15.default.statSync(target).isDirectory();
   } catch {
     return false;
-  }
-}
-
-// packages/mobile-host/src/settings.ts
-var import_node_fs15 = __toESM(require("node:fs"), 1);
-var import_node_path16 = __toESM(require("node:path"), 1);
-var import_node_crypto4 = require("node:crypto");
-
-// packages/mobile-host/src/headerTemplates.ts
-var HEADER_TEMPLATE_VARIABLES = ["sessionId", "provider", "model", "requestId", "timestamp"];
-var PLACEHOLDER = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g;
-function providerDefaultHeaders(provider, baseUrl) {
-  const defaults = {};
-  if (/(^|\/\/)opencode\.ai\/inference\//i.test(baseUrl) || /^opencode-?(go|zen)$/i.test(provider.trim())) {
-    defaults["User-Agent"] = "Loopsoar/1.0";
-    defaults["x-opencode-session"] = "{{sessionId}}";
-  }
-  return defaults;
-}
-function renderHeaderValue(value, vars) {
-  return value.replace(PLACEHOLDER, (match, rawName) => {
-    const name = rawName;
-    if (!HEADER_TEMPLATE_VARIABLES.includes(name)) return match;
-    return vars[name] ?? "";
-  });
-}
-function renderHeaderTemplates(headers, vars) {
-  if (!headers) return {};
-  const output = {};
-  for (const [key, value] of Object.entries(headers)) {
-    output[key] = renderHeaderValue(value, vars);
-  }
-  return output;
-}
-
-// packages/mobile-host/src/settings.ts
-function newProviderId() {
-  return "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-}
-function normalizeProviders(raw) {
-  if (!Array.isArray(raw)) return [];
-  const out = [];
-  for (const item of raw) {
-    if (!item || typeof item !== "object") continue;
-    const row = item;
-    const baseUrl = typeof row.baseUrl === "string" ? row.baseUrl.trim() : "";
-    const name = typeof row.name === "string" && row.name.trim() ? row.name.trim() : "";
-    if (!baseUrl || !name) continue;
-    const models = [];
-    if (Array.isArray(row.models)) {
-      for (const m of row.models) {
-        const rec = typeof m === "string" ? { id: m } : m;
-        const id = rec && typeof rec.id === "string" ? rec.id.trim() : "";
-        if (!id) continue;
-        models.push({
-          id,
-          ...typeof rec?.contextWindow === "number" ? { contextWindow: rec.contextWindow } : {},
-          ...typeof rec?.maxOutputTokens === "number" ? { maxOutputTokens: rec.maxOutputTokens } : {},
-          ...typeof rec?.vision === "boolean" ? { vision: rec.vision } : {},
-          ...typeof rec?.thinking === "boolean" ? { thinking: rec.thinking } : {},
-          ...Array.isArray(rec?.thinkingEfforts) ? { thinkingEfforts: rec.thinkingEfforts.filter((x) => typeof x === "string") } : {}
-        });
-      }
-    }
-    out.push({
-      id: typeof row.id === "string" && row.id ? row.id : newProviderId(),
-      name,
-      baseUrl,
-      apiFormat: normalizeFormat(row.apiFormat),
-      apiKey: typeof row.apiKey === "string" ? row.apiKey : "",
-      models
-    });
-  }
-  return out;
-}
-var DEFAULT_HEADERS = [
-  "User-Agent: Loopsoar-Mobile/0.0.2",
-  "Accept: application/json",
-  "X-Title: Loopsoar"
-].join("\n");
-function parseHeaders(raw) {
-  const out = {};
-  for (const line of (raw ?? "").split("\n")) {
-    const text = line.trim();
-    if (!text || text.startsWith("#")) continue;
-    const at = text.indexOf(":");
-    if (at <= 0) continue;
-    const name = text.slice(0, at).trim();
-    const value = text.slice(at + 1).trim();
-    if (name) out[name] = value;
-  }
-  return out;
-}
-var DEFAULTS = {
-  version: 1,
-  llm: { mode: "demo", baseUrl: "", model: "", apiFormat: "auto", headers: DEFAULT_HEADERS, modelProfiles: {} },
-  apiKey: "",
-  permissions: { ...DEFAULT_PERMISSIONS },
-  contextWindow: null,
-  maxOutputTokens: null,
-  compressRatio: null,
-  searchEngine: "bing",
-  soulEnabled: true
-};
-function cloneDefaults() {
-  return {
-    ...DEFAULTS,
-    llm: { ...DEFAULTS.llm },
-    permissions: { ...DEFAULTS.permissions, workspaceRoots: [] }
-  };
-}
-function normalizeMode(raw) {
-  return raw === "openai" || raw === "anthropic" || raw === "demo" ? raw : "demo";
-}
-function normalizeFormat(raw) {
-  return raw === "openai" || raw === "anthropic" ? raw : "auto";
-}
-function normalizeEngine(raw) {
-  return raw === "duckduckgo" ? "duckduckgo" : "bing";
-}
-function normalizePositive(raw, min, max) {
-  if (raw === null || raw === void 0) return null;
-  const n = typeof raw === "number" ? raw : Number(raw);
-  if (!Number.isFinite(n) || n <= 0) return null;
-  return Math.min(max, Math.max(min, Math.floor(n)));
-}
-function normalizeRatio(raw) {
-  if (raw === null || raw === void 0) return null;
-  const n = typeof raw === "number" ? raw : Number(raw);
-  if (!Number.isFinite(n)) return null;
-  return Math.min(0.95, Math.max(0.3, Math.round(n * 100) / 100));
-}
-var SettingsStore = class {
-  constructor(dataDir, seed = {}) {
-    this.dataDir = dataDir;
-    this.file = import_node_path16.default.join(dataDir, "settings.json");
-    this.cache = this.load(seed);
-  }
-  file;
-  cache;
-  cacheKey = "";
-  listeners = /* @__PURE__ */ new Set();
-  seedFromEnv(seed) {
-    const base = cloneDefaults();
-    const baseUrl = (seed.baseUrl ?? process.env.LOOPSOAR_LIVE_BASE_URL ?? "").trim();
-    const model = (seed.model ?? process.env.LOOPSOAR_LIVE_MODEL ?? "").trim();
-    const apiKey = (seed.apiKey ?? process.env.LOOPSOAR_LIVE_API_KEY ?? "").trim();
-    const format = seed.format ?? "auto";
-    if (baseUrl || model) {
-      base.llm = {
-        mode: baseUrl.includes("127.0.0.1") || baseUrl.includes("localhost") ? "demo" : "openai",
-        baseUrl,
-        model,
-        apiFormat: format
-      };
-      base.apiKey = apiKey;
-    }
-    return base;
-  }
-  load(seed) {
-    try {
-      const stat2 = import_node_fs15.default.statSync(this.file);
-      const raw = import_node_fs15.default.readFileSync(this.file, "utf8");
-      this.cacheKey = stat2.size + ":" + stat2.mtimeMs;
-      const parsed = JSON.parse(raw);
-      return this.validate(parsed, this.seedFromEnv(seed));
-    } catch {
-      const seeded = this.seedFromEnv(seed);
-      this.cacheKey = "";
-      return seeded;
-    }
-  }
-  validate(parsed, fallback) {
-    const merged = {
-      version: 1,
-      llm: {
-        mode: normalizeMode(parsed.llm?.mode ?? fallback.llm.mode),
-        baseUrl: String(parsed.llm?.baseUrl ?? fallback.llm.baseUrl ?? "").trim(),
-        model: String(parsed.llm?.model ?? fallback.llm.model ?? "").trim(),
-        apiFormat: normalizeFormat(parsed.llm?.apiFormat ?? fallback.llm.apiFormat),
-        headers: typeof parsed.llm?.headers === "string" ? parsed.llm.headers : fallback.llm.headers,
-        modelProfiles: parsed.llm?.modelProfiles && typeof parsed.llm.modelProfiles === "object" ? parsed.llm.modelProfiles : fallback.llm.modelProfiles,
-        providers: normalizeProviders(parsed.llm?.providers),
-        ...typeof parsed.llm?.activeProviderId === "string" ? { activeProviderId: parsed.llm.activeProviderId } : {}
-      },
-      apiKey: typeof parsed.apiKey === "string" ? parsed.apiKey : fallback.apiKey,
-      permissions: fallback.permissions,
-      contextWindow: normalizePositive(parsed.contextWindow ?? fallback.contextWindow, 1024, 4e6),
-      maxOutputTokens: normalizePositive(parsed.maxOutputTokens ?? fallback.maxOutputTokens, 64, 2e5),
-      compressRatio: normalizeRatio(parsed.compressRatio ?? fallback.compressRatio),
-      searchEngine: normalizeEngine(parsed.searchEngine ?? fallback.searchEngine),
-      soulEnabled: typeof parsed.soulEnabled === "boolean" ? parsed.soulEnabled : fallback.soulEnabled
-    };
-    try {
-      merged.permissions = parsed.permissions ? mergePermissions(parsed.permissions) : fallback.permissions;
-    } catch {
-      merged.permissions = fallback.permissions;
-    }
-    return merged;
-  }
-  /** 当前设置（带 mtime 缓存；外部改文件也能被感知）。 */
-  read() {
-    try {
-      const stat2 = import_node_fs15.default.statSync(this.file);
-      const key = stat2.size + ":" + stat2.mtimeMs;
-      if (key !== this.cacheKey) {
-        this.cacheKey = key;
-        this.cache = this.validate(
-          JSON.parse(import_node_fs15.default.readFileSync(this.file, "utf8")),
-          cloneDefaults()
-        );
-      }
-    } catch {
-    }
-    return this.cache;
-  }
-  onChange(listener) {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  }
-  persist(next) {
-    import_node_fs15.default.mkdirSync(this.dataDir, { recursive: true });
-    const tmp = this.file + ".tmp";
-    import_node_fs15.default.writeFileSync(tmp, JSON.stringify(next, null, 2) + "\n", { mode: 384 });
-    import_node_fs15.default.renameSync(tmp, this.file);
-    try {
-      import_node_fs15.default.chmodSync(this.file, 384);
-    } catch {
-    }
-    this.cache = next;
-    try {
-      const stat2 = import_node_fs15.default.statSync(this.file);
-      this.cacheKey = stat2.size + ":" + stat2.mtimeMs;
-    } catch {
-      this.cacheKey = "";
-    }
-  }
-  /** 局部更新；返回落盘后的完整设置。 */
-  patch(patch) {
-    const current = this.read();
-    const next = {
-      ...current,
-      llm: { ...current.llm },
-      permissions: { ...current.permissions }
-    };
-    if (patch.llm) {
-      if (patch.llm.mode !== void 0) next.llm.mode = normalizeMode(patch.llm.mode);
-      if (patch.llm.baseUrl !== void 0) next.llm.baseUrl = String(patch.llm.baseUrl).trim();
-      if (patch.llm.model !== void 0) next.llm.model = String(patch.llm.model).trim();
-      if (patch.llm.apiFormat !== void 0) next.llm.apiFormat = normalizeFormat(patch.llm.apiFormat);
-      if (patch.llm.headers !== void 0) next.llm.headers = String(patch.llm.headers);
-      if (patch.llm.modelProfiles !== void 0) next.llm.modelProfiles = patch.llm.modelProfiles;
-      if (patch.llm.providers !== void 0) {
-        const previous = new Map((current.llm.providers ?? []).map((p) => [p.id, p.apiKey]));
-        next.llm.providers = normalizeProviders(patch.llm.providers).map(
-          (provider) => provider.apiKey.length > 0 ? provider : { ...provider, apiKey: previous.get(provider.id) ?? "" }
-        );
-      }
-      if ("activeProviderId" in patch.llm) {
-        if (typeof patch.llm.activeProviderId === "string") next.llm.activeProviderId = patch.llm.activeProviderId;
-        else delete next.llm.activeProviderId;
-      }
-    }
-    if (patch.clearApiKey === true) next.apiKey = "";
-    else if (typeof patch.apiKey === "string" && patch.apiKey.length > 0) next.apiKey = patch.apiKey.trim();
-    if (patch.permissions) {
-      next.permissions = mergePermissions({ ...next.permissions, ...patch.permissions });
-    }
-    if (patch.contextWindow !== void 0) next.contextWindow = normalizePositive(patch.contextWindow, 1024, 4e6);
-    if (patch.maxOutputTokens !== void 0) next.maxOutputTokens = normalizePositive(patch.maxOutputTokens, 64, 2e5);
-    if (patch.compressRatio !== void 0) next.compressRatio = normalizeRatio(patch.compressRatio);
-    if (patch.searchEngine !== void 0) next.searchEngine = normalizeEngine(patch.searchEngine);
-    if (patch.soulEnabled !== void 0) next.soulEnabled = patch.soulEnabled === true;
-    this.persist(next);
-    for (const listener of this.listeners) {
-      try {
-        listener(next);
-      } catch {
-      }
-    }
-    return next;
-  }
-  /** 对外公开视图（绝不含密钥明文）。 */
-  toPublic(workspaceRoot) {
-    const current = this.read();
-    const providers = (current.llm.providers ?? []).map((p) => ({
-      id: p.id,
-      name: p.name,
-      baseUrl: p.baseUrl,
-      apiFormat: p.apiFormat,
-      hasKey: p.apiKey.length > 0,
-      models: p.models
-    }));
-    return {
-      llm: {
-        ...current.llm,
-        // Key 永不回传：ProviderConfig.apiKey 换成 hasKey 布尔。
-        providers
-      },
-      secretSet: current.apiKey.length > 0,
-      workspaceRoot,
-      permissions: {
-        read: current.permissions.read,
-        write: current.permissions.write,
-        terminal: current.permissions.terminal,
-        network: current.permissions.network,
-        confirmDangerousAlways: current.permissions.confirmDangerousAlways
-      },
-      contextWindow: current.contextWindow,
-      maxOutputTokens: current.maxOutputTokens,
-      compressRatio: current.compressRatio,
-      searchEngine: current.searchEngine,
-      soulEnabled: current.soulEnabled
-    };
-  }
-  /** 真实端点是否已配齐（demo 模式由启动参数指向内置假上游，同样走这里）。 */
-  isConfigured() {
-    const current = this.read();
-    const provider = (current.llm.providers ?? []).find((p) => p.id === current.llm.activeProviderId);
-    if (provider) return provider.models.some((m) => m.id === current.llm.model);
-    return current.llm.baseUrl.length > 0 && current.llm.model.length > 0;
-  }
-  /** 按设置构建 LLM 客户端；未配置返回 undefined（由 ChatService 回可读错误）。 */
-  /**
-   * 实际发出去的请求头（三处共用：对话、测试连接、拉模型列表）。
-   *
-   * 合并顺序：内置默认头 → 该供应商的已知必需头 → 用户自定义头。
-   * 后写覆盖前写，所以用户永远能压掉任何一条。
-   * 最后统一过一遍模板渲染：`{{sessionId}}` 这类占位替换成运行时值。
-   *
-   * 为什么要"供应商必需头"这一层：OpenCode Go 缺 `x-opencode-session` 直接 400，
-   * 而用户不可能凭空知道要填这个模板——PC 端早就把它做成默认值了，这里对齐。
-   */
-  headersFor(providerName, baseUrl, sessionId) {
-    const current = this.read();
-    const merged = {
-      ...parseHeaders(DEFAULT_HEADERS),
-      ...providerDefaultHeaders(providerName, baseUrl),
-      ...parseHeaders(current.llm.headers)
-    };
-    return renderHeaderTemplates(merged, {
-      ...sessionId ? { sessionId } : {},
-      provider: providerName,
-      model: current.llm.model,
-      requestId: (0, import_node_crypto4.randomUUID)(),
-      timestamp: (/* @__PURE__ */ new Date()).toISOString()
-    });
-  }
-  /**
-   * 构建对话客户端。
-   *
-   * `sessionId` 用来渲染 `{{sessionId}}` 这类模板头——同一台设备上两个会话
-   * 不能共用同一个 session 头，否则上游会把它们当成同一个连接而互相顶掉。
-   */
-  buildClient(sessionId) {
-    const current = this.read();
-    const provider = (current.llm.providers ?? []).find((p) => p.id === current.llm.activeProviderId);
-    if (provider) {
-      const headers2 = this.headersFor(provider.name, provider.baseUrl, sessionId);
-      const format2 = provider.apiFormat === "auto" ? inferApiFormat(provider.baseUrl) : provider.apiFormat;
-      const root = provider.baseUrl.replace(/\/+$/, "");
-      const key = provider.apiKey || current.apiKey;
-      if (format2 === "anthropic") {
-        const baseUrl = /\/v1$/.test(root) ? root : root + "/v1";
-        return createAnthropicClient({
-          baseUrl,
-          apiKey: key,
-          model: current.llm.model,
-          maxRetries: 0,
-          headers: headers2
-        });
-      }
-      return createOpenAiClient({
-        baseUrl: root,
-        ...key ? { apiKey: key } : {},
-        model: current.llm.model,
-        maxRetries: 0,
-        headers: headers2
-      });
-    }
-    if (!current.llm.baseUrl || !current.llm.model) return void 0;
-    const format = current.llm.apiFormat === "auto" ? inferApiFormat(current.llm.baseUrl) : current.llm.apiFormat;
-    const headers = this.headersFor("", current.llm.baseUrl, sessionId);
-    if (format === "anthropic") {
-      const root = current.llm.baseUrl.replace(/\/+$/, "");
-      const baseUrl = /\/v1$/.test(root) ? root : root + "/v1";
-      return createAnthropicClient({
-        baseUrl,
-        apiKey: current.apiKey,
-        model: current.llm.model,
-        maxRetries: 0,
-        headers
-      });
-    }
-    return createOpenAiClient({
-      baseUrl: current.llm.baseUrl.replace(/\/+$/, ""),
-      ...current.apiKey ? { apiKey: current.apiKey } : {},
-      model: current.llm.model,
-      maxRetries: 0,
-      headers
-    });
-  }
-  /** 供 health 摘要：只给 mode/model/baseUrl。 */
-  summary() {
-    const current = this.read();
-    return {
-      mode: current.llm.mode,
-      ...current.llm.model ? { model: current.llm.model } : {},
-      ...current.llm.baseUrl ? { baseUrl: current.llm.baseUrl } : {}
-    };
-  }
-};
-async function testConnection(req, store, timeoutMs = 2e4) {
-  const current = store.read();
-  const baseUrl = (req.baseUrl ?? current.llm.baseUrl ?? "").trim().replace(/\/+$/, "");
-  const model = (req.model ?? current.llm.model ?? "").trim();
-  const apiKey = typeof req.apiKey === "string" && req.apiKey.length > 0 ? req.apiKey.trim() : current.apiKey;
-  const format = (req.apiFormat ?? current.llm.apiFormat ?? "auto") === "auto" ? inferApiFormat(baseUrl) : req.apiFormat ?? current.llm.apiFormat;
-  if (!baseUrl || !model) return { ok: false, error: "\u8BF7\u5148\u586B\u5199\u63A5\u53E3\u5730\u5740\u4E0E\u6A21\u578B\u540D" };
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const startedAt = Date.now();
-  try {
-    const isAnthropic = format === "anthropic";
-    const root = isAnthropic ? /(^|\/)v1$/.test(baseUrl) ? baseUrl : baseUrl + "/v1" : baseUrl;
-    const url = isAnthropic ? root + "/messages" : root + "/chat/completions";
-    const headers = {
-      "content-type": "application/json",
-      ...renderHeaderTemplates(
-        {
-          ...parseHeaders(DEFAULT_HEADERS),
-          ...providerDefaultHeaders("", baseUrl),
-          ...parseHeaders(req.headers ?? current.llm.headers)
-        },
-        { requestId: (0, import_node_crypto4.randomUUID)(), timestamp: (/* @__PURE__ */ new Date()).toISOString(), model }
-      )
-    };
-    if (apiKey) {
-      if (isAnthropic) {
-        headers["x-api-key"] = apiKey;
-        headers["anthropic-version"] = "2023-06-01";
-      } else {
-        headers.authorization = "Bearer " + apiKey;
-      }
-    }
-    const body = isAnthropic ? { model, max_tokens: 16, messages: [{ role: "user", content: "ping" }] } : { model, max_tokens: 16, stream: false, messages: [{ role: "user", content: "ping" }] };
-    const resp = await fetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(body),
-      signal: controller.signal
-    });
-    const text = await resp.text();
-    const latencyMs = Date.now() - startedAt;
-    if (!resp.ok) {
-      return { ok: false, latencyMs, model, error: `HTTP ${resp.status}\uFF1A${text.slice(0, 300)}` };
-    }
-    return { ok: true, latencyMs, model };
-  } catch (err) {
-    const message = err instanceof Error ? err.name === "AbortError" ? "\u8BF7\u6C42\u8D85\u65F6" : err.message : String(err);
-    return { ok: false, model, error: message };
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -29059,6 +29243,7 @@ function createMobileHost(opts = {}) {
     )) {
       return;
     }
+    if (await handleModelProbeRoutes({ pathname, method, readBody: async () => await readJsonBody(req), sendJson, res })) return;
     sendJson(res, 404, { error: "\u672A\u627E\u5230\u8BE5\u63A5\u53E3" });
   }
   const dispatchSessionOps = (pathname, method, url, req, res) => handleSessionOpsRoutes({

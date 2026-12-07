@@ -675,10 +675,10 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   /* ────────────────────────── 会话摘要 ────────────────────────── */
 
   /** 首屏标题：第一条用户文本前 24 个字；没有就「新会话」。 */
-  /** 会话摘要所需的三处状态（磁盘 journal / 内核投影 / 元数据）。 */
+  // 会话摘要所需的三处状态（磁盘 journal / 内核投影 / 元数据）。
   const viewDeps: SessionViewDeps = { runLog, kernel, sessionMeta, journalViews };
 
-  /** 外部文件导入（技能/规则/扩展）：落点规则见 contentImport.ts。 */
+  // 外部文件导入（技能/规则/扩展）：落点规则见 contentImport.ts。
   const importFile = (kind: string, filePath: string): { ok: boolean; kind: string; target?: string; error?: string } =>
     importContentFile({ workspaceRoot, dataDir }, kind, filePath);
 
@@ -1175,9 +1175,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
       return;
     }
 
-    // ── AI 浏览器 ────────────────────────────────────────────────────────
-    // 三条路由的实现搬到 browseRoutes.ts：server.ts 保持"总表"的读感，
-    // 每个接口只占一行接线。
+    // AI 浏览器三条路由（实现在 browseRoutes.ts）。
     if (
       await handleBrowseRoutes(
         {
@@ -1199,10 +1197,13 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
       return;
     }
 
+    // 模型探测（拉列表 / 预览请求头）。必须在 404 兜底之前：
+    // 它曾被一次重构整段丢掉，结果「获取模型列表」永远 404、模型加不上。
+    if (await handleModelProbeRoutes({ pathname, method, readBody: async () => (await readJsonBody(req)) as Record<string, unknown>, sendJson, res })) return;
+
     sendJson(res, 404, { error: "未找到该接口" });
   }
 
-  /** 会话级操作路由（回滚/分叉/清空/置顶/导出）。 */
   const dispatchSessionOps = (
     pathname: string,
     method: string,
