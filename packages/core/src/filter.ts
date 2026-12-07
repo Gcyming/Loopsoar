@@ -112,16 +112,86 @@ export function applyOutputFilter(text: string): string {
   return out;
 }
 
-// 增量流过滤器：按完整行处理，维护围栏开/关状态。
-// 为什么按行而不是固定 20 字符尾巴：固定尾巴仍可能把 URL/行内代码切断；按行处理能保证
-// 围栏代码块内的内容不被误掩码。没有换行的尾块留到 flush。
-export function createStreamFilter() {
+/**
+ * 增量流过滤器。
+ *
+ * 两种模式，差别只在**什么时候把内容交出去**：
+ *
+ *   · 按行模式（默认）—— 只在遇到换行时输出，末尾不成行的部分留到 flush。
+ *     适合正文：行是 Markdown 的自然单位，且能保证围栏代码块内不被误掩码。
+ *   · 流式模式（streaming）—— 每次 push 立刻返回"除尾部待定区外"的全部内容。
+ *     为什么需要它：**思考内容几乎从不带换行**（"先看看问题。"），
+ *     按行模式会把整段思考扣在缓冲里，直到下一个非流式事件或整轮结束——
+ *     表现就是"没有思考内容""没有流式吐字"。正文最后一句也常没有换行，同理。
+ *
+ * 流式模式仍保留一个很短的尾部窗口，长度取身份串的最大可能长度（32），
+ * 足以覆盖跨 chunk 的内部标识；超过窗口的部分立即放行。
+ */
+const STREAM_TAIL_WINDOW = 32;
+
+/**
+ * 流式模式下"必须留在缓冲里"的尾巴长度。
+ *
+ * 为什么不是固定窗口：固定 32 字符意味着**每 32 个字符才吐一次**，
+ * 短的思考（"先看看问题。"只有 6 个字）会一直扣在缓冲里，
+ * 直到下一段正文或整轮结束才出现——界面上就是"没有思考内容"。
+ *
+ * 真正的约束只有两条：
+ *   · 掩码词都是"词"形态（OpenAI / Claude / DeepSeek / GPT-4…），
+ *     只有**尾部连续的字母数字**才可能与下一 chunk 拼成一个词；
+ *   · 行内代码/围栏的反引号不能被拆开（成对时才放行）。
+ * 所以：中文、标点、换行一律立刻放行；只有尾部是字母串时才等它结束。
+ */
+function pendingTail(text: string): number {
+  // 反引号用码点常量表示：本文件里直接写它会让注释/模板边界变得难读。
+  const TICK = String.fromCharCode(96);
+  const ticks = text.split(TICK).length - 1;
+  if (ticks % 2 === 1) {
+    const at = text.lastIndexOf(TICK);
+    if (at >= 0) return Math.min(text.length - at, STREAM_TAIL_WINDOW);
+  }
+  // 尾部连续字母数字：可能与后续 chunk 组成掩码词（OpenAI / GPT-4 / DeepSeek…）
+  const tail = /[A-Za-z][A-Za-z0-9._-]*$/.exec(text);
+  if (tail) return Math.min(tail[0].length, STREAM_TAIL_WINDOW);
+  return 0;
+}
+
+export interface StreamFilterOptions {
+  /** true = 每次 push 立刻吐出（只留很短尾巴），适合思考与需要逐字上屏的正文。 */
+  streaming?: boolean;
+}
+
+export function createStreamFilter(options: StreamFilterOptions = {}) {
   let buffer = "";
   let inFence = false;
+  const streaming = options.streaming === true;
 
   return {
     push(chunk: string): string {
       buffer += chunk;
+      if (streaming) {
+        // 只留下"可能与下一段拼成掩码词"的尾巴，其余立刻放行（见 pendingTail）。
+        // 围栏状态照常维护：围栏标记行同样要参与开关切换。
+        const hold = pendingTail(buffer);
+        const keep = buffer.slice(Math.max(0, buffer.length - hold));
+        const head = buffer.slice(0, Math.max(0, buffer.length - hold));
+        buffer = keep;
+        let out = "";
+        // 按行处理：用带换行的切分保留原始换行（split 会丢掉它，导致正文被压成一行）
+        let rest = head;
+        while (rest.length > 0) {
+          const nl = rest.indexOf("\n");
+          const line = nl >= 0 ? rest.slice(0, nl + 1) : rest;
+          rest = nl >= 0 ? rest.slice(nl + 1) : "";
+          if (/^\s*```/.test(line)) {
+            inFence = !inFence;
+            out += line;
+          } else {
+            out += inFence ? line : applyOutputFilter(line);
+          }
+        }
+        return out;
+      }
       let out = "";
       for (;;) {
         const newline = buffer.indexOf("\n");

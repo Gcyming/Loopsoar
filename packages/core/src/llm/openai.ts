@@ -16,6 +16,41 @@ import {
   parseUpstreamError,
 } from "./upstreamError.js";
 
+
+/**
+ * OpenAI 托管工具的保留名。
+ *
+ * 为什么必须避开：网关（实测 opencode-go 的 Responses 适配层）会把 assistant 消息里
+ * 名字等于这些值的 function call 当成自带托管工具来还原，于是下一轮请求里出现
+ * 一个上游并不接受的 web_search_call：
+ *   400 Unsupported Responses output item: web_search_call
+ * 客户端看起来像「说一句话就报错」，其实是工具名撞了保留字。
+ *
+ * 解法：在传输层改名（加前缀），内部注册表与提示词里的名字完全不变。
+ */
+const HOSTED_TOOL_NAMES = new Set([
+  "web_search",
+  "web_search_preview",
+  "file_search",
+  "code_interpreter",
+  "computer_use",
+  "computer_use_preview",
+  "image_generation",
+  "mcp",
+  "local_shell",
+  "apply_patch",
+]);
+const WIRE_PREFIX = "ls_fn_";
+
+/** 内部名 → 线上名：撞保留字时加前缀。 */
+export function toWireToolName(name: string): string {
+  return HOSTED_TOOL_NAMES.has(name) ? WIRE_PREFIX + name : name;
+}
+
+/** 线上名 → 内部名：还原前缀（模型只会调用我们声明的名字）。 */
+export function fromWireToolName(name: string): string {
+  return name.startsWith(WIRE_PREFIX) ? name.slice(WIRE_PREFIX.length) : name;
+}
 export interface OpenAiClientOptions {
   baseUrl: string;
   apiKey?: string;
@@ -171,7 +206,7 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
                 tool_calls: m.tool_calls.map((call) => ({
                   id: call.id,
                   type: "function",
-                  function: { name: call.name, arguments: JSON.stringify(call.args ?? {}) },
+                  function: { name: toWireToolName(call.name), arguments: JSON.stringify(call.args ?? {}) },
                 })),
               };
             }
@@ -185,7 +220,7 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
             ? {
                 tools: req.tools.map((t) => ({
                   type: "function" as const,
-                  function: { name: t.name, description: t.description, parameters: t.parameters },
+                  function: { name: toWireToolName(t.name), description: t.description, parameters: t.parameters },
                 })),
               }
             : {}),
@@ -252,7 +287,7 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
             kind: "tool_call",
             toolCall: {
               id: tc.id ?? `call_${Math.random().toString(36).slice(2, 10)}`,
-              name: tc.function?.name ?? "",
+              name: fromWireToolName(tc.function?.name ?? ""),
               args: safeParseArgs(tc.function?.arguments),
             },
           };
@@ -285,7 +320,7 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
             kind: "tool_call",
             toolCall: {
               id: cur.id || `call_${Math.random().toString(36).slice(2, 10)}`,
-              name: cur.name,
+              name: fromWireToolName(cur.name),
               args: safeParseArgs(cur.args),
             },
           };

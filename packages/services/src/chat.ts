@@ -56,6 +56,7 @@ import type {
 import { createSoulReview, reportQuestOutcome } from "./soulReview.js";
 import { assembleTurn } from "./turnAssembly.js";
 import { StreamChunkBatcher } from "./events.js";
+import { createOutputPipeline } from "./outputPipeline.js";
 import type { ChunkBatch, ChunkItem } from "./events.js";
 
 /** Agent 身份（身份铁律的稳定段来源）。 */
@@ -728,61 +729,31 @@ export class ChatService {
       chunks.push(batch);
       if (sink) for (const c of batch.chunks) sink(c);
     });
-    // 输出过滤（身份边界）：正文与推理各一条流式过滤器（两条流交错，不能共用缓冲）。
-    // 默认开启；createStreamFilter 会保留尾部 20 字符等待跨 chunk 匹配完成。
-    const filterEnabled = this.opts.filterOutput !== false;
-    const textFilter = createStreamFilter();
-    const reasoningFilter = createStreamFilter();
+    // 输出管道（过滤 + 合批 + 内核镜像）见 outputPipeline.ts：正文与推理各一条流式过滤器，
+    // 且两边都必须同时写进 EventLog —— 否则各端看不到这段内容。
+    const pipeline = createOutputPipeline({
+      filterOutput: this.opts.filterOutput,
+      kernelSession: kernelSession as unknown as { delta(t: string): unknown; reasoning(t: string): unknown } | null,
+      onChunk: (item) => batcher.push(item),
+    });
 
-    // 最近一段流是正文还是推理：边界 flush 时按它决定先后，避免把交错的两种流顺序倒过来。
-    let lastStreamKind: "chunk" | "reasoning" | null = null;
     const emit = (type: ChatEventType, data: unknown): void => {
       // chunk/reasoning 的 LoopEvent.data 形如 { text }：取纯文本推出（否则 UI 会显示 JSON 片段）
-      let content: string;
       if (type === "chunk" || type === "reasoning") {
         const text = (data as { text?: unknown } | null)?.text;
         const raw = typeof text === "string" ? text : typeof data === "string" ? data : JSON.stringify(data);
-        content = filterEnabled ? (type === "chunk" ? textFilter.push(raw) : reasoningFilter.push(raw)) : raw;
-        // 过滤后为空 = 本批全在跨 chunk 缓冲里：先不推空内容，收尾 flush 时再补（避免 UI 出现空块）
-        if (filterEnabled && content.length === 0) return;
-        lastStreamKind = type;
-      } else {
-        // 非流式事件（工具/进度/警告）是这一小段输出结束的边界：
-        // 先把正文/推理过滤器里的跨 chunk 尾巴推出去，否则它会迟到——被拼到下一个工具之后，
-        // 表现为「思考内容东一句西一句、每段开头缺前半句」（用户 m03384 的截图）。
-        if (filterEnabled && type !== "heartbeat") {
-          // 按「最近一段流」的先后 flush：交错输出时不能把正文尾巴插到推理前面。
-          const flushReasoning = (): void => {
-            const tail = reasoningFilter.flush();
-            if (tail) batcher.push({ content: tail, meta: { type: "reasoning" } });
-          };
-          const flushText = (): void => {
-            const tail = textFilter.flush();
-            if (tail) batcher.push({ content: tail, meta: { type: "chunk" } });
-          };
-          if (lastStreamKind === "chunk") {
-            flushText();
-            flushReasoning();
-          } else {
-            flushReasoning();
-            flushText();
-          }
-          lastStreamKind = null;
-        }
-        content = typeof data === "string" ? data : JSON.stringify(data);
+        pipeline.push(type, raw);
+        return;
       }
+      // 非流式事件（工具/进度/警告）是这一小段输出结束的边界：先把两条流的尾巴按顺序推出。
+      if (type !== "heartbeat") pipeline.flushBoundary();
+      const content = typeof data === "string" ? data : JSON.stringify(data);
       batcher.push({ content, meta: { type } });
       // 内核镜像：EventLog 是唯一事实源，任何前端（桌面/headless/移动端）都从它续读。
       if (kernelSession) {
         try {
           const payload = (typeof data === "object" && data !== null ? data : {}) as Record<string, unknown>;
           switch (type) {
-            case "chunk":
-              kernelSession.delta(content);
-              break;
-            case "reasoning":
-              kernelSession.reasoning(content);
-              break;
             case "tool_start":
               kernelSession.toolCall(String(payload.toolCallId ?? ""), String(payload.toolName ?? ""), payload.args);
               break;
@@ -1271,7 +1242,7 @@ export class ChatService {
       reason = loopOutcome.status === "aborted" ? "用户已停止本轮生成" : loopOutcome.reason;
       finalText = loopOutcome.finalText;
       // 输出过滤（身份边界）：finalText 整体再过滤一次（流式过滤可能因分批而漏边，这里是最终防线）
-      if (filterEnabled && finalText) finalText = applyOutputFilter(finalText);
+      if (this.opts.filterOutput !== false && finalText) finalText = applyOutputFilter(finalText);
       // 空正文兜底：任何非正常收束都必须给出可读原因（配合 UI 的中断横幅，避免"莫名空白"）
       if (!finalText.trim()) {
         finalText =
@@ -1312,13 +1283,20 @@ export class ChatService {
       // 老流收尾不能把新流的控制器删掉 —— 否则新流再点停止会返回 false、永远停不下来。
       if (this.aborts.get(sessionId) === controller) this.aborts.delete(sessionId);
       if (this.pauseGates.get(sessionId) === pauseGate) this.pauseGates.delete(sessionId);
-      // 收尾：把流式过滤器里跨 chunk 缓冲的尾部（<20 字符）补发，否则最后一段正文会丢
-      if (filterEnabled) {
-        const textTail = textFilter.flush();
-        if (textTail) batcher.push({ content: textTail, meta: { type: "chunk" } });
-        const reasoningTail = reasoningFilter.flush();
-        if (reasoningTail) batcher.push({ content: reasoningTail, meta: { type: "reasoning" } });
-      }
+      /**
+       * 收尾：把流式过滤器里剩下的尾巴补发。
+       *
+       * 这是**主路径**，不是兜底：createStreamFilter 按整行输出，
+       * 而思考几乎从不带换行、正文最后一句也常常没有——两者都会留在这里。
+       * 因此这里必须同时做三件事：
+       *   1. 推给 HTTP sink（否则最后一段丢字）；
+       *   2. **镜像进内核日志**（否则事件日志里一条 assistant/reasoning 都没有，
+       *      桌面端和移动端都看不到思考过程——这就是"没有思考内容"的根因）；
+       *   3. 按「最后一段流是哪一种」决定顺序（正文尾巴不能被插到推理前面）。
+       */
+      // 收尾 flush 走同一条管道：思考几乎从不带换行、正文最后一句也常常没有，
+      // 它们都躺在过滤器的缓冲里——这是主路径，不是兜底。
+      pipeline.flushAll();
       // 先把已缓冲的增量全部推出，再推 done：否则 UI 会先收到 done、随后才收到迟到 chunk
       //（那条 chunk 会在 activeId 已清空后新建一条幽灵消息）。
       batcher.flushNow();

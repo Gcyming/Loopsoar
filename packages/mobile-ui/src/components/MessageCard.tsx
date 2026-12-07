@@ -3,6 +3,7 @@
  * 纯展示组件——状态流转全部来自 reducer，本地零推导。
  */
 import { Icon } from "../icons/index.js";
+import { renderMarkdown } from "./Markdown.js";
 import type { MobileChatMessage, MobileTimelineStep } from "../api/types.js";
 
 function statusLabel(message: MobileChatMessage): string {
@@ -37,9 +38,11 @@ function TimelineItem({ step }: { step: MobileTimelineStep }) {
         </details>
       );
     case "body":
+      // 流式正文也走 markdown：否则用户会看到 "## 标题" 与 "**粗体**" 原样出现，
+      // 而最终态又是渲染过的，滚动过程中像"忽然变了个样"。
       return (
         <div className="msg-card-step msg-card-body">
-          <pre className="msg-card-step-text">{step.text}</pre>
+          <div className="msg-card-markdown">{renderMarkdown(step.text)}</div>
         </div>
       );
     case "steer":
@@ -90,7 +93,9 @@ export function MessageCard({ message }: { message: MobileChatMessage }) {
           {message.compressNote}
         </div>
       ) : null}
-      {message.text ? <div className="msg-card-text">{message.text}</div> : null}
+      {message.text ? (
+        <div className="msg-card-text msg-card-markdown">{renderMarkdown(message.text)}</div>
+      ) : null}
       {steps.map((step, index) => (
         <TimelineItem key={index} step={step} />
       ))}

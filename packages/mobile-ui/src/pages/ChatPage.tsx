@@ -154,12 +154,46 @@ export function ChatPage(props: ChatPageProps) {
    */
   const rawError = kernel.stream.error ?? kernel.viewError ?? sendError ?? "";
   const errorText = rawError && rawError !== dismissedError ? rawError : "";
-  const errorTitle = useMemo(() => {
-    if (/401|403|鉴权|api key|unauthor/i.test(rawError)) return "上游鉴权失败（API Key 无效或未过期）";
-    if (/404|model/i.test(rawError)) return "模型或接口不存在";
-    if (/timeout|ETIMEDOUT|超时/i.test(rawError)) return "上游响应超时";
-    if (/ENOTFOUND|ECONNREFUSED|network|fetch failed/i.test(rawError)) return "连不上上游";
-    return "这一轮没有完成";
+  /**
+   * 错误标题与排查提示都要**按错误类型**给。
+   *
+   * 之前不管什么错误都提示"API Key 失效 / Base URL 少了 /v1"——
+   * 遇到 `400 Unsupported Responses output item` 这种协议层错误时，
+   * 那三句全是误导，用户只会在 Key 和 URL 上空转。
+   */
+  const errorInfo = useMemo(() => {
+    const text = rawError;
+    if (/401|403|鉴权|api key|unauthor|令牌/i.test(text)) {
+      return {
+        title: "上游鉴权失败（API Key 无效或已过期）",
+        hint: "检查该供应商的 Key 是否已保存；OpenCode 网关还需保留内置的 x-opencode-session 头。",
+      };
+    }
+    if (/reasoning_effort|expected one of/i.test(text)) {
+      return {
+        title: "推理等级不被上游接受",
+        hint: "该模型只接受它声明的档位；到「模型」页把它支持的档位勾对，或在弹窗里选「默认」。",
+      };
+    }
+    if (/unsupported.*(output item|responses)|web_search_call|file_search_call/i.test(text)) {
+      return {
+        title: "上游不接受这次请求的某个结构",
+        hint: "多为工具名或历史结构不被该网关支持；换一条新会话可绕开历史，必要时换模型。",
+      };
+    }
+    if (/429|rate limit|quota|额度|balance|余额/i.test(text)) {
+      return { title: "上游额度不足或被限流", hint: "等待额度重置、充值，或换用其它供应商与模型。" };
+    }
+    if (/404|model.*not found|no such model/i.test(text)) {
+      return { title: "模型或接口不存在", hint: "确认 Base URL 是否少了 /v1，以及模型名是否该供应商真的提供。" };
+    }
+    if (/timeout|ETIMEDOUT|超时|aborted/i.test(text)) {
+      return { title: "上游响应超时", hint: "网络不稳或上游排队；可重试，或换更快的模型。" };
+    }
+    if (/ENOTFOUND|ECONNREFUSED|network|fetch failed/i.test(text)) {
+      return { title: "连不上上游", hint: "检查 Base URL、本机网络，以及该地址是否需要代理。" };
+    }
+    return { title: "这一轮没有完成", hint: "下方是上游返回的原文，可据此定位；换新会话重试也值得一试。" };
   }, [rawError]);
   const clearError = () => setDismissedError(rawError);
 
@@ -183,9 +217,9 @@ export function ChatPage(props: ChatPageProps) {
         <div className="chat-error-card" role="alert">
           <Icon name="warning" size={15} />
           <div className="chat-error-body">
-            <div className="chat-error-title">{errorTitle}</div>
+            <div className="chat-error-title">{errorInfo.title}</div>
             <div className="chat-error-detail">{errorText}</div>
-            <div className="chat-error-hint">常见原因：API Key 失效或未保存、Base URL 少了 /v1、上游要求额外的身份头。</div>
+            <div className="chat-error-hint">{errorInfo.hint}</div>
           </div>
           <button type="button" className="chat-error-dismiss" onClick={() => clearError()} aria-label="知道了">
             <Icon name="close" size={14} />

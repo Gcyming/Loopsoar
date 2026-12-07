@@ -3962,12 +3962,47 @@ function applyOutputFilter(text) {
   out += mask(text.slice(cursor));
   return out;
 }
-function createStreamFilter() {
+var STREAM_TAIL_WINDOW = 32;
+function pendingTail(text) {
+  const TICK = String.fromCharCode(96);
+  const ticks = text.split(TICK).length - 1;
+  if (ticks % 2 === 1) {
+    const at = text.lastIndexOf(TICK);
+    if (at >= 0)
+      return Math.min(text.length - at, STREAM_TAIL_WINDOW);
+  }
+  const tail = /[A-Za-z][A-Za-z0-9._-]*$/.exec(text);
+  if (tail)
+    return Math.min(tail[0].length, STREAM_TAIL_WINDOW);
+  return 0;
+}
+function createStreamFilter(options = {}) {
   let buffer = "";
   let inFence = false;
+  const streaming = options.streaming === true;
   return {
     push(chunk) {
       buffer += chunk;
+      if (streaming) {
+        const hold = pendingTail(buffer);
+        const keep = buffer.slice(Math.max(0, buffer.length - hold));
+        const head = buffer.slice(0, Math.max(0, buffer.length - hold));
+        buffer = keep;
+        let out2 = "";
+        let rest = head;
+        while (rest.length > 0) {
+          const nl = rest.indexOf("\n");
+          const line = nl >= 0 ? rest.slice(0, nl + 1) : rest;
+          rest = nl >= 0 ? rest.slice(nl + 1) : "";
+          if (/^\s*```/.test(line)) {
+            inFence = !inFence;
+            out2 += line;
+          } else {
+            out2 += inFence ? line : applyOutputFilter(line);
+          }
+        }
+        return out2;
+      }
       let out = "";
       for (; ; ) {
         const newline = buffer.indexOf("\n");
@@ -5642,6 +5677,25 @@ function humanizeWait(ms) {
 }
 
 // packages/core/dist/llm/openai.js
+var HOSTED_TOOL_NAMES = /* @__PURE__ */ new Set([
+  "web_search",
+  "web_search_preview",
+  "file_search",
+  "code_interpreter",
+  "computer_use",
+  "computer_use_preview",
+  "image_generation",
+  "mcp",
+  "local_shell",
+  "apply_patch"
+]);
+var WIRE_PREFIX = "ls_fn_";
+function toWireToolName(name) {
+  return HOSTED_TOOL_NAMES.has(name) ? WIRE_PREFIX + name : name;
+}
+function fromWireToolName(name) {
+  return name.startsWith(WIRE_PREFIX) ? name.slice(WIRE_PREFIX.length) : name;
+}
 function friendlyHttpError(body) {
   return parseUpstreamError(0, body).message;
 }
@@ -5733,7 +5787,7 @@ function createOpenAiClient(opts) {
                 tool_calls: m.tool_calls.map((call) => ({
                   id: call.id,
                   type: "function",
-                  function: { name: call.name, arguments: JSON.stringify(call.args ?? {}) }
+                  function: { name: toWireToolName(call.name), arguments: JSON.stringify(call.args ?? {}) }
                 }))
               };
             }
@@ -5746,7 +5800,7 @@ function createOpenAiClient(opts) {
           ...req.tools && req.tools.length > 0 ? {
             tools: req.tools.map((t) => ({
               type: "function",
-              function: { name: t.name, description: t.description, parameters: t.parameters }
+              function: { name: toWireToolName(t.name), description: t.description, parameters: t.parameters }
             }))
           } : {},
           ...req.maxTokens ? { max_tokens: req.maxTokens } : {},
@@ -5795,7 +5849,7 @@ function createOpenAiClient(opts) {
             kind: "tool_call",
             toolCall: {
               id: tc.id ?? `call_${Math.random().toString(36).slice(2, 10)}`,
-              name: tc.function?.name ?? "",
+              name: fromWireToolName(tc.function?.name ?? ""),
               args: safeParseArgs(tc.function?.arguments)
             }
           };
@@ -5827,7 +5881,7 @@ function createOpenAiClient(opts) {
             kind: "tool_call",
             toolCall: {
               id: cur.id || `call_${Math.random().toString(36).slice(2, 10)}`,
-              name: cur.name,
+              name: fromWireToolName(cur.name),
               args: safeParseArgs(cur.args)
             }
           };
@@ -18635,6 +18689,65 @@ function assembleTurn(input) {
   };
 }
 
+// packages/services/dist/outputPipeline.js
+function createOutputPipeline(options) {
+  const enabled = options.filterOutput !== false;
+  const textFilter = createStreamFilter({ streaming: true });
+  const reasoningFilter = createStreamFilter({ streaming: true });
+  let last = null;
+  const mirror = (kind, text) => {
+    const session = options.kernelSession;
+    if (!session || !text)
+      return;
+    try {
+      if (kind === "chunk")
+        session.delta(text);
+      else
+        session.reasoning(text);
+    } catch {
+    }
+  };
+  const emitTail = (kind, text) => {
+    if (!text)
+      return;
+    options.onChunk({ content: text, meta: { type: kind } });
+    mirror(kind, text);
+  };
+  return {
+    push(kind, text) {
+      if (!enabled) {
+        emitTail(kind, text);
+        last = kind;
+        return;
+      }
+      const filtered = (kind === "chunk" ? textFilter : reasoningFilter).push(text);
+      if (!filtered)
+        return;
+      last = kind;
+      options.onChunk({ content: filtered, meta: { type: kind } });
+      mirror(kind, filtered);
+    },
+    flushBoundary() {
+      if (!enabled)
+        return;
+      const order = last === "chunk" ? ["chunk", "reasoning"] : ["reasoning", "chunk"];
+      for (const kind of order) {
+        emitTail(kind, (kind === "chunk" ? textFilter : reasoningFilter).flush());
+      }
+      last = null;
+    },
+    flushAll() {
+      if (!enabled)
+        return;
+      const order = last === "chunk" ? ["chunk", "reasoning"] : ["reasoning", "chunk"];
+      for (const kind of order) {
+        emitTail(kind, (kind === "chunk" ? textFilter : reasoningFilter).flush());
+      }
+      last = null;
+    }
+  };
+}
+
 // packages/services/dist/chat.js
 var PermRequestBus = class {
   /** 委托内核 ApprovalBroker（多端一次结算 + 幂等 + pass 语义）；投票端由构造参数给出。 */
@@ -18924,53 +19037,26 @@ var ChatService = class _ChatService {
         for (const c of batch.chunks)
           sink(c);
     });
-    const filterEnabled = this.opts.filterOutput !== false;
-    const textFilter = createStreamFilter();
-    const reasoningFilter = createStreamFilter();
-    let lastStreamKind = null;
+    const pipeline = createOutputPipeline({
+      filterOutput: this.opts.filterOutput,
+      kernelSession,
+      onChunk: (item) => batcher.push(item)
+    });
     const emit = (type, data) => {
-      let content;
       if (type === "chunk" || type === "reasoning") {
         const text = data?.text;
         const raw = typeof text === "string" ? text : typeof data === "string" ? data : JSON.stringify(data);
-        content = filterEnabled ? type === "chunk" ? textFilter.push(raw) : reasoningFilter.push(raw) : raw;
-        if (filterEnabled && content.length === 0)
-          return;
-        lastStreamKind = type;
-      } else {
-        if (filterEnabled && type !== "heartbeat") {
-          const flushReasoning = () => {
-            const tail = reasoningFilter.flush();
-            if (tail)
-              batcher.push({ content: tail, meta: { type: "reasoning" } });
-          };
-          const flushText = () => {
-            const tail = textFilter.flush();
-            if (tail)
-              batcher.push({ content: tail, meta: { type: "chunk" } });
-          };
-          if (lastStreamKind === "chunk") {
-            flushText();
-            flushReasoning();
-          } else {
-            flushReasoning();
-            flushText();
-          }
-          lastStreamKind = null;
-        }
-        content = typeof data === "string" ? data : JSON.stringify(data);
+        pipeline.push(type, raw);
+        return;
       }
+      if (type !== "heartbeat")
+        pipeline.flushBoundary();
+      const content = typeof data === "string" ? data : JSON.stringify(data);
       batcher.push({ content, meta: { type } });
       if (kernelSession) {
         try {
           const payload = typeof data === "object" && data !== null ? data : {};
           switch (type) {
-            case "chunk":
-              kernelSession.delta(content);
-              break;
-            case "reasoning":
-              kernelSession.reasoning(content);
-              break;
             case "tool_start":
               kernelSession.toolCall(String(payload.toolCallId ?? ""), String(payload.toolName ?? ""), payload.args);
               break;
@@ -19348,7 +19434,7 @@ ${volatileContent}`;
       outcome = loopOutcome.status;
       reason = loopOutcome.status === "aborted" ? "\u7528\u6237\u5DF2\u505C\u6B62\u672C\u8F6E\u751F\u6210" : loopOutcome.reason;
       finalText = loopOutcome.finalText;
-      if (filterEnabled && finalText)
+      if (this.opts.filterOutput !== false && finalText)
         finalText = applyOutputFilter(finalText);
       if (!finalText.trim()) {
         finalText = outcome === "done" ? "\uFF08\u6A21\u578B\u6CA1\u6709\u8FD4\u56DE\u6587\u672C\u5185\u5BB9\uFF1A\u4E0A\u6E38\u53EF\u80FD\u5F02\u5E38\uFF0C\u5DF2\u81EA\u52A8\u91CD\u8BD5\u4E00\u6B21\u4ECD\u4E3A\u7A7A\u3002\u8BF7\u518D\u6B21\u53D1\u9001\u6216\u5207\u6362\u6A21\u578B/\u4F9B\u5E94\u5546\u3002\uFF09" : outcome === "aborted" ? "\uFF08\u5DF2\u505C\u6B62\uFF09" : `\uFF08\u4EFB\u52A1\u672A\u5B8C\u6210\uFF1A${reason}\uFF09`;
@@ -19379,14 +19465,7 @@ ${volatileContent}`;
         this.aborts.delete(sessionId);
       if (this.pauseGates.get(sessionId) === pauseGate)
         this.pauseGates.delete(sessionId);
-      if (filterEnabled) {
-        const textTail = textFilter.flush();
-        if (textTail)
-          batcher.push({ content: textTail, meta: { type: "chunk" } });
-        const reasoningTail = reasoningFilter.flush();
-        if (reasoningTail)
-          batcher.push({ content: reasoningTail, meta: { type: "reasoning" } });
-      }
+      pipeline.flushAll();
       batcher.flushNow();
       emit("done", { status: outcome, reason, finalText, usage, claims, ...soulVerify ? { verify: soulVerify } : {} });
       batcher.close();
