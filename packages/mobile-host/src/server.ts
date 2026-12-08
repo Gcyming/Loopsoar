@@ -63,6 +63,9 @@ import { handleSessionOpsRoutes } from "./sessionOps.js";
 import { importContentFile } from "./contentImport.js";
 import { readImageAttachment } from "./attachment.js";
 import { BrowserStore } from "./browserStore.js";
+import { LoopStore } from "./loopStore.js";
+import { handleLoopRoutes } from "./loopRoutes.js";
+import { buildToolAllowlist, categoryOfTool, type MobileToolCategory } from "./toolSurface.js";
 import { handleBrowserRoutes } from "./browserRoutes.js";
 // 浏览器数据（收藏/历史/下载/主页）：跨重启持久化，实现在 browserStore.ts。
 import { resolveContextWindow, resolveMaxOutput } from "./modelLimits.js";
@@ -92,7 +95,6 @@ import {
   type MemoryListResponse,
   type MobileLlmInfo,
   type MobileSessionSummary,
-  type MobileToolCategory,
   type MobileToolSummary,
   type RuntimesResponse,
   type SessionsResponse,
@@ -286,24 +288,6 @@ function metaOf(event: KernelEvent): KernelEventMeta {
 interface LoadedJournal {
   sessionId: string;
   events: KernelEvent[];
-}
-
-/** 工具分类：给设置页/工具页展示，也决定 plan 模式下哪些工具可见。 */
-function categoryOfTool(name: string, permissions: Record<string, unknown> | undefined): MobileToolCategory {
-  if (name.startsWith("memory_")) return "memory";
-  if (name.startsWith("skill_")) return "memory";
-  if (name.startsWith("delegate_") || name.startsWith("subagent_") || name === "todo_write" || name === "ask_user") return "agent";
-  if (permissions?.browser) return "network";
-  if (permissions?.terminal) return "terminal";
-  if (permissions?.network) return "network";
-  if (permissions?.write) return "write";
-  if (permissions?.read) return "read";
-  return "other";
-}
-
-/** plan 模式下只放只读类工具（与桌面「plan 只读」语义一致）。 */
-function planAllowed(category: MobileToolCategory): boolean {
-  return category === "read" || category === "memory" || category === "agent";
 }
 
 export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
@@ -572,7 +556,8 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     getHistory: historyOf,
     spillToolResult: (input) => spill.toolResultSpill(input),
     // 规则：AGENTS.md 文本进提示词，同时编译成执行前守卫（与桌面同一套 core 实现）。
-    getSystemRules: (sessionId?: string) => currentRules(rootOf(sessionId)).prompt,
+    // 规则文件 + 当前 loop 的附加提示（loop 改完立即生效：每轮现读）
+    getSystemRules: (sessionId?: string) => [currentRules(rootOf(sessionId)).prompt, loopStore.promptAppend()].filter(Boolean).join("\n\n"),
     guardToolCall: ({ toolName, args, kind, target, sessionId }) => {
       const sessionRoot = rootOf(sessionId);
       const rules = currentRules(sessionRoot);
@@ -599,13 +584,9 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     getSoulPraxisLedger: () => soul.ledger(),
     setSoulPraxisLedger: (ledger) => soul.saveLedger(ledger),
     // 工具可见面：plan 模式只放只读类；build 模式全开（沙箱与权限仍逐次判定）。
-    getToolAllowlist: (mode) => {
-      if (mode !== "plan") return undefined;
-      return registry
-        .list()
-        .filter((tool) => planAllowed(categoryOfTool(tool.name, tool.permissions as Record<string, unknown>)))
-        .map((tool) => tool.name);
-    },
+    getToolAllowlist: (mode) => buildToolAllowlist(registry, loopStore, mode),
+    // loop 的轮次/工具调用上限（与内置默认取 min 由 ChatService 保证）
+    getAgentLimits: () => loopStore.limits(),
     onPermissionRequest: (request) => {
       pendingApprovals.set(request.requestId, request);
       broadcast({ type: "approval/request", request });
@@ -657,6 +638,8 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   const viewDeps: SessionViewDeps = { runLog, kernel, sessionMeta, journalViews };
 
   const browserStore = new BrowserStore(dataDir, now);
+  // Agent 循环（声明式 loop + 完全自定义阶段）：<dataDir>/loops.json。
+  const loopStore = new LoopStore(dataDir);
 
   // 外部文件导入（技能/规则/扩展）：落点规则见 contentImport.ts。
   const importFile = (kind: string, filePath: string): { ok: boolean; kind: string; target?: string; error?: string } =>
@@ -1154,6 +1137,9 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
       }
       return;
     }
+
+    // Agent 循环（列表/保存/删除/切换）。
+    if (await handleLoopRoutes({ pathname, method, readBody: async () => (await readJsonBody(req)) as Record<string, unknown>, sendJson, res, store: loopStore })) return;
 
     // 浏览器数据 CRUD（收藏/历史/下载/主页）。
     if (await handleBrowserRoutes({ pathname, method, readBody: async () => (await readJsonBody(req)) as Record<string, unknown>, sendJson, res, store: browserStore })) return;

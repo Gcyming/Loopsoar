@@ -87,7 +87,14 @@ function formatWhen(at: number): string {
   return date.getMonth() + 1 + "月" + date.getDate() + "日 " + hhmm;
 }
 
-const EMPTY_STATE: BrowserState = { home: "https://www.bing.com", bookmarks: [], history: [], downloads: [] };
+/**
+ * 主页留空 = 使用自带起始页。
+ *
+ * 用户要求"像 PC 一样用自制搜索主页，再选用搜索引擎搜索"——
+ * 把 home 默认设成搜索引擎首页，一打开浏览器就是 bing 的空白框，等于把我们的起始页废掉了。
+ * 现在默认空，起始页即主页；用户主动「设为主页」才会换成某个站点。
+ */
+const EMPTY_STATE: BrowserState = { home: "", bookmarks: [], history: [], downloads: [] };
 
 /** 历史栈里的一项：一个网页或一份搜索结果。 */
 type NavEntry = { kind: "page"; url: string } | { kind: "results"; query: string };
@@ -389,7 +396,18 @@ export function BrowserPage(props: BrowserPageProps) {
         moreItems={[
           ...(view === "page" && address
             ? [
-                { key: "reading", icon: "file" as const, label: "阅读模式（纯文本）", onSelect: () => void openReadingMode() },
+                {
+                  key: "reading",
+                  icon: "file" as const,
+                  // 已经在阅读模式时，这一项变成"恢复普通模式"——否则用户找不到出口，
+                  // 只能退回起始页再重新打开一次页面。
+                  label: reading ? "恢复普通模式" : "阅读模式（纯文本）",
+                  onSelect: () => {
+                    setShowMore(false);
+                    if (reading) setReading(null);
+                    else void openReadingMode();
+                  },
+                },
                 { key: "ask", icon: "agent" as const, label: "就此页问 AI", onSelect: () => void ask() },
                 { key: "share", icon: "share" as const, label: "分享链接", onSelect: () => void doShare() },
               ]
@@ -411,7 +429,9 @@ export function BrowserPage(props: BrowserPageProps) {
         ]}
       />
 
-      <div className="browser-body">
+      {/* 网页与结果列表都要能滚/能拖，所以标记为"不接管手势"；
+          切页用工具条与顶部拨片——手势只在会话页生效，避免与网页交互打架。 */}
+      <div className="browser-body" data-no-swipe="">
         {loading && view === "page" ? (
           <div className="browser-loading">
             <Icon name="loading" size={22} className="browser-spin" />

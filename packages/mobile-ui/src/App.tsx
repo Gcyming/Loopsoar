@@ -25,7 +25,7 @@ import { createMcpApi } from "./api/mcpApi.js";
 import { createMemoryApi } from "./api/memoryApi.js";
 import { createContentApi } from "./api/contentApi.js";
 import { pickFiles } from "./native/filePicker.js";
-import { swipeAction, swipeDirection } from "./state/swipe.js";
+import { hasSwipeSurface, judgeSwipe, swipeAction } from "./state/swipe.js";
 import { createPairApi } from "./api/pairApi.js";
 import { createRuntimesApi } from "./api/runtimesApi.js";
 import { createSessionsApi } from "./api/sessionsApi.js";
@@ -49,7 +49,9 @@ import { useSettings } from "./hooks/useSettings.js";
 import { useTodos } from "./hooks/useTodos.js";
 import { pickFolder } from "./native/folderPicker.js";
 import { BrowserPage } from "./pages/BrowserPage.js";
+import { PageAttachDialog } from "./components/PageAttachDialog.js";
 import { createBrowserDataApi } from "./api/browserDataApi.js";
+import { createLoopApi } from "./api/loopApi.js";
 import { ChatPage } from "./pages/ChatPage.js";
 import type { LastUserTurn } from "./pages/ChatPage.js";
 import { FsPage } from "./pages/FsPage.js";
@@ -195,25 +197,50 @@ export function App() {
    * 内层 scrollLeft > 0 时放行，让"横向滚动的内容"优先。
    */
   useEffect(() => {
-    const start = { x: 0, y: 0, active: false };
+    const start = { x: 0, y: 0, active: false, pointerId: -1, at: 0, maxAbsDy: 0 };
 
+    /**
+     * 起手：只接受**触摸**，且必须在标记了 data-swipe-ok 的区域里。
+     *
+     * 鼠标/触控笔不算：PC 与会话内嵌浏览器里拖选文字、拖动画布都会被误判成切页。
+     */
     const onDown = (event: PointerEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (!target) return;
-      if (target.closest(".composer, iframe, input, textarea, .dialog, .drawer, .drawer-backdrop")) {
-        start.active = false;
-        return;
-      }
+      start.active = false;
+      if (event.pointerType === "mouse") return;
+      const target = event.target as Element | null;
+      if (!hasSwipeSurface(target)) return;
+      start.pointerId = event.pointerId;
       start.x = event.clientX;
       start.y = event.clientY;
+      start.at = Date.now();
+      start.maxAbsDy = 0;
       start.active = true;
     };
 
+    /**
+     * 移动中采样纵向最大偏移。
+     *
+     * 这是"斜拖不误判"的关键：只看起止两点的话，用户先竖向滚 200px 再斜着甩出去，
+     * 起止位移看起来就是一次完美横滑。采样到过程中纵向跑过 200px 就能否决。
+     */
+    const onMove = (event: PointerEvent) => {
+      if (!start.active || event.pointerId !== start.pointerId) return;
+      const dy = Math.abs(event.clientY - start.y);
+      if (dy > start.maxAbsDy) start.maxAbsDy = dy;
+      // 已经明确在纵向滚动 → 立刻放弃，不等松手
+      if (start.maxAbsDy > 26 && start.maxAbsDy > Math.abs(event.clientX - start.x)) start.active = false;
+    };
+
     const onUp = (event: PointerEvent) => {
-      if (!start.active) return;
+      if (!start.active || event.pointerId !== start.pointerId) return;
       start.active = false;
       const action = swipeAction(
-        swipeDirection(event.clientX - start.x, event.clientY - start.y),
+        judgeSwipe({
+          dx: event.clientX - start.x,
+          dy: event.clientY - start.y,
+          durationMs: Date.now() - start.at,
+          maxAbsDy: start.maxAbsDy,
+        }),
         engine,
       );
       if (action === "to-browser") {
@@ -232,10 +259,12 @@ export function App() {
     };
 
     document.addEventListener("pointerdown", onDown, { passive: true });
+    document.addEventListener("pointermove", onMove, { passive: true });
     document.addEventListener("pointerup", onUp, { passive: true });
     document.addEventListener("pointercancel", onCancel, { passive: true });
     return () => {
       document.removeEventListener("pointerdown", onDown);
+      document.removeEventListener("pointermove", onMove);
       document.removeEventListener("pointerup", onUp);
       document.removeEventListener("pointercancel", onCancel);
     };
@@ -280,6 +309,8 @@ export function App() {
   const settingsApi = useMemo(() => createSettingsApi(http), [http]);
   // 浏览器数据（收藏/历史/下载/主页）持久化在宿主，见 browserStore.ts。
   const browserDataApi = useMemo(() => createBrowserDataApi(http), [http]);
+  // 执行循环（声明式 loop + 完全自定义阶段），宿主 <dataDir>/loops.json。
+  const loopApi = useMemo(() => createLoopApi(http), [http]);
   const fsApi = useMemo(() => createFsApi(http), [http]);
   const toolsApi = useMemo(() => createToolsApi(http), [http]);
   const todosApi = useMemo(() => createTodosApi(http), [http]);
@@ -828,11 +859,42 @@ export function App() {
     });
   }, []);
 
+  /**
+   * 「就此页问 AI」第一步：**选去处**，不直接跳。
+   *
+   * 上一版直接 setEngine("agent") 跳进当前会话，而当前会话里既看不到网页、
+   * 也没有"你在问哪一页"的线索 —— 模型只能说"我不知道你指哪个网页"（用户截图）。
+   * 现在先弹目标选择（新会话 / 指定会话），选定后再进入 Agent 并把网页挂到输入框上。
+   */
+  const [pendingPage, setPendingPage] = useState<{ url: string; title: string; text: string } | null>(null);
+  /** 已挂载到输入框的网页（「就此页问 AI」完成后一直存在，直到发送或手动取消）。 */
+  const [mountedPage, setMountedPage] = useState<{ url: string; title: string; text: string } | null>(null);
+
   const askAboutPage = useCallback((payload: { url: string; title: string; text: string }) => {
     pendingPageRef.current = payload;
-    setEngine("agent");
-    setStack((prev) => (prev[prev.length - 1] === "chat" ? prev : [...prev, "chat"]));
+    setPendingPage(payload);
   }, []);
+
+  /**
+   * 第二步：确定去处。
+   *
+   * sessionId === null 表示新会话：清空 activeId 让下一次发送自己建会话
+   * （内核在 send 里按需创建，这里不需要提前建——建了用户在发送前就多一个空会话）。
+   */
+  const attachPageToSession = useCallback(
+    (sessionId: string | null) => {
+      const page = pendingPage;
+      if (!page) return;
+      if (sessionId) selectSession(sessionId);
+      else selectSession(null);
+      // 进入 Agent 页，但**保持正常的 App 外壳**（拨片、工具条、会话列表都在）。
+      setEngine("agent");
+      openTab("chat");
+      setMountedPage(page);
+      setPendingPage(null);
+    },
+    [pendingPage, selectSession, openTab],
+  );
 
   const activeSummary = session.sessions.find((row) => row.sessionId === session.activeId);
   const title = activeSummary ? toSessionView(activeSummary).title : session.activeId ? "会话" : "新会话";
@@ -927,6 +989,7 @@ export function App() {
         native={nativeActions}
         mcpApi={mcpApi}
         memoryApi={memoryApi}
+        loopApi={loopApi}
         contentApi={contentApi}
         importContent={importContent}
         importing={importing}
@@ -1022,6 +1085,8 @@ export function App() {
               onCopy: copyMessage,
             }}
             menuItems={composerMenu}
+            attachedPage={mountedPage}
+            onDetachPage={() => setMountedPage(null)}
             modelSlot={
               // 点它开弹窗，不是跳设置页：换模型 + 调思考深度在同一处完成。
               <button type="button" className="composer-model-chip" onClick={() => setModelSheetOpen(true)}>
@@ -1057,6 +1122,24 @@ export function App() {
           />
         </div>
       </div>
+      {/*
+        「就此页问 AI」的目标选择。放在这里（而不是浏览器页里）：
+        选完要跳进 Agent，弹层必须活过这次页面切换。
+      */}
+      {pendingPage ? (
+        <PageAttachDialog
+          page={{ url: pendingPage.url, title: pendingPage.title }}
+          sessions={sessionViews.map((row) => ({
+            sessionId: row.id,
+            title: row.title,
+            ...(row.updatedAt ? { updatedAt: row.updatedAt } : {}),
+          }))}
+          activeSessionId={session.activeId}
+          onPick={attachPageToSession}
+          onCancel={() => setPendingPage(null)}
+        />
+      ) : null}
+
       <div className="app-tab-panel" style={{ display: tab === "terminal" ? "flex" : "none" }}>
         <TerminalPage
           send={terminalSocket.send}

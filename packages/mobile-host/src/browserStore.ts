@@ -47,7 +47,8 @@ const MAX_HISTORY = 500;
 const MAX_DOWNLOADS = 100;
 
 function emptyState(): BrowserState {
-  return { home: "https://www.bing.com", bookmarks: [], history: [], downloads: [] };
+  // home 留空 = 用自带起始页（见 BrowserPage 的同名注释）
+  return { home: "", bookmarks: [], history: [], downloads: [] };
 }
 
 export class BrowserStore {
@@ -64,7 +65,7 @@ export class BrowserStore {
     try {
       const raw = JSON.parse(fs.readFileSync(this.file, "utf8")) as Partial<BrowserState>;
       return {
-        home: typeof raw.home === "string" && raw.home ? raw.home : emptyState().home,
+        home: typeof raw.home === "string" ? raw.home : emptyState().home,
         bookmarks: Array.isArray(raw.bookmarks) ? raw.bookmarks.filter((item) => item && typeof item.url === "string") : [],
         history: Array.isArray(raw.history) ? raw.history.filter((item) => item && typeof item.url === "string") : [],
         downloads: Array.isArray(raw.downloads) ? raw.downloads.filter((item) => item && typeof item.url === "string") : [],
@@ -115,6 +116,12 @@ export class BrowserStore {
 
   setHome(url: string): string {
     const next = url.trim();
+    // 空串 = 恢复"使用自带起始页"
+    if (!next) {
+      this.state.home = "";
+      this.save();
+      return "";
+    }
     if (!/^https?:\/\//i.test(next)) return this.state.home;
     this.state.home = next;
     this.save();

@@ -8,6 +8,7 @@ import type { IconName } from "../icons/index.js";
 
 export type SettingsSectionId =
   | "model"
+  | "loop"
   | "permissions"
   | "general"
   | "browser"
@@ -29,6 +30,8 @@ export interface SettingsSection {
 
 export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "model", icon: "agent", title: "模型与供应商", hint: "选择模型、配置 API Key" },
+  // 循环紧跟模型：它决定"模型怎么做事"，是同一层级的策略选择（对齐 PC 的 Loop Studio 位置）。
+  { id: "loop", icon: "auto", title: "执行循环", hint: "规划/检索/执行策略、阶段开关、完全自定义" },
   { id: "permissions", icon: "check", title: "权限", hint: "文件、终端、网络的操作边界" },
   { id: "general", icon: "settings", title: "通用", hint: "搜索引擎、上下文、小芽" },
   { id: "browser", icon: "globe", title: "浏览器", hint: "界面形态、脚本、第三方资源" },

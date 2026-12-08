@@ -34,10 +34,18 @@ export interface ComposerProps {
   placeholder?: string;
   modelSlot?: React.ReactNode;
   menuItems?: ComposerMenuItem[];
+  /**
+   * 挂载在当前输入框上的网页（「就此页问 AI」的结果）。
+   *
+   * 为什么显示成输入框上的徽标：用户必须**看见**自己正在谈哪一页，
+   * 否则他发出去的话在模型眼里就是无主语的（上一版正是这样，模型回答"我不知道你指哪个网页"）。
+   */
+  attachedPage?: { url: string; title: string } | null;
+  onRemoveAttachedPage?: () => void;
 }
 
 export function Composer(props: ComposerProps) {
-  const { value, onChange, onSubmit, running, onStop, disabled, placeholder, modelSlot, menuItems } = props;
+  const { value, onChange, onSubmit, running, onStop, disabled, placeholder, modelSlot, menuItems, attachedPage, onRemoveAttachedPage } = props;
   const [menuOpen, setMenuOpen] = useState(false);
   const [focused, setFocused] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -67,6 +75,20 @@ export function Composer(props: ComposerProps) {
 
   return (
     <div className={"composer" + (expanded ? " is-expanded" : "")} ref={rootRef}>
+      {attachedPage ? (
+        <div className="composer-attached">
+          <Icon name="globe" size={13} />
+          <span className="composer-attached-title">{attachedPage.title || attachedPage.url}</span>
+          <button
+            type="button"
+            className="composer-attached-remove"
+            onClick={() => onRemoveAttachedPage?.()}
+            aria-label="取消挂载网页"
+          >
+            <Icon name="close" size={11} />
+          </button>
+        </div>
+      ) : null}
       {menuOpen && menu.length > 0 ? (
         <div className="composer-menu">
           {menu.map((item) => (

@@ -16,6 +16,8 @@ import type { MemoryApi } from "../api/memoryApi.js";
 import type { ContentApi } from "../api/contentApi.js";
 import { McpPage } from "./McpPage.js";
 import { MemoryPage } from "./MemoryPage.js";
+import { LoopPage } from "./LoopPage.js";
+import type { LoopApi } from "../api/loopApi.js";
 import { SkillsPage } from "./SkillsPage.js";
 import { RulesPage } from "./RulesPage.js";
 import { ExtensionsPage } from "./ExtensionsPage.js";
@@ -76,6 +78,8 @@ export interface SettingsDetailProps {
   mcpApi: McpApi;
   /** 记忆管理（memory 分区用）。 */
   memoryApi: MemoryApi;
+  /** 执行循环（loop 分区用）。 */
+  loopApi: LoopApi;
   /** 技能 / 规则 / 扩展（skills、rules、extensions 分区用）。 */
   contentApi: ContentApi;
   /** 从设备文件导入（原生选择器 → 宿主落盘）；缺省时页面不显示导入按钮。 */
@@ -362,6 +366,10 @@ export function SettingsDetail(props: SettingsDetailProps) {
         </section>
       </div>
     );
+  }
+
+  if (section === "loop") {
+    return <LoopPage api={props.loopApi} />;
   }
 
   if (section === "memory") {

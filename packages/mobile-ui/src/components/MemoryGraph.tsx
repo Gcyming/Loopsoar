@@ -233,7 +233,9 @@ export function MemoryGraph({ api }: MemoryGraphProps) {
           </button>
         </div>
       </div>
-      <div className="memory-graph-canvas" ref={wrapRef}>
+      {/* 画布是拖拽旋转（3D）与查看（2D）的区域，必须显式否决手势：
+          上一版用户在这里横向拖动就被判成"左滑切浏览器"。 */}
+      <div className="memory-graph-canvas" ref={wrapRef} data-no-swipe="">
         <canvas
           ref={canvasRef}
           onPointerDown={onPointerDown}

@@ -52,6 +52,14 @@ export interface ChatPageProps {
   /** 附件标记（**追加**到现有草稿）；消费后调 onAppendConsumed 清空。 */
   appendText?: string | null;
   onAppendConsumed?: () => void;
+  /**
+   * 挂载在当前输入框上的网页（「就此页问 AI」）。
+   *
+   * 发送时会把它拼成 `[网页] 标题\nURL\n\n正文摘要` 放在正文前面——
+   * 这样模型一定看得到"你在问哪一页"，不需要用户再复述一遍。
+   */
+  attachedPage?: { url: string; title: string; text: string } | null;
+  onDetachPage?: () => void;
 }
 
 const PHASE_LABELS: Record<string, string> = {
@@ -65,7 +73,7 @@ export function ChatPage(props: ChatPageProps) {
   const {
     sessionId, kernel, approvals, todos, ask, sending, sendError, lastUserTurn,
     modelSlot, menuItems, onSend, onStop, messageActions, prefill, onPrefillConsumed,
-    appendText, onAppendConsumed,
+    appendText, onAppendConsumed, attachedPage, onDetachPage,
   } = props;
   const [draft, setDraft] = useState("");
 
@@ -201,10 +209,18 @@ export function ChatPage(props: ChatPageProps) {
   }, [lastTextLength, messages.length, pending.length, todos.todos.length, pinned]);
 
   const submit = async () => {
-    const text = draft.trim();
-    if (!text || sending) return;
+    const typed = draft.trim();
+    // 只挂了网页、没打字也允许发送：用户的意思就是"看看这一页"。
+    if ((!typed && !attachedPage) || sending) return;
+    const text = attachedPage
+      ? `[网页] ${attachedPage.title || attachedPage.url}\n${attachedPage.url}\n\n${attachedPage.text.slice(0, 3000)}` +
+        (typed ? `\n\n${typed}` : "")
+      : typed;
     const ok = await onSend(text);
-    if (ok) setDraft("");
+    if (ok) {
+      setDraft("");
+      onDetachPage?.();
+    }
   };
 
   const context = kernel.stream.context;
@@ -305,6 +321,10 @@ export function ChatPage(props: ChatPageProps) {
       <div
         className="chat-stream"
         ref={streamRef}
+        // 手势表面：只有这块（以及浏览器页正文区）允许左右滑切页。
+        // 之所以要显式标记，是因为上一版把监听挂在 document 上，
+        // 结果是"哪儿都能触发、该触发的地方反而要在顶部拖"。
+        data-swipe-ok=""
         onScroll={onStreamScroll}
         // 用户意图的三种来源：触摸拖动、鼠标滚轮、拖动滚动条。任一发生就算"用户滚动"。
         onTouchStart={markUserScroll}
@@ -391,6 +411,8 @@ export function ChatPage(props: ChatPageProps) {
         value={draft}
         onChange={setDraft}
         onSubmit={() => void submit()}
+        attachedPage={attachedPage ? { url: attachedPage.url, title: attachedPage.title } : null}
+        onRemoveAttachedPage={onDetachPage}
         running={running}
         onStop={onStop}
         disabled={sending || kernel.phase === "loading"}

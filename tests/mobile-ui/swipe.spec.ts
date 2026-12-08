@@ -1,49 +1,97 @@
 /**
- * 回归：真机上"在屏幕中心左右滑毫无动静"。
+ * 手势判定与触发范围。
  *
- * 当时的实现把 pointerdown 挂在滑轨那一层，手指落在聊天流里事件到不了，
- * 于是怎么滑都没反应。判定逻辑本身也有坑：没有纵向比值约束时，
- * 竖向滚动会被误判成切页。这两条都锁在这里。
+ * 实机反馈（m12117，paraphrase）：正常使用时只有从程序顶部拖才触发；
+ * 在记忆页拖动查看却很容易触发，直接跳到浏览器/Agent。
+ * 两个症状同一个根因：判定只看位移、触发面是 document。
  */
 import { describe, expect, it } from "vitest";
-import { swipeAction, swipeDirection } from "../../packages/mobile-ui/src/state/swipe.js";
+import {
+  judgeSwipe,
+  hasSwipeSurface,
+  swipeAction,
+  swipeDirection,
+  SWIPE_MIN_DISTANCE,
+} from "../../packages/mobile-ui/src/state/swipe.ts";
 
-describe("滑动方向判定", () => {
-  it("横向位移不足 56px 视为点击抖动", () => {
-    expect(swipeDirection(-40, 4)).toBe("none");
-    expect(swipeDirection(40, 4)).toBe("none");
+/** 造一个最小 DOM 元素链（Node 环境没有真实 DOM）。 */
+function fakeElement(attrs: Record<string, string>, tag = "DIV", parent: any = null): any {
+  return {
+    tagName: tag,
+    parentElement: parent,
+    hasAttribute: (name: string) => Object.prototype.hasOwnProperty.call(attrs, name),
+  };
+}
+
+describe("方向判定", () => {
+  it("位移不足不触发", () => {
+    expect(swipeDirection(SWIPE_MIN_DISTANCE - 1, 0)).toBe("none");
   });
 
-  it("竖向为主的拖动不算切页", () => {
-    // 60px 横向、120px 纵向：这是滚动，不是滑动
-    expect(swipeDirection(-60, 120)).toBe("none");
-    expect(swipeDirection(60, -120)).toBe("none");
+  it("纵向占优不触发（滚动列表）", () => {
+    expect(swipeDirection(90, 120)).toBe("none");
   });
 
-  it("横向明显大于纵向才判定方向", () => {
-    expect(swipeDirection(-120, 20)).toBe("left");
-    expect(swipeDirection(120, 20)).toBe("right");
+  it("明确横向才触发", () => {
+    expect(swipeDirection(-120, 10)).toBe("left");
+    expect(swipeDirection(120, 10)).toBe("right");
   });
 });
 
-describe("滑动动作", () => {
-  it("左滑去浏览器", () => {
+describe("完整判定", () => {
+  it("斜拖（先竖后横）不触发：纵向最大偏移超过横向一半", () => {
+    expect(judgeSwipe({ dx: -140, dy: 20, maxAbsDy: 130, durationMs: 220 })).toBe("none");
+  });
+
+  it("正常横滑触发", () => {
+    expect(judgeSwipe({ dx: -140, dy: 8, maxAbsDy: 20, durationMs: 220 })).toBe("left");
+  });
+
+  it("长按后拖动不触发（超过 700ms）", () => {
+    expect(judgeSwipe({ dx: -140, dy: 8, maxAbsDy: 20, durationMs: 1200 })).toBe("none");
+  });
+
+  it("抖动（<40ms）不触发", () => {
+    expect(judgeSwipe({ dx: -140, dy: 2, maxAbsDy: 6, durationMs: 20 })).toBe("none");
+  });
+});
+
+describe("触发范围", () => {
+  it("没有任何标记的地方默认不触发", () => {
+    expect(hasSwipeSurface(fakeElement({}))).toBe(false);
+  });
+
+  it("带 data-swipe-ok 的容器可以起手", () => {
+    const body = fakeElement({ "data-swipe-ok": "" });
+    const inner = fakeElement({}, "SPAN", body);
+    expect(hasSwipeSurface(inner)).toBe(true);
+  });
+
+  it("内部 data-no-swipe 优先否决（记忆图画布 / 终端）", () => {
+    const body = fakeElement({ "data-swipe-ok": "" });
+    const canvasWrap = fakeElement({ "data-no-swipe": "" }, "DIV", body);
+    expect(hasSwipeSurface(canvasWrap)).toBe(false);
+  });
+
+  it("按钮/输入框上起手不算滑（否则点按钮会顺手切页）", () => {
+    const body = fakeElement({ "data-swipe-ok": "" });
+    expect(hasSwipeSurface(fakeElement({}, "BUTTON", body))).toBe(false);
+    expect(hasSwipeSurface(fakeElement({}, "TEXTAREA", body))).toBe(false);
+    expect(hasSwipeSurface(fakeElement({}, "CANVAS", body))).toBe(false);
+  });
+});
+
+describe("动作映射", () => {
+  it("Agent 左滑去浏览器，浏览器右滑回 Agent", () => {
     expect(swipeAction("left", "agent")).toBe("to-browser");
-  });
-
-  it("已在浏览器再左滑不做任何事", () => {
-    expect(swipeAction("left", "browser")).toBe("none");
-  });
-
-  it("浏览器里右滑回到 Agent", () => {
     expect(swipeAction("right", "browser")).toBe("to-agent");
   });
 
-  it("Agent 里右滑拉出会话列表", () => {
-    expect(swipeAction("right", "agent")).toBe("open-drawer");
+  it("已经在浏览器时左滑不再动作", () => {
+    expect(swipeAction("left", "browser")).toBe("none");
   });
 
-  it("没有方向时不动", () => {
-    expect(swipeAction("none", "agent")).toBe("none");
+  it("Agent 右滑拉出会话列表", () => {
+    expect(swipeAction("right", "agent")).toBe("open-drawer");
   });
 });

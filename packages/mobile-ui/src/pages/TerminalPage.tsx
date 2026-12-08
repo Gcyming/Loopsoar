@@ -281,7 +281,7 @@ export function TerminalPage(props: TerminalPageProps) {
         <div className="terminal-notice">ℹ️ 远端暂不支持跟随手机屏幕调整行列，输出仍按已设行列。</div>
       ) : null}
       {screen.error ? <div className="terminal-error">{screen.error}</div> : null}
-      <div className="terminal-host" ref={xterm.containerRef} />
+      <div className="terminal-host" ref={xterm.containerRef} data-no-swipe="" />
       {/*
         移动端软键盘没有 Ctrl / Esc / Tab / 方向键——没有这一行，终端在手机上只能跑
         "一条命令 + 回车"，用不了 vim、补全、历史。这些都是标准 ANSI 序列，

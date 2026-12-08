@@ -81,7 +81,8 @@ describe("BrowserStore", () => {
     fs.writeFileSync(path.join(dir, "browser.json"), "{ 这不是 JSON");
     const store = new BrowserStore(dir, () => 1000);
     expect(store.snapshot().history).toHaveLength(0);
-    expect(store.snapshot().home).toContain("http");
+    // home 默认为空 = 使用自带起始页（对齐 PC 的新标签页），不再是搜索引擎首页
+    expect(store.snapshot().home).toBe("");
   });
 
   it("下载记录只保留最近 100 条", () => {
