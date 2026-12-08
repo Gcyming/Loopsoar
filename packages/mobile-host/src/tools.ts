@@ -19,6 +19,7 @@ import { z } from "zod";
 import type { ToolRegistry, ToolResult } from "loopsoar-core/tools/registry";
 import { sensitivePathReason } from "loopsoar-core/tools/classifier";
 import { safeFetch } from "loopsoar-core/websearch";
+import { diffMarkerOrEmpty } from "./artifacts.js";
 import {
   formatSearchResults,
   looksLikeBlockPage,
@@ -139,7 +140,15 @@ export function registerMobileTools(deps: ToolPackDeps): void {
         fs.mkdirSync(path.dirname(resolved.target), { recursive: true });
         fs.writeFileSync(resolved.target, next, "utf8");
         const stat = diffStat(old, next);
-        return { ok: true, content: `已写入 ${resolved.rel}（+${stat.add} −${stat.del} 行，${next.length} 字符）` };
+        /**
+         * 结果里附上 diff 标记：这是「本轮产物」面板的唯一数据来源。
+         * 没有它，UI 只能看到"已写入某文件"这句文本，画不出改动卡（也就没法只挑主要产物）。
+         */
+        const marker = diffMarkerOrEmpty({ path: resolved.rel, oldText: old, newText: next });
+        return {
+          ok: true,
+          content: `已写入 ${resolved.rel}（+${stat.add} −${stat.del} 行，${next.length} 字符）` + (marker ? "\n" + marker : ""),
+        };
       } catch (err) {
         return { ok: false, content: "[错误] 写入失败：" + (err instanceof Error ? err.message : String(err)) };
       }

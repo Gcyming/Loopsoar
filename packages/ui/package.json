@@ -21,6 +21,7 @@
   },
   "exports": {
     "./kernelStreamState": "./src/kernelStreamState.ts",
+    "./artifacts": "./src/artifacts.ts",
     "./useKernelStream": "./src/useKernelStream.ts"
   }
 }

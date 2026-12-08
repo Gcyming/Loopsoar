@@ -3,6 +3,8 @@
  * 纯展示组件——状态流转全部来自 reducer，本地零推导。
  */
 import { Icon } from "../icons/index.js";
+import { ProductPanel } from "./ProductPanel.js";
+import { collectPrimaryProducts, stripDiffMarkers } from "../state/products.js";
 import { renderMarkdown } from "./Markdown.js";
 import type { MobileChatMessage, MobileTimelineStep } from "../api/types.js";
 
@@ -64,7 +66,14 @@ function TimelineItem({ step }: { step: MobileTimelineStep }) {
             {step.state === "running" ? <span className="msg-card-tool-state">运行中</span> : null}
           </div>
           {step.detail ? <pre className="msg-card-step-text msg-card-tool-detail">{step.detail}</pre> : null}
-          {step.result ? <pre className="msg-card-step-text msg-card-tool-result">{step.result}</pre> : null}
+          {/*
+            工具结果里可能内嵌 diff 载荷（file_write 写入的 base64 标记）。
+            展示前必须剥掉：否则用户会在工具卡里看到一长串 base64，
+            而它本该只出现在下面的「本轮产物」里。
+          */}
+          {step.result ? (
+            <pre className="msg-card-step-text msg-card-tool-result">{stripDiffMarkers(step.result)}</pre>
+          ) : null}
         </div>
       );
     case "compress": {
@@ -172,6 +181,11 @@ export function MessageCard({ message, actions }: { message: MobileChatMessage; 
   const showBody = !streaming && hasText;
   const showStreamGate = streaming && message.role === "assistant";
   const stepCount = steps.filter((step) => step.kind !== "body").length;
+  /**
+   * 本轮产物：只在**结束后**统计（流式期间文件还在写，展示出来只会不停跳）。
+   * 只取主要的几个（见 state/products.ts 的选择策略），其余折叠成一行计数。
+   */
+  const products = !streaming && message.role === "assistant" ? collectPrimaryProducts(allSteps) : { items: [], hidden: 0 };
   return (
     <article className={`msg-card ${message.role === "user" ? "msg-card-user" : "msg-card-assistant"}`}>
       {/* 气泡只装内容；动作行在气泡外面（见下方 .msg-card-foot） */}
@@ -214,6 +228,8 @@ export function MessageCard({ message, actions }: { message: MobileChatMessage; 
       {showBody ? (
         <div className="msg-card-text msg-card-markdown">{renderMarkdown(message.text)}</div>
       ) : null}
+      {/* 产物紧跟在正文之后：它是这一轮的"结果"，不该埋在思考历程中间。 */}
+      {products.items.length > 0 ? <ProductPanel products={products} /> : null}
       {message.errorText ? (
         <div className="msg-card-error">
           <Icon name="warning" size={14} />
