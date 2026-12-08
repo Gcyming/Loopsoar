@@ -5779,11 +5779,29 @@ function createOpenAiClient(opts) {
         },
         body: JSON.stringify({
           model: opts.model,
-          messages: req.messages.map((m) => {
+          /**
+           * 历史序列化：**任何一条消息的 content 都必须是字符串或内容数组**。
+           *
+           * 为什么要显式兜底：某些网关（SubQ 就是）把 chat 请求翻译成 Responses API 的
+           * input 数组，助手消息的正文在那边叫 `output`，schema 只接受
+           * `string | ContentPart[]`。我们若发出 `content: null/undefined`（工具轮结束时
+           * assistant 正文为空是很常见的），对方回的是：
+           *   validation_error: input/12/output: must be string; must be array; ...
+           * 用户看到的就是"思考到一半突然报错"。
+           * 这里统一转成 ""（而不是 null），并丢掉既没正文也没工具调用的空助手消息——
+           * 那种消息没有任何语义，只会让上游的 item 编号错位。
+           */
+          messages: req.messages.filter((m) => {
+            if (m.role !== "assistant")
+              return true;
+            const text = textContent(m.content);
+            return text.length > 0 || (m.tool_calls?.length ?? 0) > 0;
+          }).map((m) => {
             if (m.role === "assistant" && m.tool_calls && m.tool_calls.length > 0) {
               return {
                 role: "assistant",
-                content: toOpenAiContent(m.content),
+                // 纯工具轮没有正文：发 ""（字符串）而不是 null——null 会被 schema 拒。
+                content: textContent(m.content),
                 tool_calls: m.tool_calls.map((call) => ({
                   id: call.id,
                   type: "function",
@@ -5793,6 +5811,9 @@ function createOpenAiClient(opts) {
             }
             if (m.role === "tool") {
               return { role: "tool", tool_call_id: m.tool_call_id, content: textContent(m.content) };
+            }
+            if (m.role === "assistant") {
+              return { role: "assistant", content: textContent(m.content) };
             }
             return { role: m.role, content: toOpenAiContent(m.content) };
           }),

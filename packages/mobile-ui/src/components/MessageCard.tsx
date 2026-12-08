@@ -114,10 +114,30 @@ export interface MessageActions {
 export function MessageCard({ message, actions }: { message: MobileChatMessage; actions?: MessageActions }) {
   const badge = statusLabel(message);
   const stamp = formatStamp(message.createdAt);
-  // 正文权威（finalText / delta 累积）已由 message.text 渲染；timeline 的 body 步骤
-  // 只是流式中间态镜像，有正文时跳过以免出现两份相同内容。
+  const streaming = message.status === "streaming";
   const hasText = Boolean(message.text && message.text.trim());
-  const steps = (message.timeline ?? []).filter((step) => step.kind !== "body" || !hasText);
+  const allSteps = message.timeline ?? [];
+  /**
+   * 思考历程 = **一条消息的全部过程步骤**，按发生顺序（思考 → 工具 → 思考 → 正文增量）。
+   *
+   * 之前是"思考在上、工具在下面"两段分开渲染：读起来像两件不相干的事，
+   * 而且工具调用明明发生在思考中间，却被排到正文之后。
+   * PC 的 Timeline 只有一个 think-card，内部按时间线排全部步骤——这里改成同构。
+   */
+  /**
+   * 结束后丢掉 body 步骤：权威正文在下方渲染，留着就会同一段内容出现两次。
+   * 但**没有权威正文时保留**（被中止/出错的轮次只有 body 增量）——否则那段内容会凭空消失。
+   */
+  const steps = streaming || !hasText ? allSteps : allSteps.filter((step) => step.kind !== "body");
+  /**
+   * 正文后置闸门（与 PC 的 stream-gate 同一设计）：
+   * 流式期间正文**不开闸**，只在思考卡里以 body 节点滚动出现；
+   * 本轮结束后才把权威正文（message.text）放到卡片下方。
+   * 之前正文和思考同时往下长，用户看到"思考还没结束，正文先出来了"。
+   */
+  const showBody = !streaming && hasText;
+  const showStreamGate = streaming && message.role === "assistant";
+  const stepCount = steps.filter((step) => step.kind !== "body").length;
   return (
     <article className={`msg-card ${message.role === "user" ? "msg-card-user" : "msg-card-assistant"}`}>
       {/* 气泡只装内容；动作行在气泡外面（见下方 .msg-card-foot） */}
@@ -129,20 +149,37 @@ export function MessageCard({ message, actions }: { message: MobileChatMessage; 
         </div>
       ) : null}
       {/*
-        顺序与 PC 对齐：**思考在上、正文在下**。
-        之前是正文先渲染、时间线步骤（含思考）跟在后面，读起来像"先给结论再补理由"，
-        与 PC 的 think-card → 分隔线 → 正文 完全相反。
-        实现上不移动步骤本身，只把 think 步骤提前渲染，其余（工具/引导/待办）留在正文下方。
+        思考历程：**一个折叠卡装全部步骤**（思考/工具/引导/待办/流式正文），按发生顺序。
+        流式时默认展开（用户要看着它在动），结束后折叠（不占地方）。
       */}
-      {steps.filter((step) => step.kind === "think").map((step, index) => (
-        <TimelineItem key={"think-" + index} step={step} />
-      ))}
-      {message.text ? (
+      {steps.length > 0 ? (
+        <details className="msg-card-thinkgroup" open={streaming}>
+          <summary>
+            <Icon name="think" size={14} />
+            <span>思考过程</span>
+            {stepCount > 0 ? <span className="msg-card-thinkgroup-count">{stepCount} 步</span> : null}
+          </summary>
+          <div className="msg-card-thinkgroup-body">
+            {steps.map((step, index) => (
+              <TimelineItem key={index} step={step} />
+            ))}
+          </div>
+        </details>
+      ) : null}
+      {/*
+        正文后置闸门：流式期间不给正文开口子，只显示阶段提示；
+        结束后才把权威正文放到下面（此时步骤里的 body 节点已过滤掉，不会重复）。
+      */}
+      {showStreamGate ? (
+        <div className="msg-card-gate">
+          <span className="msg-card-gate-dot" />
+          <span className="msg-card-gate-dot" />
+          <span className="msg-card-gate-dot" />
+        </div>
+      ) : null}
+      {showBody ? (
         <div className="msg-card-text msg-card-markdown">{renderMarkdown(message.text)}</div>
       ) : null}
-      {steps.filter((step) => step.kind !== "think").map((step, index) => (
-        <TimelineItem key={"step-" + index} step={step} />
-      ))}
       {message.errorText ? (
         <div className="msg-card-error">
           <Icon name="warning" size={14} />
