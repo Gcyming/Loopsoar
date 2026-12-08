@@ -4994,3 +4994,25 @@ html, body, #root {
 }
 .provider-model-del:active { background: rgba(211, 86, 63, .18); color: #e2775f; }
 
+
+
+/* ── 审批 / 提问停靠区 ──────────────────────────────────────────────── */
+/*
+  停靠在输入框上方，不进滚动流：卡片必须一直在视线里。
+  审批有时效（宿主 5 分钟超时按拒绝），用户看不见就等于自动拒绝。
+*/
+.chat-dock {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px 10px;
+  background: var(--ink-1);
+  border-top: 1px solid var(--ink-3);
+  /* 多条审批同时到达时（连续几次工具调用）可滚动，而不是把输入框挤出屏幕 */
+  max-height: 46vh;
+  overflow-y: auto;
+  animation: dock-in .18s ease-out;
+}
+@keyframes dock-in { from { transform: translateY(8px); opacity: .5 } to { transform: none; opacity: 1 } }
+

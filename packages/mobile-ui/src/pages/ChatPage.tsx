@@ -262,35 +262,6 @@ export function ChatPage(props: ChatPageProps) {
       ) : null}
 
       <div className="chat-stream" ref={streamRef} onScroll={onStreamScroll}>
-        {pending.length > 0 ? (
-          <div className="chat-approvals">
-            {pending.map((request) => (
-              <ApprovalCard
-                key={request.requestId}
-                pending={request}
-                busy={approvals.busyId === request.requestId}
-                onRespond={(requestId, choice) => void approvals.respond(requestId, choice)}
-              />
-            ))}
-          </div>
-        ) : null}
-
-        {ask.active ? (
-          <div className="chat-ask">
-            <AskCard
-              key={ask.active.request.requestId}
-              entry={ask.active}
-              busy={ask.busy}
-              onRespond={(requestId, answer, skipped) => void ask.respond(requestId, answer, skipped)}
-            />
-            {ask.error ? (
-              <div className="chat-send-error" onClick={ask.clearError}>
-                {ask.error}（点击关闭）
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-
         <TodoCard todos={todos.todos} loading={todos.loading} error={todos.error} onRefresh={todos.refresh} />
 
         {messages.map((message) => (
@@ -324,9 +295,45 @@ export function ChatPage(props: ChatPageProps) {
       ) : null}
 
       {sendError ? <div className="chat-send-error">{sendError}</div> : null}
-      {approvals.error ? (
-        <div className="chat-send-error" onClick={approvals.clearError}>
-          {approvals.error}（点击关闭）
+
+      {/*
+        审批卡 / 提问卡**停靠在输入框上方**，不放进滚动流。
+
+        为什么：它们原来渲染在 .chat-stream 的最前面（消息之前）。用户在看最新回复时
+        滚到底部，卡片被推到几百屏之外，既看不见也不会提示——表现就是
+        "权限窗口出现在第一次出现的位置，之后再也不动"。
+        审批是有时效的（宿主 5 分钟超时按拒绝结算），用户看不见就等于自动拒绝。
+
+        停靠之后它永远在视线内，且不随滚动位置漂移。
+      */}
+      {pending.length > 0 || ask.active ? (
+        <div className="chat-dock">
+          {pending.map((request) => (
+            <ApprovalCard
+              key={request.requestId}
+              pending={request}
+              busy={approvals.busyId === request.requestId}
+              onRespond={(requestId, choice) => void approvals.respond(requestId, choice)}
+            />
+          ))}
+          {ask.active ? (
+            <AskCard
+              key={ask.active.request.requestId}
+              entry={ask.active}
+              busy={ask.busy}
+              onRespond={(requestId, answer, skipped) => void ask.respond(requestId, answer, skipped)}
+            />
+          ) : null}
+          {approvals.error ? (
+            <div className="chat-send-error" onClick={approvals.clearError}>
+              {approvals.error}（点击关闭）
+            </div>
+          ) : null}
+          {ask.error ? (
+            <div className="chat-send-error" onClick={ask.clearError}>
+              {ask.error}（点击关闭）
+            </div>
+          ) : null}
         </div>
       ) : null}
 
