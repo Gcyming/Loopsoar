@@ -67,6 +67,33 @@ function TimelineItem({ step }: { step: MobileTimelineStep }) {
           {step.result ? <pre className="msg-card-step-text msg-card-tool-result">{step.result}</pre> : null}
         </div>
       );
+    case "compress": {
+      /**
+       * 压缩节点：与 bash 工具同形——「上下文压缩（运行中）」→「压缩完成」。
+       *
+       * 为什么值得单独一个视觉节点：压缩是"看不见的信息损益"，
+       * 只写在消息顶部时用户不知道它发生在第几步、之后模型还能不能记住前面的结论。
+       */
+      const start = step.phase === "start";
+      const detail = start
+        ? typeof step.beforeTokens === "number"
+          ? formatTokens(step.beforeTokens) + " tokens"
+          : ""
+        : typeof step.afterTokens === "number"
+          ? formatTokens(step.beforeTokens ?? 0) + " → " + formatTokens(step.afterTokens) + " tokens"
+          : "";
+      return (
+        <div className={"msg-card-step msg-card-compress" + (start ? "" : " is-done")}>
+          <div className="msg-card-compress-head">
+            <Icon name={start ? "compact" : "check"} size={13} />
+            <span className="msg-card-compress-kind">{start ? "上下文压缩" : "压缩完成"}</span>
+            {start ? <span className="msg-card-compress-state">进行中</span> : null}
+            {detail ? <span className="msg-card-compress-tag">{detail}</span> : null}
+          </div>
+          <div className="msg-card-compress-text">{step.text}</div>
+        </div>
+      );
+    }
     case "todo":
       return (
         <div className="msg-card-step msg-card-todo">
@@ -85,6 +112,13 @@ function TimelineItem({ step }: { step: MobileTimelineStep }) {
  * 为什么不全显示日期：手机屏幕窄，每条都顶一行 "2026-12-07 18:47" 会把正文推下去，
  * 而今天的对话里具体几点往往比哪天更有用。
  */
+/** token 数的可读写法：12800 → 12.8k（超过一万才缩写，小数字照原样更好认）。 */
+function formatTokens(value: number): string {
+  if (!Number.isFinite(value) || value < 0) return "0";
+  if (value < 10_000) return String(Math.round(value));
+  return (value / 1000).toFixed(value < 100_000 ? 1 : 0) + "k";
+}
+
 function formatStamp(ts: number | undefined): string {
   if (!ts || !Number.isFinite(ts)) return "";
   const date = new Date(ts);

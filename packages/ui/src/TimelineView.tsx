@@ -309,6 +309,7 @@ function TimelineNode({
     );
   }
 
+  if (step.kind !== "tool") return null;
   return <ToolNode step={step} stepNo={stepNo} expanded={expanded} onToggle={() => setExpanded((value) => !value)} onOpenUrl={onOpenUrl} />;
 }
 

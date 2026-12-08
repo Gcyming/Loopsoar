@@ -5995,3 +5995,53 @@ html, body, #root {
   background: var(--ink-1);
 }
 
+
+
+/* ── 「回到最新」真正的居中 ─────────────────────────────────────────── */
+/*
+  之前的 bug：基础规则里挂了 animation: jump-in ... both，
+  而 keyframes 的终态是 transform: translate(-50%, 0)，fill-mode: both 会让它**永久生效**。
+  后面那条 position: static; transform: none 是普通声明，优先级低于动画 →
+  按钮整体左移自身宽度的一半（截图里那个偏左正是这个）。
+  这里换成只动 Y 与透明度的动画，水平位置完全交给 align-self: center。
+*/
+.chat-jump-latest {
+  animation: jump-in-static 160ms var(--ease-out) both;
+}
+@keyframes jump-in-static {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+
+
+/* ── 压缩节点（思考历程里的"上下文压缩 / 压缩完成"）──────────────────── */
+.msg-card-compress {
+  border-left: 2px solid color-mix(in srgb, var(--ember) 45%, transparent);
+  padding-left: 9px;
+}
+.msg-card-compress-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--paper-dim);
+  font-size: 12.5px;
+}
+.msg-card-compress.is-done .msg-card-compress-head { color: var(--paper-mute); }
+.msg-card-compress-kind { color: var(--paper); }
+.msg-card-compress-state {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ember) 22%, transparent);
+  color: var(--paper);
+  font-size: 10.5px;
+}
+.msg-card-compress-tag { margin-left: auto; color: var(--paper-mute); font-size: 11px; }
+.msg-card-compress-text {
+  margin-top: 4px;
+  color: var(--paper-mute);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+

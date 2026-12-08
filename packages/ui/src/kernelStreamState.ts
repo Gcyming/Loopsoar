@@ -506,6 +506,35 @@ export function applyKernelEvents(state: KernelStreamState, events: readonly Ker
         }
         const nextContext = readContext(data.context);
         if (nextContext) context = nextContext;
+        /**
+         * 压缩播报进时间线（开始 / 完成两个节点）。
+         *
+         * 事件里只有 compactionPhase，没有独立事件类型——因为压缩发生在 loop 的
+         * 同步代码里，走 progress 通道是最小改动；这里把它投影成时间线节点，
+         * 用户看到的就是与 bash 同形的「上下文压缩 → 压缩完成」。
+         */
+        if (data.compactionPhase === "start" || data.compactionPhase === "end") {
+          const phase: "start" | "end" = data.compactionPhase === "start" ? "start" : "end";
+          const beforeTokens = numberOrUndefined(data.beforeTokens);
+          const afterTokens = numberOrUndefined(data.afterTokens);
+          const droppedCount = numberOrUndefined(data.dropped);
+          const text =
+            phase === "start"
+              ? `早期消息折叠进滚动纪要（${context ? Math.round(context.pct) + "% 已用" : "接近阈值"}）`
+              : note || (droppedCount !== undefined ? `已折叠 ${droppedCount} 条早期消息` : "早期消息已折叠");
+          const step = {
+            kind: "compress" as const,
+            phase,
+            text,
+            ...(beforeTokens !== undefined ? { beforeTokens } : {}),
+            ...(afterTokens !== undefined ? { afterTokens } : {}),
+            ...(droppedCount !== undefined ? { dropped: droppedCount } : {}),
+          };
+          messages = patchAssistant(messages, activeId, (message) => ({
+            ...message,
+            timeline: appendTimelineStep(message.timeline ?? [], step),
+          }));
+        }
         if (data.compressed === true) {
           const beforeChars = numberOrUndefined(data.beforeChars);
           const afterChars = numberOrUndefined(data.afterChars);

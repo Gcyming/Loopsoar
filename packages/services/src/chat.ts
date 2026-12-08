@@ -1006,10 +1006,19 @@ export class ChatService {
       contextWindow,
       compressRatio,
       targetRatio,
+      onCompactStart: (info) => {
+        // 回合级压缩的"开始"：与 loop 内压缩同形，UI 才能在思考历程里画出两个节点。
+        emit("progress", {
+          compactionPhase: "start",
+          beforeTokens: info.beforeTokens,
+          windowTokens: info.windowTokens,
+        });
+      },
       onCompact: (info) => {
         emit("progress", {
           note: info.summary || `上下文压缩：${info.beforeTokens} → ${info.afterTokens} tokens`,
           compressed: true,
+          compactionPhase: "end",
           dropped: info.dropped,
           beforeTokens: info.beforeTokens,
           afterTokens: info.afterTokens,

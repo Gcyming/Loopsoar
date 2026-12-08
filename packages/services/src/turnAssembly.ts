@@ -22,6 +22,14 @@ export interface AssembleTurnInput {
   /** 压缩比例（1 - reserve/window）。 */
   compressRatio?: number;
   targetRatio?: number;
+  /**
+   * 压缩即将开始（可选）。
+   *
+   * 为什么要它：压缩是同步的，onCompact 只有"结束"这一个时机。
+   * 想在思考历程里像 bash 那样看到「开始压缩 → 压缩完成」两个节点，
+   * 就必须在**动手前**先报一次；调用方据此落一条 start 事件。
+   */
+  onCompactStart?: (info: { beforeTokens: number; windowTokens: number }) => void;
   /** 压缩相关的旁白（可选）：由调用方决定怎么说。 */
   onCompact?: (info: {
     summary: string;
@@ -62,6 +70,7 @@ export function assembleTurn(input: AssembleTurnInput): AssembleTurnOutput {
       minKeepRecent: 4,
     });
     if (plan.needed) {
+      input.onCompactStart?.({ beforeTokens: plan.usedTokens, windowTokens: input.contextWindow });
       const applied = applyCompaction(history, plan, { summaryItemChars: 240, toolResultChars: 2_000 });
       compactedHistory = applied.messages as LlmMessage[];
       compacted = true;

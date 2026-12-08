@@ -9,7 +9,7 @@
 
 import { BudgetUsage, budgetReason, clampLimits } from "./budget.js";
 import { ADVICE_MAX_ITEMS, dedupeAdvice, renderAdvice, type AdviceItem } from "./soul/advice.js";
-import { compressForLoop, estimateToolsTokens } from "./contextCompress.js";
+import { compressForLoop, estimateMessagesTokens, estimateToolsTokens } from "./contextCompress.js";
 import { LoopEvent, EventSink } from "./events.js";
 import { LOOP_HEALTH, HEARTBEAT_MS } from "loopsoar-contracts/security-policy";
 import { LlmClient, LlmRequest, type LlmMessage } from "./llm/index.js";
@@ -417,6 +417,24 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
       // 上下文预算检查（每轮请求前）：估算 = 消息 + 工具 schema（工具面本身可能上万 token）。
       // 超阈值 → 折叠早期消息；每轮都上报一次 context 快照，UI 进度环随 loop 实时推进。
       if (opts.context && opts.context.windowTokens > 0) {
+        /**
+         * 压缩前的"开始"播报。
+         *
+         * 为什么要在动手**之前**单独报一次：压缩是同步的，压完再报就只有"结束"一个节点，
+         * 用户在思考历程里看不到"这一轮为什么忽然变短了"。先用与 compressForLoop 同一套口径
+         * 估算一次是否越线，越线就先落一条 start —— 与 bash 工具「运行中 → 完成」同形。
+         */
+        {
+          const triggerRatio = Math.min(0.98, Math.max(0.3, opts.context.triggerRatio ?? 0.75));
+          const estimated = estimateMessagesTokens(roundMessages) + estimateToolsTokens(toolList);
+          if (estimated > opts.context.windowTokens * triggerRatio && roundMessages.length > 2) {
+            emit("progress", {
+              compactionPhase: "start",
+              beforeTokens: estimated,
+              windowTokens: opts.context.windowTokens,
+            });
+          }
+        }
         const compression = compressForLoop<LlmMessage>(roundMessages, {
           contextWindowTokens: opts.context.windowTokens,
           ...(opts.context.triggerRatio !== undefined ? { triggerRatio: opts.context.triggerRatio } : {}),
@@ -432,6 +450,7 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
           emit("progress", {
             note: `${compression.summary}；剩余窗口约 ${Math.max(0, Math.round((1 - compression.stats.ratio) * 100))}%`,
             compressed: true,
+            compactionPhase: "end",
             dropped: compression.droppedCount,
             beforeTokens: compression.beforeTokens,
             afterTokens: compression.afterTokens,

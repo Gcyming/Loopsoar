@@ -474,7 +474,21 @@ export type MobileTimelineStep =
     }
   | { kind: "plan"; items: unknown[] }
   | { kind: "todo"; text: string; state: "start" | "done" }
-  | { kind: "steer"; text: string };
+  | { kind: "steer"; text: string }
+  /**
+   * 上下文压缩（开始 / 完成）。
+   *
+   * 与 PC 的 TimelineView 同构：长任务里"上下文被折叠"是影响结论质量的事件，
+   * 必须在过程里看到它发生在第几步，而不是只在消息顶部留一句提示。
+   */
+  | {
+      kind: "compress";
+      phase: "start" | "end";
+      text: string;
+      beforeTokens?: number;
+      afterTokens?: number;
+      dropped?: number;
+    };
 
 export interface MobileChatMessage {
   id: string;

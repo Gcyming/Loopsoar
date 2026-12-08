@@ -25,7 +25,22 @@ export type TimelineStep =
     }
   | { kind: "plan"; items: PlanItem[] }
   | { kind: "todo"; text: string; state: "start" | "done" }
-  | { kind: "steer"; text: string };
+  | { kind: "steer"; text: string }
+  /**
+   * 上下文压缩（开始 / 完成）。
+   *
+   * 为什么进时间线而不是只写一句 compressNote：长任务里"上下文被折叠"是**影响结论质量的事件**，
+   * 用户必须能在过程里看到它发生在第几步。只写在消息顶部时，
+   * 它跟"这一轮到底哪一步压的"是脱节的（与 bash 的 运行中→完成 同一套呈现）。
+   */
+  | {
+      kind: "compress";
+      phase: "start" | "end";
+      text: string;
+      beforeTokens?: number;
+      afterTokens?: number;
+      dropped?: number;
+    };
 
 export interface PlanItem {
   id: string;
@@ -49,7 +64,15 @@ export type TimelineEvent =
     }
   | { kind: "plan"; items: PlanItem[] }
   | { kind: "todo"; text: string; state: "start" | "done" }
-  | { kind: "steer"; text: string };
+  | { kind: "steer"; text: string }
+  | {
+      kind: "compress";
+      phase: "start" | "end";
+      text: string;
+      beforeTokens?: number;
+      afterTokens?: number;
+      dropped?: number;
+    };
 
 let toolIdSeq = 0;
 
@@ -69,6 +92,10 @@ export function appendTimelineStep(steps: TimelineStep[], event: TimelineEvent):
     const last = steps[steps.length - 1];
     if (last && last.kind === "steer" && last.text === event.text) return steps;
     return [...steps, { kind: "steer", text: event.text }];
+  }
+  if (event.kind === "compress") {
+    // 压缩节点**不合并**：start 与 end 是两次独立播报，合并就看不到"开始→完成"了。
+    return [...steps, { ...event }];
   }
   if (event.kind === "plan") {
     if (event.items.length === 0) return steps;
