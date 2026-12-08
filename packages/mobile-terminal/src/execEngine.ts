@@ -459,8 +459,15 @@ export class ExecEngine {
         startedAt,
       });
 
-      let stdoutText = "";
-      let stderrText = "";
+      /**
+       * stdout/stderr 用数组累积，最后 join 一次。
+       *
+       * 为什么不是字符串 +=：V8 的 rope 在**短时间大量小块**下会退化成 O(n²)，
+       * 一条输出几 MB 的构建命令能吃掉几百毫秒——这正是 ops_bash「性能一般」的一部分。
+       * 数组 push 是摊销 O(1)，join 一次线性。
+       */
+      const stdoutChunks: string[] = [];
+      const stderrChunks: string[] = [];
       let stdoutBytes = 0;
       let stderrBytes = 0;
       let truncatedByBytes = false;
@@ -471,8 +478,8 @@ export class ExecEngine {
 
       const append = (stream: "stdout" | "stderr", text: string): void => {
         if (!text) return;
-        if (stream === "stdout") stdoutText += text;
-        else stderrText += text;
+        if (stream === "stdout") stdoutChunks.push(text);
+        else stderrChunks.push(text);
         merged.push(text);
         this.emit({ type: stream, data: text });
       };
@@ -546,8 +553,8 @@ export class ExecEngine {
           signal,
           timedOut,
           aborted,
-          stdout: limitLines(clipToolOutput(stdoutText, { maxChars: this.maxOutputChars }).text),
-          stderr: limitLines(clipToolOutput(stderrText, { maxChars: this.maxOutputChars }).text),
+          stdout: limitLines(clipToolOutput(stdoutChunks.join(""), { maxChars: this.maxOutputChars }).text),
+          stderr: limitLines(clipToolOutput(stderrChunks.join(""), { maxChars: this.maxOutputChars }).text),
           content: clipped.text,
           clipped: clipped.clipped,
           omittedChars: clipped.omittedChars,

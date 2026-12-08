@@ -20950,8 +20950,8 @@ var ExecEngine = class {
         cwd,
         startedAt
       });
-      let stdoutText = "";
-      let stderrText = "";
+      const stdoutChunks = [];
+      const stderrChunks = [];
       let stdoutBytes = 0;
       let stderrBytes = 0;
       let truncatedByBytes = false;
@@ -20963,9 +20963,9 @@ var ExecEngine = class {
         if (!text)
           return;
         if (stream === "stdout")
-          stdoutText += text;
+          stdoutChunks.push(text);
         else
-          stderrText += text;
+          stderrChunks.push(text);
         merged.push(text);
         this.emit({ type: stream, data: text });
       };
@@ -21043,8 +21043,8 @@ var ExecEngine = class {
           signal,
           timedOut,
           aborted,
-          stdout: limitLines(clipToolOutput(stdoutText, { maxChars: this.maxOutputChars }).text),
-          stderr: limitLines(clipToolOutput(stderrText, { maxChars: this.maxOutputChars }).text),
+          stdout: limitLines(clipToolOutput(stdoutChunks.join(""), { maxChars: this.maxOutputChars }).text),
+          stderr: limitLines(clipToolOutput(stderrChunks.join(""), { maxChars: this.maxOutputChars }).text),
           content: clipped.text,
           clipped: clipped.clipped,
           omittedChars: clipped.omittedChars,
@@ -26881,8 +26881,10 @@ async function runExternal(name, args, ctx, stdin) {
     return { code: 127, stdout: "", stderr: name + ": command not found\n" };
   }
   return new Promise((resolve) => {
-    let stdout = "";
-    let stderr = "";
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
     let child;
     try {
       child = (0, import_node_child_process9.spawn)(resolved, args, {
@@ -26911,24 +26913,32 @@ async function runExternal(name, args, ctx, stdin) {
     ctx.signal?.addEventListener("abort", onAbort, { once: true });
     child.stdout?.on("data", (chunk) => {
       const text = chunk.toString("utf8");
-      if (stdout.length < MAX_CAPTURE_BYTES)
-        stdout += text;
+      if (stdoutBytes < MAX_CAPTURE_BYTES) {
+        stdoutChunks.push(text);
+        stdoutBytes += chunk.length;
+      }
       ctx.out(text);
     });
     child.stderr?.on("data", (chunk) => {
       const text = chunk.toString("utf8");
-      if (stderr.length < MAX_CAPTURE_BYTES)
-        stderr += text;
+      if (stderrBytes < MAX_CAPTURE_BYTES) {
+        stderrChunks.push(text);
+        stderrBytes += chunk.length;
+      }
       ctx.err(text);
     });
     child.on("error", (error) => {
       ctx.signal?.removeEventListener("abort", onAbort);
-      resolve({ code: 126, stdout, stderr: stderr + name + ": " + error.message + "\n" });
+      resolve({
+        code: 126,
+        stdout: stdoutChunks.join(""),
+        stderr: stderrChunks.join("") + name + ": " + error.message + "\n"
+      });
     });
     child.on("close", (code, signal) => {
       ctx.signal?.removeEventListener("abort", onAbort);
       const exitCode = typeof code === "number" ? code : signal ? 128 + (signalNumber(signal) ?? 0) : 0;
-      resolve({ code: exitCode, stdout, stderr });
+      resolve({ code: exitCode, stdout: stdoutChunks.join(""), stderr: stderrChunks.join("") });
     });
     if (stdin.length > 0) {
       child.stdin?.write(stdin);
@@ -27443,7 +27453,7 @@ var ShellTerminalManager = class {
       engine: null,
       line: { buffer: "", cursor: 0, historyIndex: -1, scratch: "", running: false },
       history: [],
-      ring: "",
+      ring: [],
       ringBytes: 0,
       lastActivity: info.startedAt,
       closing: false,
@@ -27454,7 +27464,7 @@ var ShellTerminalManager = class {
       env: { ...this.baseEnv, TERM: "xterm-256color", PS1: "" },
       onOutput: (text) => {
         record.lastActivity = this.now();
-        this.pushData(record, text);
+        this.queueData(record, text);
       }
     });
     record.engine = engine;
@@ -27481,18 +27491,60 @@ var ShellTerminalManager = class {
     if (normalized.startsWith(root + "/")) return "~/" + normalized.slice(root.length + 1);
     return normalized;
   }
+  /**
+   * 待发送的输出（按终端合并）。
+   *
+   * 命令输出是高频小块：`ops_bash` 里每条命令的 stdout 都逐块回调，一次编译几千块。
+   * 每块都走一遍"归一化行尾 + 追加环形缓冲 + emit 给 WS 桥"，主线程会被切碎；
+   * 合并到一个微任务后只做一次归一化与一次 emit，前端也只处理一帧。
+   */
+  pendingOut = /* @__PURE__ */ new Map();
+  flushScheduled = false;
+  scheduleFlush() {
+    if (this.flushScheduled) return;
+    this.flushScheduled = true;
+    queueMicrotask(() => {
+      this.flushScheduled = false;
+      const batch = [...this.pendingOut.entries()];
+      this.pendingOut.clear();
+      for (const [terminalId, text] of batch) {
+        const record = this.terminals.get(terminalId);
+        if (record) this.pushDataNow(record, text);
+      }
+    });
+  }
+  /** 立即发送（不参与合并）：状态/提示符/回显这类必须保序的小片段。 */
   pushData(record, input) {
+    if (input.length === 0) return;
+    this.flushPending(record.info.terminalId);
+    this.pushDataNow(record, input);
+  }
+  /** 把某个终端的积压立即写出。 */
+  flushPending(terminalId) {
+    const queued = this.pendingOut.get(terminalId);
+    if (!queued) return;
+    this.pendingOut.delete(terminalId);
+    const record = this.terminals.get(terminalId);
+    if (record) this.pushDataNow(record, queued);
+  }
+  /** 合并输出（命令 stdout/stderr）。 */
+  queueData(record, input) {
+    if (input.length === 0) return;
+    const id = record.info.terminalId;
+    this.pendingOut.set(id, (this.pendingOut.get(id) ?? "") + input);
+    this.scheduleFlush();
+  }
+  pushDataNow(record, input) {
     if (input.length === 0) return;
     const normalizedLf = input.split(String.fromCharCode(13)).join("");
     const text = normalizedLf.split(String.fromCharCode(10)).join(String.fromCharCode(13) + String.fromCharCode(10));
-    record.ring += text;
+    record.ring.push(text);
     record.ringBytes += Buffer.byteLength(text, "utf8");
-    while (record.ringBytes > RING_BYTES && record.ring.length > 0) {
-      const cut = record.ring.indexOf("\n");
-      if (cut < 0) break;
-      const removed = record.ring.slice(0, cut + 1);
-      record.ring = record.ring.slice(cut + 1);
-      record.ringBytes -= Buffer.byteLength(removed, "utf8");
+    if (record.ringBytes > RING_BYTES && record.ring.length > 1) {
+      const joined = record.ring.join("");
+      const tail = joined.slice(joined.length - RING_BYTES);
+      record.ring = [tail];
+      record.ringBytes = Buffer.byteLength(tail, "utf8");
     }
     this.emit({ type: "data", terminalId: record.info.terminalId, data: text });
   }
@@ -27655,6 +27707,7 @@ var ShellTerminalManager = class {
       const message = err instanceof Error ? err.message : String(err);
       this.pushData(record, ANSI.danger + "loopsoar: " + message + ANSI.reset + "\r\n");
     } finally {
+      this.flushPending(record.info.terminalId);
       record.line.running = false;
       record.abort = null;
       if (record.info.state === "ready") this.pushData(record, this.renderPrompt(record));
@@ -27665,12 +27718,14 @@ var ShellTerminalManager = class {
     return { applied: true, cols, rows };
   }
   history(terminalId) {
-    return this.terminals.get(terminalId)?.ring ?? "";
+    this.flushPending(terminalId);
+    return this.terminals.get(terminalId)?.ring.join("") ?? "";
   }
   close(terminalId, reason = "closed") {
     const record = this.terminals.get(terminalId);
     if (!record || record.closing) return;
     record.closing = true;
+    this.flushPending(terminalId);
     record.abort?.abort();
     try {
       record.engine.dispose();
@@ -27770,13 +27825,49 @@ function rawToString(raw) {
   if (raw instanceof ArrayBuffer) return new Uint8Array(raw);
   return raw;
 }
+var DATA_FLUSH_MS = 16;
+var DATA_FLUSH_BYTES = 32 * 1024;
 function attachTerminalSocket(socket, manager, opts = {}) {
-  const send = (message) => {
+  const pendingData = /* @__PURE__ */ new Map();
+  let pendingBytes = 0;
+  let flushTimer = null;
+  const flushData = () => {
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    if (pendingData.size === 0) return;
+    const batch = [...pendingData.entries()];
+    pendingData.clear();
+    pendingBytes = 0;
+    for (const [terminalId, data] of batch) {
+      sendNow({ type: "terminal.data", terminalId, data });
+    }
+  };
+  const sendNow = (message) => {
     if (socket.readyState !== 1) return;
     try {
       socket.send(encodeTerminalServerMessage(message));
     } catch {
     }
+  };
+  const send = (message) => {
+    if (message.type === "terminal.data") {
+      const previous = pendingData.get(message.terminalId) ?? "";
+      pendingData.set(message.terminalId, previous + message.data);
+      pendingBytes += message.data.length;
+      if (pendingBytes >= DATA_FLUSH_BYTES) {
+        flushData();
+        return;
+      }
+      if (!flushTimer) {
+        flushTimer = setTimeout(flushData, DATA_FLUSH_MS);
+        flushTimer.unref?.();
+      }
+      return;
+    }
+    flushData();
+    sendNow(message);
   };
   if (opts.sessionId) {
     for (const terminal of manager.listBySession(opts.sessionId)) {
@@ -27867,6 +27958,11 @@ function attachTerminalSocket(socket, manager, opts = {}) {
   const cleanup = () => {
     if (cleaned) return;
     cleaned = true;
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    pendingData.clear();
     offEvents();
     socket.off("message", onMessage);
   };

@@ -50,6 +50,19 @@ function rawToString(raw: RawData): string | Uint8Array {
   return raw;
 }
 
+/**
+ * 终端数据合批窗口。
+ *
+ * 为什么需要：命令输出是高频小块（编译器、`pnpm install`、`yes` 都是每几十字节一次）。
+ * 一个数据块一帧 WS 消息，意味着每条命令几千帧——每帧都要 JSON 序列化、帧封装、
+ * 前端解析、xterm 写入。手机上一次 `ls -R` 就能把主线程压满。
+ *
+ * 这里把 `terminal.data` 攒到一个窗口里合并发送；控制帧（state/exit/error）不参与合批，
+ * 顺序会被显式 flush 保住。
+ */
+const DATA_FLUSH_MS = 16;
+const DATA_FLUSH_BYTES = 32 * 1024;
+
 export function attachTerminalSocket(
   socket: WebSocket,
   // 后端可以是系统终端（TerminalManager）或内置 shell（ShellTerminalManager）；
@@ -57,13 +70,63 @@ export function attachTerminalSocket(
   manager: TerminalBackend,
   opts: AttachTerminalSocketOptions = {},
 ): () => void {
-  const send = (message: TerminalServerMessage): void => {
+  /**
+   * 待合并的输出：按 terminalId 累积。
+   *
+   * 为什么按终端分组：多条终端可能同时输出（后台任务 + 前台命令），
+   * 混在一起发会让前端无法判断该写给哪个 xterm。
+   */
+  const pendingData = new Map<string, string>();
+  let pendingBytes = 0;
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const flushData = (): void => {
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    if (pendingData.size === 0) return;
+    const batch = [...pendingData.entries()];
+    pendingData.clear();
+    pendingBytes = 0;
+    for (const [terminalId, data] of batch) {
+      sendNow({ type: "terminal.data", terminalId, data });
+    }
+  };
+
+  /** 真正写 socket（不经过合批）。 */
+  const sendNow = (message: TerminalServerMessage): void => {
     if (socket.readyState !== 1) return;
     try {
       socket.send(encodeTerminalServerMessage(message));
     } catch {
       // 连接已坏：等 close 清理
     }
+  };
+
+  /**
+   * 出口：数据帧进合批队列，其它帧先 flush 再发（保序）。
+   *
+   * 先 flush 是必须的：`terminal.exit` 若在待发数据之前到达，前端会把退出后的
+   * 尾行丢掉——用户看到的就是"命令结束了但最后几行没了"。
+   */
+  const send = (message: TerminalServerMessage): void => {
+    if (message.type === "terminal.data") {
+      const previous = pendingData.get(message.terminalId) ?? "";
+      pendingData.set(message.terminalId, previous + message.data);
+      pendingBytes += message.data.length;
+      if (pendingBytes >= DATA_FLUSH_BYTES) {
+        flushData();
+        return;
+      }
+      if (!flushTimer) {
+        flushTimer = setTimeout(flushData, DATA_FLUSH_MS);
+        flushTimer.unref?.();
+      }
+      return;
+    }
+    flushData();
+    sendNow(message);
   };
 
   // 重连补发：同一会话已有终端 → 先 state 再 history，前端可无闪烁恢复
@@ -161,6 +224,12 @@ export function attachTerminalSocket(
   const cleanup = (): void => {
     if (cleaned) return;
     cleaned = true;
+    // 连接已断：待发数据没有意义了，清掉计时器避免它在关闭后再跑一次。
+    if (flushTimer) {
+      clearTimeout(flushTimer);
+      flushTimer = null;
+    }
+    pendingData.clear();
     offEvents();
     socket.off("message", onMessage);
   };

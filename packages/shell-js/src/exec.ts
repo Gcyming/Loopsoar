@@ -266,8 +266,12 @@ async function runExternal(name: string, args: string[], ctx: ExecContext, stdin
     return { code: 127, stdout: "", stderr: name + ": command not found\n" };
   }
   return new Promise((resolve) => {
-    let stdout = "";
-    let stderr = "";
+    // 数组累积 + 末尾 join：字符串 += 在"大量小块"下会退化成 O(n²)，
+    // 一条几 MB 的构建命令能吃掉几百毫秒（与 execEngine 用同一策略）。
+    const stdoutChunks: string[] = [];
+    const stderrChunks: string[] = [];
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
     let child;
     try {
       child = spawn(resolved, args, {
@@ -297,22 +301,33 @@ async function runExternal(name: string, args: string[], ctx: ExecContext, stdin
     ctx.signal?.addEventListener("abort", onAbort, { once: true });
     child.stdout?.on("data", (chunk: Buffer) => {
       const text = chunk.toString("utf8");
-      if (stdout.length < MAX_CAPTURE_BYTES) stdout += text;
+      // 超出上限就**停止累积**但仍转发给前端：用户还要看得到输出，只是不再进结果。
+      if (stdoutBytes < MAX_CAPTURE_BYTES) {
+        stdoutChunks.push(text);
+        stdoutBytes += chunk.length;
+      }
       ctx.out(text);
     });
     child.stderr?.on("data", (chunk: Buffer) => {
       const text = chunk.toString("utf8");
-      if (stderr.length < MAX_CAPTURE_BYTES) stderr += text;
+      if (stderrBytes < MAX_CAPTURE_BYTES) {
+        stderrChunks.push(text);
+        stderrBytes += chunk.length;
+      }
       ctx.err(text);
     });
     child.on("error", (error) => {
       ctx.signal?.removeEventListener("abort", onAbort);
-      resolve({ code: 126, stdout, stderr: stderr + name + ": " + error.message + "\n" });
+      resolve({
+        code: 126,
+        stdout: stdoutChunks.join(""),
+        stderr: stderrChunks.join("") + name + ": " + error.message + "\n",
+      });
     });
     child.on("close", (code, signal) => {
       ctx.signal?.removeEventListener("abort", onAbort);
       const exitCode = typeof code === "number" ? code : signal ? 128 + (signalNumber(signal) ?? 0) : 0;
-      resolve({ code: exitCode, stdout, stderr });
+      resolve({ code: exitCode, stdout: stdoutChunks.join(""), stderr: stderrChunks.join("") });
     });
     if (stdin.length > 0) {
       child.stdin?.write(stdin);

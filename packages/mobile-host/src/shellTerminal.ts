@@ -103,7 +103,14 @@ interface ShellTerminalRecord {
   engine: ShellEngine;
   line: LineState;
   history: string[];
-  ring: string;
+  /**
+   * 回放缓冲用**数组**而不是字符串。
+   *
+   * 为什么：`ring += text` 每来一块输出就要复制整个 96KB 缓冲——命令输出几千块时
+   * 是实打实的 O(n²)，这是"终端卡"的一个隐藏来源。数组 push 是摊销 O(1)，
+   * 溢出时从头部 shift（片段数远小于字节数），只在 history() 里 join 一次。
+   */
+  ring: string[];
   ringBytes: number;
   lastActivity: number;
   closing: boolean;
@@ -194,7 +201,7 @@ export class ShellTerminalManager {
       engine: null as unknown as ShellEngine,
       line: { buffer: "", cursor: 0, historyIndex: -1, scratch: "", running: false },
       history: [],
-      ring: "",
+      ring: [],
       ringBytes: 0,
       lastActivity: info.startedAt,
       closing: false,
@@ -205,9 +212,9 @@ export class ShellTerminalManager {
       cwd,
       env: { ...this.baseEnv, TERM: "xterm-256color", PS1: "" },
       onOutput: (text) => {
-        // 命令执行期间的输出：直接推给前端并进环形缓冲
+        // 命令执行期间的输出：进合并队列（高频小块），由 scheduleFlush 统一写出。
         record.lastActivity = this.now();
-        this.pushData(record, text);
+        this.queueData(record, text);
       },
     });
     record.engine = engine;
@@ -242,21 +249,80 @@ export class ShellTerminalManager {
     return normalized;
   }
 
+  /**
+   * 待发送的输出（按终端合并）。
+   *
+   * 命令输出是高频小块：`ops_bash` 里每条命令的 stdout 都逐块回调，一次编译几千块。
+   * 每块都走一遍"归一化行尾 + 追加环形缓冲 + emit 给 WS 桥"，主线程会被切碎；
+   * 合并到一个微任务后只做一次归一化与一次 emit，前端也只处理一帧。
+   */
+  private pendingOut = new Map<string, string>();
+  private flushScheduled = false;
+
+  private scheduleFlush(): void {
+    if (this.flushScheduled) return;
+    this.flushScheduled = true;
+    // 微任务而不是 rAF：宿主侧没有帧概念，且微任务能让"命令结束前"的尾行一并发出。
+    queueMicrotask(() => {
+      this.flushScheduled = false;
+      const batch = [...this.pendingOut.entries()];
+      this.pendingOut.clear();
+      for (const [terminalId, text] of batch) {
+        const record = this.terminals.get(terminalId);
+        if (record) this.pushDataNow(record, text);
+      }
+    });
+  }
+
+  /** 立即发送（不参与合并）：状态/提示符/回显这类必须保序的小片段。 */
   private pushData(record: ShellTerminalRecord, input: string): void {
+    if (input.length === 0) return;
+    // 先把合并队列里积压的输出冲出去，再发这一条——否则回显会跑到输出前面。
+    this.flushPending(record.info.terminalId);
+    this.pushDataNow(record, input);
+  }
+
+  /** 把某个终端的积压立即写出。 */
+  private flushPending(terminalId: string): void {
+    const queued = this.pendingOut.get(terminalId);
+    if (!queued) return;
+    this.pendingOut.delete(terminalId);
+    const record = this.terminals.get(terminalId);
+    if (record) this.pushDataNow(record, queued);
+  }
+
+  /** 合并输出（命令 stdout/stderr）。 */
+  private queueData(record: ShellTerminalRecord, input: string): void {
+    if (input.length === 0) return;
+    const id = record.info.terminalId;
+    this.pendingOut.set(id, (this.pendingOut.get(id) ?? "") + input);
+    this.scheduleFlush();
+  }
+
+  private pushDataNow(record: ShellTerminalRecord, input: string): void {
     if (input.length === 0) return;
     // 统一行尾：xterm 收到单独的 LF 只下移不回行首，多行输出会呈阶梯状。
     // 先用 split/join 归一，避免正则转义在多层字符串里被吃掉。
     const normalizedLf = input.split(String.fromCharCode(13)).join('');
     const text = normalizedLf.split(String.fromCharCode(10)).join(String.fromCharCode(13) + String.fromCharCode(10));
-    record.ring += text;
+    // 单块就可能超过整个预算（一次 flush 会合并很多输出）：只留尾部，
+    // 否则"至少保留一块"的规则会让实际占用远超 RING_BYTES。
+    record.ring.push(text);
     record.ringBytes += Buffer.byteLength(text, "utf8");
-    while (record.ringBytes > RING_BYTES && record.ring.length > 0) {
-      // 按行裁剪：切在多字节字符或转义序列中间会把前端颜色搞乱
-      const cut = record.ring.indexOf("\n");
-      if (cut < 0) break;
-      const removed = record.ring.slice(0, cut + 1);
-      record.ring = record.ring.slice(cut + 1);
-      record.ringBytes -= Buffer.byteLength(removed, "utf8");
+    /**
+     * 溢出裁剪：合并成一段后只留尾部。
+     *
+     * 为什么不"逐块丢弃"：那样必须保证**永远不会把最后一块也丢掉**，而只要留下最后一块
+     * 就会立刻出现"下一块一来就把上一块（可能占满整个预算）扔掉"——历史只剩提示符
+     * （真出现过：回滚缓冲只剩 49 个字符）。
+     * join + slice 的代价是 O(缓冲大小)，但输出已经按微任务合并，
+     * 一条命令通常只触发几次裁剪，换来的是缓冲永远满载最近的输出。
+     */
+    if (record.ringBytes > RING_BYTES && record.ring.length > 1) {
+      const joined = record.ring.join("");
+      const tail = joined.slice(joined.length - RING_BYTES);
+      record.ring = [tail];
+      record.ringBytes = Buffer.byteLength(tail, "utf8");
     }
     this.emit({ type: "data", terminalId: record.info.terminalId, data: text });
   }
@@ -432,6 +498,8 @@ export class ShellTerminalManager {
       const message = err instanceof Error ? err.message : String(err);
       this.pushData(record, ANSI.danger + "loopsoar: " + message + ANSI.reset + "\r\n");
     } finally {
+      // 先把这一轮命令的积压输出全部写出，再接提示符——否则提示符会插到输出中间。
+      this.flushPending(record.info.terminalId);
       record.line.running = false;
       record.abort = null;
       if (record.info.state === "ready") this.pushData(record, this.renderPrompt(record));
@@ -446,13 +514,17 @@ export class ShellTerminalManager {
   }
 
   history(terminalId: string): string {
-    return this.terminals.get(terminalId)?.ring ?? "";
+    // 读历史前先把积压冲进环形缓冲，否则最近几千字节会"没保存"。
+    this.flushPending(terminalId);
+    return this.terminals.get(terminalId)?.ring.join("") ?? "";
   }
 
   close(terminalId: string, reason = "closed"): void {
     const record = this.terminals.get(terminalId);
     if (!record || record.closing) return;
     record.closing = true;
+    // 先把积压输出冲出去：否则关闭后前端会丢掉最后一段（用户看到"命令结束但没输出"）。
+    this.flushPending(terminalId);
     record.abort?.abort();
     try {
       record.engine.dispose();
