@@ -21392,6 +21392,211 @@ function browseHeaders(contentType, length) {
   };
 }
 
+// packages/core/dist/searchResults.js
+function looksLikeBlockPage(html) {
+  const head = html.slice(0, 2e4).toLowerCase();
+  return head.includes("unusual traffic") || head.includes("captcha") || head.includes("are you a robot") || head.includes("\u4EBA\u673A\u9A8C\u8BC1") || head.includes("\u5F02\u5E38\u6D41\u91CF") || head.includes("\u5B89\u5168\u6821\u9A8C");
+}
+var NAMED_ENTITIES = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+  ensp: " ",
+  emsp: " ",
+  thinsp: " ",
+  zwnj: "",
+  zwj: "",
+  mdash: "\u2014",
+  ndash: "\u2013",
+  minus: "\u2212",
+  hellip: "\u2026",
+  middot: "\xB7",
+  bull: "\u2022",
+  lsquo: "\u2018",
+  rsquo: "\u2019",
+  ldquo: "\u201C",
+  rdquo: "\u201D",
+  laquo: "\xAB",
+  raquo: "\xBB",
+  copy: "\xA9",
+  reg: "\xAE",
+  trade: "\u2122",
+  deg: "\xB0",
+  plusmn: "\xB1",
+  times: "\xD7",
+  divide: "\xF7",
+  frac12: "\xBD",
+  frac14: "\xBC",
+  frac34: "\xBE",
+  sup2: "\xB2",
+  sup3: "\xB3",
+  rarr: "\u2192",
+  larr: "\u2190",
+  uarr: "\u2191",
+  darr: "\u2193",
+  harr: "\u2194",
+  le: "\u2264",
+  ge: "\u2265",
+  ne: "\u2260",
+  asymp: "\u2248",
+  infin: "\u221E",
+  micro: "\xB5",
+  euro: "\u20AC",
+  pound: "\xA3",
+  yen: "\xA5",
+  cent: "\xA2",
+  sect: "\xA7",
+  para: "\xB6"
+};
+function decodeEntities2(text) {
+  return text.replace(/&#x([0-9a-f]+);/gi, (_m, hex) => safeCodePoint(parseInt(hex, 16))).replace(/&#(\d+);/g, (_m, dec) => safeCodePoint(Number(dec))).replace(/&([a-z][a-z0-9]{1,9});/gi, (match, name) => NAMED_ENTITIES[name.toLowerCase()] ?? match);
+}
+function safeCodePoint(code) {
+  if (!Number.isFinite(code) || code <= 0 || code > 1114111 || code >= 55296 && code <= 57343)
+    return "";
+  try {
+    return String.fromCodePoint(code);
+  } catch {
+    return "";
+  }
+}
+function cleanText(html) {
+  return decodeEntities2(html.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+}
+function attrOf(attrs, name) {
+  const match = new RegExp(name + '\\s*=\\s*"([^"]*)"', "i").exec(attrs);
+  return match ? match[1] ?? "" : "";
+}
+function resolveResultUrl(href, baseUrl) {
+  if (!href)
+    return null;
+  let raw = href;
+  const bing = /[?&]u=a1([A-Za-z0-9_-]+)/.exec(raw);
+  if (bing) {
+    try {
+      const padded = bing[1].replace(/-/g, "+").replace(/_/g, "/");
+      const decoded = Buffer.from(padded, "base64").toString("utf8");
+      if (/^https?:\/\//i.test(decoded))
+        raw = decoded;
+    } catch {
+    }
+  }
+  const ddg = /[?&]uddg=([^&]+)/.exec(raw);
+  if (ddg) {
+    try {
+      const decoded = decodeURIComponent(ddg[1]);
+      if (/^https?:\/\//i.test(decoded))
+        raw = decoded;
+    } catch {
+    }
+  }
+  try {
+    const resolved = new URL(raw, baseUrl);
+    return resolved.protocol === "http:" || resolved.protocol === "https:" ? resolved.toString() : null;
+  } catch {
+    return null;
+  }
+}
+function parseBing(html, baseUrl) {
+  const results = [];
+  const starts = [];
+  const startRe = /<li\b[^>]*\bclass\s*=\s*"[^"]*\bb_algo\b[^"]*"[^>]*>/gi;
+  let match;
+  while ((match = startRe.exec(html)) !== null)
+    starts.push(match.index);
+  for (let i = 0; i < starts.length; i += 1) {
+    const from = starts[i];
+    const to = i + 1 < starts.length ? starts[i + 1] : Math.min(html.length, from + 8e3);
+    const block2 = html.slice(from, to);
+    const titleMatch = /<h2\b[^>]*>[\s\S]*?<a\b([^>]*)>([\s\S]*?)<\/a>/i.exec(block2);
+    if (!titleMatch)
+      continue;
+    const url = resolveResultUrl(attrOf(titleMatch[1] ?? "", "href"), baseUrl);
+    if (!url)
+      continue;
+    const title = cleanText(titleMatch[2] ?? "");
+    let snippet = "";
+    const captionMatch = /<div\b[^>]*\bclass\s*=\s*"[^"]*\b(?:b_caption|b_lineclamp[0-9]*)\b[^"]*"[^>]*>[\s\S]*?<p\b[^>]*>([\s\S]*?)<\/p>/i.exec(block2);
+    if (captionMatch)
+      snippet = cleanText(captionMatch[1] ?? "");
+    else {
+      const pMatch = /<p\b[^>]*>([\s\S]*?)<\/p>/i.exec(block2);
+      if (pMatch)
+        snippet = cleanText(pMatch[1] ?? "");
+    }
+    results.push({ title: title || url, url, snippet });
+  }
+  return results;
+}
+function parseBaidu(html, baseUrl) {
+  const results = [];
+  const starts = [];
+  const startRe = /<div\b[^>]*\bclass\s*=\s*"[^"]*\b(?:result|c-container)\b[^"]*"[^>]*>/gi;
+  let match;
+  while ((match = startRe.exec(html)) !== null)
+    starts.push(match.index);
+  for (let i = 0; i < starts.length; i += 1) {
+    const from = starts[i];
+    const to = i + 1 < starts.length ? starts[i + 1] : Math.min(html.length, from + 8e3);
+    const block2 = html.slice(from, to);
+    const titleMatch = /<h3\b[^>]*>[\s\S]*?<a\b([^>]*)>([\s\S]*?)<\/a>/i.exec(block2);
+    if (!titleMatch)
+      continue;
+    const url = resolveResultUrl(attrOf(titleMatch[1] ?? "", "href"), baseUrl);
+    if (!url || url.includes("baidu.com/link?url=")) {
+      continue;
+    }
+    const title = cleanText(titleMatch[2] ?? "");
+    const snippetMatch = /<span\b[^>]*\bclass\s*=\s*"[^"]*\bcontent-right_[^"]*"[^>]*>([\s\S]*?)<\/span>/i.exec(block2) ?? /<div\b[^>]*\bclass\s*=\s*"[^"]*\bc-abstract\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i.exec(block2);
+    results.push({
+      title: title || url,
+      url,
+      snippet: snippetMatch ? cleanText(snippetMatch[1] ?? "") : ""
+    });
+  }
+  return results;
+}
+function parseDuckDuckGo(html, baseUrl) {
+  const results = [];
+  const anchorRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  let match;
+  while ((match = anchorRe.exec(html)) !== null) {
+    if (!/\bresult__a\b/.test(attrOf(match[1] ?? "", "class")))
+      continue;
+    const url = resolveResultUrl(attrOf(match[1] ?? "", "href"), baseUrl);
+    if (!url)
+      continue;
+    const title = cleanText(match[2] ?? "");
+    const tail = html.slice(anchorRe.lastIndex, anchorRe.lastIndex + 3e3);
+    const snippetMatch = /<(?:a|div|td|span)\b[^>]*\bclass\s*=\s*"[^"]*\bresult__snippet\b[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|td|span)>/i.exec(tail);
+    results.push({ title: title || url, url, snippet: snippetMatch ? cleanText(snippetMatch[1] ?? "") : "" });
+  }
+  return results;
+}
+function parseSearchResults(engine, html, baseUrl) {
+  const items = engine === "duckduckgo" ? parseDuckDuckGo(html, baseUrl) : engine === "baidu" ? parseBaidu(html, baseUrl) : parseBing(html, baseUrl);
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const item of items) {
+    if (seen.has(item.url))
+      continue;
+    seen.add(item.url);
+    out.push(item);
+  }
+  return out;
+}
+function formatSearchResults(results) {
+  return results.map((item, index) => {
+    const lines = [`${index + 1}. ${item.title || item.url}`, `   ${item.url}`];
+    if (item.snippet)
+      lines.push(`   ${item.snippet}`);
+    return lines.join("\n");
+  }).join("\n");
+}
+
 // packages/mobile-host/src/browseRoutes.ts
 async function handleBrowseRoutes(deps, res) {
   const {
@@ -21407,6 +21612,46 @@ async function handleBrowseRoutes(deps, res) {
     extractHtmlText: extractHtmlText2,
     sendJson: sendJson2
   } = deps;
+  if (pathname === "/api/browse/results") {
+    if (method !== "GET") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    const query = (url.searchParams.get("q") ?? "").trim();
+    if (!query) {
+      sendJson2(res, 400, { error: "\u7F3A\u5C11\u641C\u7D22\u8BCD" });
+      return true;
+    }
+    const preferred = getSearchEngine();
+    const chain = [preferred, ...["bing", "baidu", "duckduckgo"].filter((e) => e !== preferred)];
+    const failures = [];
+    for (const engine of chain) {
+      const target2 = searchUrlFor2(engine, query);
+      try {
+        const got = await safeFetch(target2, { timeoutMs: 15e3, maxChars: 4e5 }, { net: platform.net });
+        if (got.status < 200 || got.status >= 300) {
+          failures.push(`${engine}: HTTP ${got.status}`);
+          continue;
+        }
+        if (looksLikeBlockPage(got.text)) {
+          failures.push(`${engine}: \u53CD\u722C/\u9A8C\u8BC1\u9875`);
+          continue;
+        }
+        const kind = engine === "baidu" ? "baidu" : engine === "duckduckgo" || engine === "google" ? "duckduckgo" : "bing";
+        const items = parseSearchResults(kind, got.text, got.finalUrl || target2).slice(0, 20);
+        if (items.length === 0) {
+          failures.push(`${engine}: \u9875\u9762\u91CC\u6CA1\u6709\u89E3\u6790\u51FA\u7ED3\u679C\u5757`);
+          continue;
+        }
+        sendJson2(res, 200, { ok: true, query, engine, fellBack: engine !== preferred, items, failures });
+        return true;
+      } catch (err) {
+        failures.push(`${engine}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    sendJson2(res, 200, { ok: false, query, engine: preferred, fellBack: false, items: [], failures });
+    return true;
+  }
   if (pathname === "/api/browse/search") {
     if (method !== "GET") {
       sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
@@ -28415,150 +28660,6 @@ var TodoStore = class {
 // packages/mobile-host/src/tools.ts
 var import_node_fs26 = __toESM(require("node:fs"), 1);
 var import_node_path27 = __toESM(require("node:path"), 1);
-
-// packages/core/dist/searchResults.js
-function looksLikeBlockPage(html) {
-  const head = html.slice(0, 2e4).toLowerCase();
-  return head.includes("unusual traffic") || head.includes("captcha") || head.includes("are you a robot") || head.includes("\u4EBA\u673A\u9A8C\u8BC1") || head.includes("\u5F02\u5E38\u6D41\u91CF") || head.includes("\u5B89\u5168\u6821\u9A8C");
-}
-function decodeEntities2(text) {
-  return text.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, " ").replace(/&#x([0-9a-f]+);/gi, (_m, hex) => String.fromCodePoint(parseInt(hex, 16))).replace(/&#(\d+);/g, (_m, dec) => String.fromCodePoint(Number(dec)));
-}
-function cleanText(html) {
-  return decodeEntities2(html.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
-}
-function attrOf(attrs, name) {
-  const match = new RegExp(name + '\\s*=\\s*"([^"]*)"', "i").exec(attrs);
-  return match ? match[1] ?? "" : "";
-}
-function resolveResultUrl(href, baseUrl) {
-  if (!href)
-    return null;
-  let raw = href;
-  const bing = /[?&]u=a1([A-Za-z0-9_-]+)/.exec(raw);
-  if (bing) {
-    try {
-      const padded = bing[1].replace(/-/g, "+").replace(/_/g, "/");
-      const decoded = Buffer.from(padded, "base64").toString("utf8");
-      if (/^https?:\/\//i.test(decoded))
-        raw = decoded;
-    } catch {
-    }
-  }
-  const ddg = /[?&]uddg=([^&]+)/.exec(raw);
-  if (ddg) {
-    try {
-      const decoded = decodeURIComponent(ddg[1]);
-      if (/^https?:\/\//i.test(decoded))
-        raw = decoded;
-    } catch {
-    }
-  }
-  try {
-    const resolved = new URL(raw, baseUrl);
-    return resolved.protocol === "http:" || resolved.protocol === "https:" ? resolved.toString() : null;
-  } catch {
-    return null;
-  }
-}
-function parseBing(html, baseUrl) {
-  const results = [];
-  const starts = [];
-  const startRe = /<li\b[^>]*\bclass\s*=\s*"[^"]*\bb_algo\b[^"]*"[^>]*>/gi;
-  let match;
-  while ((match = startRe.exec(html)) !== null)
-    starts.push(match.index);
-  for (let i = 0; i < starts.length; i += 1) {
-    const from = starts[i];
-    const to = i + 1 < starts.length ? starts[i + 1] : Math.min(html.length, from + 8e3);
-    const block2 = html.slice(from, to);
-    const titleMatch = /<h2\b[^>]*>[\s\S]*?<a\b([^>]*)>([\s\S]*?)<\/a>/i.exec(block2);
-    if (!titleMatch)
-      continue;
-    const url = resolveResultUrl(attrOf(titleMatch[1] ?? "", "href"), baseUrl);
-    if (!url)
-      continue;
-    const title = cleanText(titleMatch[2] ?? "");
-    let snippet = "";
-    const captionMatch = /<div\b[^>]*\bclass\s*=\s*"[^"]*\b(?:b_caption|b_lineclamp[0-9]*)\b[^"]*"[^>]*>[\s\S]*?<p\b[^>]*>([\s\S]*?)<\/p>/i.exec(block2);
-    if (captionMatch)
-      snippet = cleanText(captionMatch[1] ?? "");
-    else {
-      const pMatch = /<p\b[^>]*>([\s\S]*?)<\/p>/i.exec(block2);
-      if (pMatch)
-        snippet = cleanText(pMatch[1] ?? "");
-    }
-    results.push({ title: title || url, url, snippet });
-  }
-  return results;
-}
-function parseBaidu(html, baseUrl) {
-  const results = [];
-  const starts = [];
-  const startRe = /<div\b[^>]*\bclass\s*=\s*"[^"]*\b(?:result|c-container)\b[^"]*"[^>]*>/gi;
-  let match;
-  while ((match = startRe.exec(html)) !== null)
-    starts.push(match.index);
-  for (let i = 0; i < starts.length; i += 1) {
-    const from = starts[i];
-    const to = i + 1 < starts.length ? starts[i + 1] : Math.min(html.length, from + 8e3);
-    const block2 = html.slice(from, to);
-    const titleMatch = /<h3\b[^>]*>[\s\S]*?<a\b([^>]*)>([\s\S]*?)<\/a>/i.exec(block2);
-    if (!titleMatch)
-      continue;
-    const url = resolveResultUrl(attrOf(titleMatch[1] ?? "", "href"), baseUrl);
-    if (!url || url.includes("baidu.com/link?url=")) {
-      continue;
-    }
-    const title = cleanText(titleMatch[2] ?? "");
-    const snippetMatch = /<span\b[^>]*\bclass\s*=\s*"[^"]*\bcontent-right_[^"]*"[^>]*>([\s\S]*?)<\/span>/i.exec(block2) ?? /<div\b[^>]*\bclass\s*=\s*"[^"]*\bc-abstract\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i.exec(block2);
-    results.push({
-      title: title || url,
-      url,
-      snippet: snippetMatch ? cleanText(snippetMatch[1] ?? "") : ""
-    });
-  }
-  return results;
-}
-function parseDuckDuckGo(html, baseUrl) {
-  const results = [];
-  const anchorRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
-  let match;
-  while ((match = anchorRe.exec(html)) !== null) {
-    if (!/\bresult__a\b/.test(attrOf(match[1] ?? "", "class")))
-      continue;
-    const url = resolveResultUrl(attrOf(match[1] ?? "", "href"), baseUrl);
-    if (!url)
-      continue;
-    const title = cleanText(match[2] ?? "");
-    const tail = html.slice(anchorRe.lastIndex, anchorRe.lastIndex + 3e3);
-    const snippetMatch = /<(?:a|div|td|span)\b[^>]*\bclass\s*=\s*"[^"]*\bresult__snippet\b[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|td|span)>/i.exec(tail);
-    results.push({ title: title || url, url, snippet: snippetMatch ? cleanText(snippetMatch[1] ?? "") : "" });
-  }
-  return results;
-}
-function parseSearchResults(engine, html, baseUrl) {
-  const items = engine === "duckduckgo" ? parseDuckDuckGo(html, baseUrl) : engine === "baidu" ? parseBaidu(html, baseUrl) : parseBing(html, baseUrl);
-  const seen = /* @__PURE__ */ new Set();
-  const out = [];
-  for (const item of items) {
-    if (seen.has(item.url))
-      continue;
-    seen.add(item.url);
-    out.push(item);
-  }
-  return out;
-}
-function formatSearchResults(results) {
-  return results.map((item, index) => {
-    const lines = [`${index + 1}. ${item.title || item.url}`, `   ${item.url}`];
-    if (item.snippet)
-      lines.push(`   ${item.snippet}`);
-    return lines.join("\n");
-  }).join("\n");
-}
-
-// packages/mobile-host/src/tools.ts
 var MAX_READ_BYTES = 512 * 1024;
 var MAX_LIST_ENTRIES = 500;
 var MAX_GREP_HITS = 200;

@@ -17,6 +17,8 @@ import type {
   BrowseResult,
   BrowseSearchEngine,
 } from "./browseProxy.js";
+import { looksLikeBlockPage, parseSearchResults } from "loopsoar-core/searchResults";
+import { safeFetch } from "loopsoar-core/websearch";
 
 export interface BrowseRouteDeps {
   pathname: string;
@@ -38,6 +40,59 @@ export async function handleBrowseRoutes(deps: BrowseRouteDeps, res: ServerRespo
     pathname, method, url, platform, getSearchEngine,
     browseFetch, searchUrlFor, browseHeaders, extractHtmlTitle, extractHtmlText, sendJson,
   } = deps;
+
+  /**
+   * 原生搜索结果（JSON）。**这是移动端浏览器可用性的关键**。
+   *
+   * 为什么不直接把搜索引擎结果页塞进 iframe：现代 SERP（Bing / 百度）重度依赖 JS 与
+   * 同源能力，在无 same-origin 的 sandbox iframe 里只会渲染成一个空白框加几个巨大图标
+   * （实测：Bing 首页在代理里只剩一个放大镜）。而 PC 用的是真 WebContentsView，没有这个限制。
+   *
+   * 所以移动端的搜索走「宿主解析 → 原生列表渲染 → 点条目再用 iframe 打开具体页面」：
+   * 结果稳定可读，且点击前不会加载任何第三方脚本。
+   */
+  if (pathname === "/api/browse/results") {
+    if (method !== "GET") {
+      sendJson(res, 405, { error: "方法不允许" });
+      return true;
+    }
+    const query = (url.searchParams.get("q") ?? "").trim();
+    if (!query) {
+      sendJson(res, 400, { error: "缺少搜索词" });
+      return true;
+    }
+    // 与 web_search 工具同一套引擎链与解析器（core/searchResults），失败原因逐条回传
+    const preferred = getSearchEngine();
+    const chain: BrowseSearchEngine[] = [preferred, ...(["bing", "baidu", "duckduckgo"] as const).filter((e) => e !== preferred)];
+    const failures: string[] = [];
+    for (const engine of chain) {
+      const target = searchUrlFor(engine, query);
+      try {
+        const got = await safeFetch(target, { timeoutMs: 15_000, maxChars: 400_000 }, { net: platform.net as never });
+        if (got.status < 200 || got.status >= 300) {
+          failures.push(`${engine}: HTTP ${got.status}`);
+          continue;
+        }
+        if (looksLikeBlockPage(got.text)) {
+          failures.push(`${engine}: 反爬/验证页`);
+          continue;
+        }
+        // parseSearchResults 只认 bing / baidu / duckduckgo；google 走 DDG 兼容解析（与 PC 一致）
+        const kind = engine === "baidu" ? "baidu" : engine === "duckduckgo" || engine === "google" ? "duckduckgo" : "bing";
+        const items = parseSearchResults(kind, got.text, got.finalUrl || target).slice(0, 20);
+        if (items.length === 0) {
+          failures.push(`${engine}: 页面里没有解析出结果块`);
+          continue;
+        }
+        sendJson(res, 200, { ok: true, query, engine, fellBack: engine !== preferred, items, failures });
+        return true;
+      } catch (err) {
+        failures.push(`${engine}: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    sendJson(res, 200, { ok: false, query, engine: preferred, fellBack: false, items: [], failures });
+    return true;
+  }
 
   if (pathname === "/api/browse/search") {
     if (method !== "GET") {

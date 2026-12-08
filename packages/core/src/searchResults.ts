@@ -31,16 +31,40 @@ export function looksLikeBlockPage(html: string): boolean {
   );
 }
 
+/**
+ * 命名实体表（只收搜索结果里真实会出现的那些）。
+ *
+ * 为什么必须收全：Bing 的标题/摘要里 `&ensp;`、`&mdash;`、`&hellip;` 极其常见，
+ * 漏一个用户就看到裸的 `&ensp;` 夹在标题中间（截图里就是这样）。
+ * 完整的 HTML 实体表有 2000+ 条；这里覆盖排版类 + 标点类即可，其余走数字实体回落。
+ */
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&", lt: "<", gt: ">", quot: '"', apos: "'",
+  nbsp: " ", ensp: " ", emsp: " ", thinsp: " ", zwnj: "", zwj: "",
+  mdash: "—", ndash: "–", minus: "−", hellip: "…", middot: "·", bull: "•",
+  lsquo: "‘", rsquo: "’", ldquo: "“", rdquo: "”", laquo: "«", raquo: "»",
+  copy: "©", reg: "®", trade: "™", deg: "°", plusmn: "±", times: "×", divide: "÷",
+  frac12: "½", frac14: "¼", frac34: "¾", sup2: "²", sup3: "³",
+  rarr: "→", larr: "←", uarr: "↑", darr: "↓", harr: "↔",
+  le: "≤", ge: "≥", ne: "≠", asymp: "≈", infin: "∞", micro: "µ",
+  euro: "€", pound: "£", yen: "¥", cent: "¢", sect: "§", para: "¶",
+};
+
 function decodeEntities(text: string): string {
   return text
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&#x([0-9a-f]+);/gi, (_m, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_m, dec: string) => String.fromCodePoint(Number(dec)));
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex: string) => safeCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_m, dec: string) => safeCodePoint(Number(dec)))
+    .replace(/&([a-z][a-z0-9]{1,9});/gi, (match, name: string) => NAMED_ENTITIES[name.toLowerCase()] ?? match);
+}
+
+/** 非法码点（0 / 越界 / 代理区）会让 String.fromCodePoint 抛异常，退化成原文。 */
+function safeCodePoint(code: number): string {
+  if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return "";
+  try {
+    return String.fromCodePoint(code);
+  } catch {
+    return "";
+  }
 }
 
 function cleanText(html: string): string {

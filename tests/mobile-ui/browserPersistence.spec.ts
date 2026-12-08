@@ -18,10 +18,13 @@ describe("浏览器数据持久化接入", () => {
     expect(page).not.toMatch(/const \[bookmarks, setBookmarks\] = useState<BrowserHistoryEntry\[\]>/);
   });
 
-  it("起始页有主页卡片 / 收藏夹磁贴 / 最近访问", () => {
-    expect(page).toContain("browser-start-home");
+  it("起始页有快捷方式网格 / 收藏夹 / 最近访问", () => {
+    // 起始页现在是「品牌 + 快捷方式网格 + 收藏夹 + 最近访问」（对齐 PC 的新标签页）。
+    // 主页卡片被快捷方式取代：常用站点比"打开主页"更符合手机上的点击习惯。
+    expect(page).toContain("browser-start-brand");
     expect(page).toContain("browser-tile");
     expect(page).toContain("最近访问");
+    expect(page).toContain("收藏夹");
   });
 
   it("三个面板都可打开且可清空", () => {

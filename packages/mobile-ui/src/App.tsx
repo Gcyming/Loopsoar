@@ -145,8 +145,9 @@ export function App() {
   const [addingWorkspace, setAddingWorkspace] = useState(false);
   const [activeWorkspace, setActiveWorkspace] = useState<string>(readStored(WORKSPACE_KEY) ?? "default");
   const [engine, setEngine] = useState<ComposerEngine>("agent");
+  // 默认"传统"工具条：胶囊态省下的 44px 不值得让用户找不到后退键（见 BrowserToolbar 注释）。
   const [browserMode, setBrowserMode] = useState<"normal" | "capsule">(
-    (readStored(BROWSER_MODE_KEY) as "normal" | "capsule" | null) ?? "capsule",
+    (readStored(BROWSER_MODE_KEY) as "normal" | "capsule" | null) ?? "normal",
   );
   const [browserUrl, setBrowserUrl] = useState<string | null>(readStored(BROWSER_URL_KEY));
   const [effort, setEffort] = useState<string>(readStored(EFFORT_KEY) ?? "");

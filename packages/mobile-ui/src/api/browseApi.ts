@@ -22,8 +22,35 @@ export interface BrowseText {
   text: string;
 }
 
+/** 一条搜索结果（宿主解析后的结构化数据，不是 HTML）。 */
+export interface BrowseResultItem {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+export interface BrowseResults {
+  ok: boolean;
+  query: string;
+  /** 实际产出结果的引擎。 */
+  engine: string;
+  /** 首选引擎没取到，已回退。 */
+  fellBack: boolean;
+  items: BrowseResultItem[];
+  /** 每个引擎的失败原因（排查用，也直接显示给用户）。 */
+  failures: string[];
+}
+
 export interface BrowseApi {
   fetchPage: (url: string) => Promise<BrowsePage>;
+  /**
+   * 原生搜索结果。
+   *
+   * 为什么不把搜索引擎结果页塞进 iframe：Bing/百度的 SERP 重度依赖 JS 与同源能力，
+   * 在无 same-origin 的 sandbox iframe 里渲染出来是空白加巨大图标（实测）。
+   * 宿主解析成 JSON，前端用原生列表渲染，稳定可读且不加载第三方脚本。
+   */
+  results: (query: string) => Promise<BrowseResults>;
   /** 搜索：返回落地页地址（宿主 302 到对应引擎，前端只需知道最终地址）。 */
   searchUrl: (query: string) => Promise<string>;
   /** 抽正文：iframe 是 sandbox 无 same-origin 的，读不到 contentDocument，只能问宿主。 */
@@ -59,6 +86,29 @@ export function createBrowseApi(http: HostHttp): BrowseApi {
       const url = rawUrl.trim();
       const html = await http.getText("/api/browse?url=" + encodeURIComponent(url));
       return { url, title: titleOf(html, hostOf(url)), html };
+    },
+    async results(query: string) {
+      const data = await http.getJson<Record<string, unknown>>("/api/browse/results?q=" + encodeURIComponent(query));
+      const items = Array.isArray(data.items) ? data.items : [];
+      return {
+        ok: data.ok === true,
+        query: typeof data.query === "string" ? data.query : query,
+        engine: typeof data.engine === "string" ? data.engine : "bing",
+        fellBack: data.fellBack === true,
+        failures: Array.isArray(data.failures) ? data.failures.filter((x): x is string => typeof x === "string") : [],
+        items: items
+          .map((raw) => {
+            const record = raw as Record<string, unknown> | null;
+            const url = typeof record?.url === "string" ? record.url : "";
+            if (!url) return null;
+            return {
+              url,
+              title: typeof record?.title === "string" && record.title ? record.title : url,
+              snippet: typeof record?.snippet === "string" ? record.snippet : "",
+            };
+          })
+          .filter((item): item is { url: string; title: string; snippet: string } => item !== null),
+      };
     },
     async searchUrl(query: string) {
       // 搜索落地页地址由宿主计算（json=1）：不同引擎规则不同，前端不该复制一份。
