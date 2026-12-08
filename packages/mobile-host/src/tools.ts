@@ -19,6 +19,11 @@ import { z } from "zod";
 import type { ToolRegistry, ToolResult } from "loopsoar-core/tools/registry";
 import { sensitivePathReason } from "loopsoar-core/tools/classifier";
 import { safeFetch } from "loopsoar-core/websearch";
+import {
+  formatSearchResults,
+  looksLikeBlockPage,
+  parseSearchResults,
+} from "loopsoar-core/searchResults";
 import type { TodoStore } from "./todos.js";
 import type { HostMemory } from "./memory.js";
 import type { SkillHost } from "./skills.js";
@@ -65,7 +70,7 @@ export interface ToolPackDeps {
   skills: SkillHost;
   todos: TodoStore;
   ask: AskBus;
-  searchEngine: () => "bing" | "duckduckgo";
+  searchEngine: () => "bing" | "baidu" | "duckduckgo";
   platform: { net: unknown };
 }
 
@@ -246,18 +251,58 @@ export function registerMobileTools(deps: ToolPackDeps): void {
       const params = (ctx.params ?? {}) as { query?: string; maxResults?: number };
       const query = String(params.query ?? "").trim();
       if (!query) return { ok: false, content: "[错误] 缺少 query" };
-      const engine = deps.searchEngine();
-      const url = engine === "duckduckgo"
-        ? `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`
-        : `https://www.bing.com/search?q=${encodeURIComponent(query)}`;
+      /**
+       * 引擎链：用户选的在前，其它作为兜底。
+       *
+       * 排查报告的核心结论之一是「没有任何可用备份」——Bing 一旦返回降级页就没救。
+       * 而三个引擎失败的原因各不相同（Bing 结构波动、百度是 JS 渲染、DDG 可能被 DNS 污染），
+       * 所以一个失败时换另一个往往就成。顺序尊重用户选择，只把兜底放后面。
+       */
+      const preferred: "bing" | "baidu" | "duckduckgo" = deps.searchEngine();
+      const chain = [preferred, ...(["bing", "baidu", "duckduckgo"] as const).filter((e) => e !== preferred)];
+      const urlOf = (engine: "bing" | "baidu" | "duckduckgo", q: string): string =>
+        engine === "duckduckgo"
+          ? `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`
+          : engine === "baidu"
+            ? `https://www.baidu.com/s?wd=${encodeURIComponent(q)}`
+            : `https://www.bing.com/search?q=${encodeURIComponent(q)}`;
+      const maxResults = params.maxResults ?? 5;
       try {
-        const response = await safeFetch(url, { timeoutMs: 15_000, maxChars: 200_000 }, deps.platform as { net: never });
-        if (response.status < 200 || response.status >= 300) {
-          return { ok: false, content: `[错误] 搜索失败：HTTP ${response.status}` };
+        // 依次尝试引擎链；每个引擎最多 2 次（Bing 的结构波动是概率性的，重试常能出结果）
+        const failures: string[] = [];
+        for (const engine of chain) {
+          const url = urlOf(engine, query);
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            const response = await safeFetch(url, { timeoutMs: 15_000, maxChars: 400_000 }, deps.platform as { net: never });
+            if (response.status < 200 || response.status >= 300) {
+              failures.push(`${engine}: HTTP ${response.status}`);
+              continue;
+            }
+            if (response.text.trim().length === 0) {
+              failures.push(`${engine}: 响应体为空`);
+              continue;
+            }
+            if (looksLikeBlockPage(response.text)) {
+              failures.push(`${engine}: 反爬/验证页`);
+              break;
+            }
+            const results = parseSearchResults(engine, response.text, response.finalUrl || url).slice(0, maxResults);
+            if (results.length === 0) {
+              failures.push(`${engine}: 页面里没有解析出结果块`);
+              continue;
+            }
+            // 回退时明确告知：模型据此知道结果来自哪个引擎，用户也能看出首选引擎当前不可用
+            const note = engine === preferred ? "" : `\n（引擎 ${preferred} 未取到结果，已回退到 ${engine}）`;
+            return { ok: true, content: formatSearchResults(results) + note };
+          }
         }
-        const results = engine === "duckduckgo" ? parseDdg(response.text) : parseBing(response.text);
-        if (results.length === 0) return { ok: true, content: `没有找到与「${query}」相关的结果（可能是反爬页）` };
-        return { ok: true, content: results.slice(0, params.maxResults ?? 5).join("\n") };
+        return {
+          ok: false,
+          content:
+            `[搜索未取到结果] 已尝试 ${chain.join(" / ")}：` +
+            failures.slice(-4).join("；") +
+            "。建议：换更短的关键词，或直接用 web_fetch 打开已知网址。",
+        };
       } catch (err) {
         return { ok: false, content: "[错误] " + (err instanceof Error ? err.message : String(err)) };
       }

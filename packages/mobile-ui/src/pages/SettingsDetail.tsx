@@ -40,8 +40,16 @@ const PERMISSION_LABELS: Record<PermissionKey, string> = {
   network: "网络访问",
 };
 
-const SEARCH_OPTIONS: SegmentedOption<"bing" | "duckduckgo">[] = [
+/**
+ * 搜索引擎选项必须与宿主**真正实现**的一致。
+ *
+ * 之前面板里有 Google，但宿主把它静默改写成 Bing——用户选了一个、实际跑另一个。
+ * Google 在本机 DNS 环境下不可达（被解析到无关 IP），所以这里不提供：
+ * 摆一个选了就坏掉的选项，比不提供更糟。
+ */
+const SEARCH_OPTIONS: SegmentedOption<"bing" | "baidu" | "duckduckgo">[] = [
   { value: "bing", label: "Bing" },
+  { value: "baidu", label: "百度" },
   { value: "duckduckgo", label: "DuckDuckGo" },
 ];
 
@@ -196,6 +204,11 @@ export function SettingsDetail(props: SettingsDetailProps) {
               onChange={(value) => settings.update({ searchEngine: value })}
             />
           </label>
+          <div className="settings-muted">
+            这里选的是**首选**引擎。首选取不到结果时会自动回退到另外两个（结果末尾会标注实际引擎）——
+            Bing 的结果页结构本身不稳定，百度结果页依赖 JS 渲染，能解析出的条目通常少于 Bing，
+            所以默认推荐 Bing。
+          </div>
         </section>
 
         <section className="settings-section">

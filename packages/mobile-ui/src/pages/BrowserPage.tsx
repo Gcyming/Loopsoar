@@ -4,10 +4,12 @@
  * 两种形态（对齐用户给的手机端参考）：
  *   normal  —— 顶部是完整工具条：返回 / 地址栏 / 刷新 / 更多。传统浏览器的样子。
  *   capsule —— 地址收成一颗胶囊贴在顶部，页面占满；点胶囊展开成完整面板。
- *              手机上这能多出整整一行可视高度，长时间阅读更舒服。
  *
- * 渲染走宿主同源代理（/api/browse），iframe 用 srcDoc 喂改写过的 HTML：
+ * 渲染走宿主同源代理（/api/browse），iframe 用宿主地址而不是 srcDoc：
  * 直接 src="https://…" 会被 X-Frame-Options / CSP frame-ancestors 拒掉，这是服务端策略。
+ *
+ * **数据（收藏/历史/下载/主页）都在宿主**（browserStore.ts → browser.json）：
+ * 之前它们是页面里的 useState，"收藏夹"其实只是"本次会话点过的页面"，刷新一次就没了。
  *
  * 与 Agent 的关系：完全独立的上下文（各自历史、各自状态），只有"就此页问 AI"
  * 把正文交出去一次——这是刻意的，双向自动同步会让两边都变得不可预测。
@@ -16,16 +18,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BrowserToolbar } from "../components/BrowserToolbar.js";
 import { Icon } from "../icons/index.js";
 import type { BrowseApi, BrowsePage } from "../api/browseApi.js";
+import type { BookmarkItem, BrowserDataApi, BrowserState, DownloadItem, HistoryItem } from "../api/browserDataApi.js";
 
 export type BrowserMode = "normal" | "capsule";
 
-export interface BrowserHistoryEntry {
-  url: string;
-  title: string;
-}
+/** 面板：收藏夹 / 历史 / 下载。手机会话里用覆盖层而不是新窗口。 */
+export type BrowserPanel = "none" | "bookmarks" | "history" | "downloads";
 
 export interface BrowserPageProps {
   api: BrowseApi;
+  /** 收藏/历史/下载/主页的持久化接口（宿主侧 JSON）。 */
+  data: BrowserDataApi;
   initialUrl?: string | null;
   mode: BrowserMode;
   onModeChange: (mode: BrowserMode) => void;
@@ -46,8 +49,6 @@ export interface BrowserPageProps {
   onOpenBrowserSettings: () => void;
 }
 
-const HISTORY_LIMIT = 50;
-
 /** 看起来像网址就补协议，否则当搜索词。 */
 export function normalizeAddress(input: string): { kind: "url"; url: string } | { kind: "search"; query: string } {
   const raw = input.trim();
@@ -60,8 +61,33 @@ export function normalizeAddress(input: string): { kind: "url"; url: string } | 
   return { kind: "search", query: raw };
 }
 
+/** 从 URL 取一个可读的短名（收藏夹和历史里的兜底标题）。 */
+function shortHost(url: string): string {
+  try {
+    return new URL(url).host.replace(/^www\./, "");
+  } catch {
+    return url;
+  }
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "—";
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(0) + " KB";
+  return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+}
+
+function formatWhen(at: number): string {
+  if (!at) return "";
+  const date = new Date(at);
+  const now = new Date();
+  const sameDay = date.toDateString() === now.toDateString();
+  const hhmm = String(date.getHours()).padStart(2, "0") + ":" + String(date.getMinutes()).padStart(2, "0");
+  return sameDay ? hhmm : date.getMonth() + 1 + "月" + date.getDate() + "日 " + hhmm;
+}
+
 export function BrowserPage(props: BrowserPageProps) {
-  const { api, initialUrl, mode, onModeChange, onUrlChange, frameSrc, onAskAboutPage, onOpenBrowserSettings } = props;
+  const { api, data, initialUrl, mode, onModeChange, onUrlChange, frameSrc, onAskAboutPage, onOpenBrowserSettings } = props;
   const [address, setAddress] = useState(initialUrl ?? "");
   const [draft, setDraft] = useState(initialUrl ?? "");
   const [page, setPage] = useState<BrowsePage | null>(null);
@@ -69,19 +95,30 @@ export function BrowserPage(props: BrowserPageProps) {
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [showMore, setShowMore] = useState(false);
-  const [history, setHistory] = useState<BrowserHistoryEntry[]>([]);
-  const [bookmarks, setBookmarks] = useState<BrowserHistoryEntry[]>([]);
+  const [panel, setPanel] = useState<BrowserPanel>("none");
+  const [browserData, setBrowserData] = useState<BrowserState>({
+    home: "https://www.bing.com",
+    bookmarks: [],
+    history: [],
+    downloads: [],
+  });
   const requestSeq = useRef(0);
 
-  const pushHistory = useCallback((entry: BrowserHistoryEntry) => {
-    setHistory((prev) => {
-      const dedup = prev.filter((item) => item.url !== entry.url);
-      return [entry, ...dedup].slice(0, HISTORY_LIMIT);
-    });
-  }, []);
+  const reloadData = useCallback(async () => {
+    try {
+      setBrowserData(await data.state());
+    } catch {
+      // 宿主没起来时不该让浏览器页崩掉：用空数据继续
+    }
+  }, [data]);
+
+  useEffect(() => {
+    void reloadData();
+  }, [reloadData]);
 
   const load = useCallback(
     async (input: string) => {
+      setPanel("none");
       const target = normalizeAddress(input);
       if (target.kind === "search") {
         if (!target.query) return;
@@ -94,7 +131,7 @@ export function BrowserPage(props: BrowserPageProps) {
           onUrlChange?.(landing);
           const next = await api.fetchPage(landing);
           setPage(next);
-          pushHistory({ url: next.url, title: next.title });
+          void data.visit(next.url, next.title).then(reloadData);
         } catch (err) {
           setError(err instanceof Error ? err.message : "打开失败");
           setPage(null);
@@ -113,7 +150,7 @@ export function BrowserPage(props: BrowserPageProps) {
         // 只接受最后一次请求的结果：地址栏连点两下时，慢的那次不该覆盖快的
         if (seq !== requestSeq.current) return;
         setPage(next);
-        pushHistory({ url: next.url, title: next.title });
+        void data.visit(next.url, next.title).then(reloadData);
       } catch (err) {
         if (seq !== requestSeq.current) return;
         setError(err instanceof Error ? err.message : "无法打开该页面");
@@ -122,7 +159,7 @@ export function BrowserPage(props: BrowserPageProps) {
         if (seq === requestSeq.current) setLoading(false);
       }
     },
-    [api, onUrlChange, pushHistory],
+    [api, data, onUrlChange, reloadData],
   );
 
   useEffect(() => {
@@ -131,8 +168,31 @@ export function BrowserPage(props: BrowserPageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 正文必须由宿主抽：iframe 是 sandbox 且没有 allow-same-origin（防止网页读到本地 token），
-  // 所以 contentDocument 一律为 null / 抛错——前端"读一下 iframe"这条路被安全设计堵死了。
+  const currentEntry = useMemo(
+    () => (page ? { url: page.url, title: page.title } : address ? { url: address, title: address } : null),
+    [page, address],
+  );
+
+  const currentBookmark = currentEntry
+    ? browserData.bookmarks.find((item) => item.url === currentEntry.url) ?? null
+    : null;
+
+  /**
+   * 收藏是**开关**：已收藏就删除。
+   * 之前只在内存里增删，重启即丢——用户以为"收藏功能坏了"。
+   */
+  const toggleBookmark = async () => {
+    if (!currentEntry) return;
+    try {
+      const bookmarks = currentBookmark
+        ? await data.removeBookmark(currentBookmark.id)
+        : await data.bookmark(currentEntry.url, page?.title ?? shortHost(currentEntry.url));
+      setBrowserData((prev) => ({ ...prev, bookmarks }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "收藏失败");
+    }
+  };
+
   const [asking, setAsking] = useState(false);
   const ask = async () => {
     if (!currentEntry || asking) return;
@@ -146,22 +206,6 @@ export function BrowserPage(props: BrowserPageProps) {
     } finally {
       setAsking(false);
     }
-  };
-
-  const currentEntry = useMemo(
-    () => (page ? { url: page.url, title: page.title } : address ? { url: address, title: address } : null),
-    [page, address],
-  );
-
-  const isBookmarked = currentEntry ? bookmarks.some((item) => item.url === currentEntry.url) : false;
-
-  const toggleBookmark = () => {
-    if (!currentEntry) return;
-    setBookmarks((prev) =>
-      prev.some((item) => item.url === currentEntry.url)
-        ? prev.filter((item) => item.url !== currentEntry.url)
-        : [currentEntry, ...prev],
-    );
   };
 
   const doShare = async () => {
@@ -183,9 +227,33 @@ export function BrowserPage(props: BrowserPageProps) {
     }
   };
 
-  const openAsk = () => {
-    void ask();
+  /** 回到起始页（不改变已保存的主页设置）。 */
+  const goHome = () => {
+    setPanel("none");
+    setAddress(browserData.home);
+    setDraft(browserData.home);
+    setPage(null);
+    onUrlChange?.(null);
   };
+
+  const openPanel = (next: BrowserPanel) => {
+    setPanel(next);
+    setShowMore(false);
+    setExpanded(false);
+  };
+
+  const renderRow = (item: { id: string; url: string; title: string }, extra: string, onRemove: () => void, open: () => void) => (
+    <li key={item.id} className="browser-row">
+      <button type="button" className="browser-row-main" onClick={open}>
+        <span className="browser-row-title">{item.title || shortHost(item.url)}</span>
+        <span className="browser-row-url">{shortHost(item.url)}</span>
+      </button>
+      <span className="browser-row-extra">{extra}</span>
+      <button type="button" className="browser-row-del" onClick={onRemove} aria-label="删除">
+        <Icon name="trash" size={13} />
+      </button>
+    </li>
+  );
 
   return (
     <div className={`browser-page browser-page-${mode}`}>
@@ -204,12 +272,7 @@ export function BrowserPage(props: BrowserPageProps) {
           void load(draft);
         }}
         onReload={() => void load(address)}
-        onHome={() => {
-          setAddress("");
-          setDraft("");
-          setPage(null);
-          onUrlChange?.(null);
-        }}
+        onHome={goHome}
         onModeChange={onModeChange}
         moreOpen={showMore}
         onToggleMore={() => setShowMore((prev) => !prev)}
@@ -218,23 +281,27 @@ export function BrowserPage(props: BrowserPageProps) {
           {
             key: "bookmark",
             icon: "bookmark",
-            label: isBookmarked ? "取消收藏" : "收藏",
-            onSelect: toggleBookmark,
+            label: currentBookmark ? "取消收藏" : "收藏",
+            onSelect: () => void toggleBookmark(),
           },
+          { key: "bookmarks", icon: "bookmark", label: "收藏夹", onSelect: () => openPanel("bookmarks") },
+          { key: "history", icon: "history", label: "历史记录", onSelect: () => openPanel("history") },
+          { key: "downloads", icon: "download", label: "下载记录", onSelect: () => openPanel("downloads") },
           { key: "share", icon: "share", label: "分享", onSelect: () => void doShare() },
+          { key: "ask", icon: "agent", label: "就此页问 AI", onSelect: () => void ask() },
           {
-            key: "newtab",
-            icon: "plus",
-            label: "新建页",
+            key: "home",
+            icon: "globe",
+            label: "设为主页",
             onSelect: () => {
-              setAddress("");
-              setDraft("");
-              setPage(null);
               setShowMore(false);
-              onUrlChange?.(null);
+              if (!currentEntry) return;
+              // 主页只接受 http(s)：宿主侧也会再校验一次（browserStore.setHome）
+              void data.setHome(currentEntry.url).then(() =>
+                setBrowserData((prev) => ({ ...prev, home: currentEntry.url })),
+              );
             },
           },
-          { key: "ask", icon: "agent", label: "就此页问 AI", onSelect: openAsk },
           { key: "settings", icon: "settings", label: "浏览器设置", onSelect: () => { setShowMore(false); onOpenBrowserSettings(); } },
         ]}
       />
@@ -253,26 +320,163 @@ export function BrowserPage(props: BrowserPageProps) {
             <button type="button" onClick={() => void load(address)}>重试</button>
           </div>
         ) : null}
-        {!page && !loading && !error ? (
-          <div className="browser-empty">
-            <Icon name="globe" size={38} className="browser-empty-icon" />
-            <div className="browser-empty-title">浏览器</div>
-            <div className="browser-empty-sub">输入网址，或直接说想搜什么</div>
-            {history.length > 0 ? (
-              <ul className="browser-history">
-                {history.slice(0, 8).map((item) => (
-                  <li key={item.url}>
-                    <button type="button" onClick={() => void load(item.url)}>
-                      <Icon name="history" size={13} />
-                      <span>{item.title}</span>
+
+        {/*
+          起始页：主页 + 收藏夹 + 最近访问 + 下载。
+          这是"新标签页"的位置——之前这里是空白加一句提示，等于把浏览器最有用的一屏浪费掉了。
+        */}
+        {!page && !loading && !error && panel === "none" ? (
+          <div className="browser-start">
+            <div className="browser-start-card">
+              <div className="browser-start-home">
+                <Icon name="globe" size={15} />
+                <span className="browser-start-home-url">{shortHost(browserData.home)}</span>
+                <button type="button" className="browser-start-go" onClick={() => void load(browserData.home)}>
+                  打开主页
+                </button>
+              </div>
+              <div className="browser-start-sub">在顶部输入网址，或直接说想搜什么</div>
+            </div>
+
+            {browserData.bookmarks.length > 0 ? (
+              <section className="browser-start-section">
+                <div className="browser-start-head">
+                  <span>收藏夹</span>
+                  <button type="button" onClick={() => openPanel("bookmarks")}>全部 {browserData.bookmarks.length}</button>
+                </div>
+                <div className="browser-tiles">
+                  {browserData.bookmarks.slice(0, 8).map((item) => (
+                    <button key={item.id} type="button" className="browser-tile" onClick={() => void load(item.url)}>
+                      <span className="browser-tile-name">{item.title || shortHost(item.url)}</span>
+                      <span className="browser-tile-host">{shortHost(item.url)}</span>
                     </button>
-                  </li>
-                ))}
-              </ul>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+
+            {browserData.history.length > 0 ? (
+              <section className="browser-start-section">
+                <div className="browser-start-head">
+                  <span>最近访问</span>
+                  <button type="button" onClick={() => openPanel("history")}>全部 {browserData.history.length}</button>
+                </div>
+                <ul className="browser-rows">
+                  {browserData.history.slice(0, 6).map((item) => (
+                    <li key={item.id} className="browser-row">
+                      <button type="button" className="browser-row-main" onClick={() => void load(item.url)}>
+                        <span className="browser-row-title">{item.title || shortHost(item.url)}</span>
+                        <span className="browser-row-url">{shortHost(item.url)}</span>
+                      </button>
+                      <span className="browser-row-extra">{formatWhen(item.visitedAt)}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
             ) : null}
           </div>
         ) : null}
-        {page && !error ? (
+
+        {/* 收藏夹面板 */}
+        {panel === "bookmarks" ? (
+          <div className="browser-panel">
+            <div className="browser-panel-head">
+              <button type="button" className="browser-panel-back" onClick={() => setPanel("none")} aria-label="返回">
+                <Icon name="back" size={16} />
+              </button>
+              <span className="browser-panel-title">收藏夹</span>
+              <span className="browser-panel-count">{browserData.bookmarks.length} 条</span>
+            </div>
+            {browserData.bookmarks.length === 0 ? (
+              <div className="browser-panel-empty">还没有收藏。打开网页后点「更多 → 收藏」。</div>
+            ) : (
+              <ul className="browser-rows">
+                {browserData.bookmarks.map((item: BookmarkItem) =>
+                  renderRow(item, formatWhen(item.createdAt), () => {
+                    void data.removeBookmark(item.id).then((bookmarks) => setBrowserData((prev) => ({ ...prev, bookmarks })));
+                  }, () => void load(item.url)),
+                )}
+              </ul>
+            )}
+          </div>
+        ) : null}
+
+        {/* 历史面板 */}
+        {panel === "history" ? (
+          <div className="browser-panel">
+            <div className="browser-panel-head">
+              <button type="button" className="browser-panel-back" onClick={() => setPanel("none")} aria-label="返回">
+                <Icon name="back" size={16} />
+              </button>
+              <span className="browser-panel-title">历史记录</span>
+              <button
+                type="button"
+                className="browser-panel-clear"
+                onClick={async () => {
+                  await data.clearHistory();
+                  setBrowserData((prev) => ({ ...prev, history: [] }));
+                }}
+              >
+                清除
+              </button>
+            </div>
+            {browserData.history.length === 0 ? (
+              <div className="browser-panel-empty">还没有浏览记录。</div>
+            ) : (
+              <ul className="browser-rows">
+                {browserData.history.map((item: HistoryItem) =>
+                  renderRow(item, formatWhen(item.visitedAt), () => {
+                    void data.removeHistory(item.id).then((history) => setBrowserData((prev) => ({ ...prev, history })));
+                  }, () => void load(item.url)),
+                )}
+              </ul>
+            )}
+          </div>
+        ) : null}
+
+        {/* 下载记录面板 */}
+        {panel === "downloads" ? (
+          <div className="browser-panel">
+            <div className="browser-panel-head">
+              <button type="button" className="browser-panel-back" onClick={() => setPanel("none")} aria-label="返回">
+                <Icon name="back" size={16} />
+              </button>
+              <span className="browser-panel-title">下载记录</span>
+              <button
+                type="button"
+                className="browser-panel-clear"
+                onClick={async () => {
+                  await data.clearDownloads();
+                  setBrowserData((prev) => ({ ...prev, downloads: [] }));
+                }}
+              >
+                清除
+              </button>
+            </div>
+            {browserData.downloads.length === 0 ? (
+              <div className="browser-panel-empty">
+                还没有下载。手机上通过浏览器下载文件需要宿主代理写盘，这一步尚未开放——
+                这里显示的是 Agent 侧产出的下载记录。
+              </div>
+            ) : (
+              <ul className="browser-rows">
+                {browserData.downloads.map((item: DownloadItem) => (
+                  <li key={item.id} className="browser-row">
+                    <span className="browser-row-main browser-row-static">
+                      <span className="browser-row-title">{item.name || shortHost(item.url)}</span>
+                      <span className="browser-row-url">
+                        {formatBytes(item.bytes)} · {item.status === "failed" ? "失败" : "完成"}
+                      </span>
+                    </span>
+                    <span className="browser-row-extra">{formatWhen(item.at)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null}
+
+        {page && !error && panel === "none" ? (
           <iframe
             className="browser-frame"
             title={page.title || "网页"}
@@ -284,7 +488,6 @@ export function BrowserPage(props: BrowserPageProps) {
           />
         ) : null}
       </div>
-
     </div>
   );
 }

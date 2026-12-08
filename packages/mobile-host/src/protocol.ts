@@ -146,7 +146,7 @@ export interface PublicSettings {
   contextWindow: number | null;
   maxOutputTokens: number | null;
   compressRatio: number | null;
-  searchEngine: "bing" | "duckduckgo";
+  searchEngine: "bing" | "baidu" | "duckduckgo";
   soulEnabled: boolean;
 }
 
@@ -158,7 +158,7 @@ export interface SettingsPatch {
   contextWindow?: number | null;
   maxOutputTokens?: number | null;
   compressRatio?: number | null;
-  searchEngine?: "bing" | "duckduckgo";
+  searchEngine?: "bing" | "baidu" | "duckduckgo";
   soulEnabled?: boolean;
 }
 

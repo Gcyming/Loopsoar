@@ -111,10 +111,9 @@ export function AppShell(props: AppShellProps) {
           {pageLabel ? (
             <span className="app-topbar-page">{pageLabel}</span>
           ) : (
-            <>
-              <span className={`app-conn-dot ${connected ? "app-conn-dot-on" : ""}`} />
-              <span className="app-topbar-name">{isBrowser ? "浏览器" : title}</span>
-            </>
+            // 标题旁不再放状态点：对话页状态条里已有"工作中"的呼吸灯，
+            // 两处同时闪会让人分不清哪个才是真实状态（用户明确要求删掉这颗）。
+            <span className="app-topbar-name">{isBrowser ? "浏览器" : title}</span>
           )}
         </div>
 

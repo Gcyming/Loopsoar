@@ -62,6 +62,9 @@ import { handleContentRoutes } from "./contentRoutes.js";
 import { handleSessionOpsRoutes } from "./sessionOps.js";
 import { importContentFile } from "./contentImport.js";
 import { readImageAttachment } from "./attachment.js";
+import { BrowserStore } from "./browserStore.js";
+import { handleBrowserRoutes } from "./browserRoutes.js";
+// 浏览器数据（收藏/历史/下载/主页）：跨重启持久化，实现在 browserStore.ts。
 import { resolveContextWindow, resolveMaxOutput } from "./modelLimits.js";
 import { allSessionIds, summarizeSession, titleFromEvents, type SessionViewDeps } from "./sessionView.js";
 import { MobileExtensionHost } from "./extensionHost.js";
@@ -397,12 +400,10 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   });
   const soul = createSoulStore(dataDir);
   const sessionMeta = new SessionMetaStore(dataDir);
-  // 工作区（"项目"）：会话按它分组，工具执行根也跟随它。
-  // 注意 execEngine / sandbox 仍以 workspaceRoot 为根——它们要的是"最外层边界"，
-  // 而 per-session 收窄发生在 tools 与 chat 的 resolveWorkspaceRoot 上，
-  // 这样边界只会更小，不会越过根目录。
-  // 第二个参数是登记表所在的数据目录（<dataDir>/workspaces.json）：
-  // 系统目录选择器选中的目录要落盘，否则重启后就从列表里消失了。
+  // 工作区（"项目"）：会话按它分组，工具执行根跟随它；execEngine/sandbox 仍以
+  // workspaceRoot 为最外层边界，per-session 收窄发生在 tools 与 chat 的
+  // resolveWorkspaceRoot 上（只会更小，不会越界）。第二个参数是登记表数据目录
+  // （<dataDir>/workspaces.json）：选择器选中的目录要落盘，否则重启就消失。
   const workspaces = new WorkspaceStore(workspaceRoot, dataDir);
   const todos = new TodoStore();
   const askBus = new AskBus({
@@ -425,14 +426,9 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
 
   const sandbox = new SandboxManager({ workspaceRoot, paths: nodePathPort });
   sandbox.syncKnownTools(registry.list().map((tool) => tool.name));
-  // 终端后端：**内置 shell 优先**。
-  //
-  // 为什么不是「有 bash 就用 bash」：Android 上 bash 从来不存在（只有 mksh/sh），
-  // 探测结果永远是一排 ⛔；而内置 shell 跑在已经存在的 Node 里，零外部二进制、零 .so，
-  // 从 Android 7 到 15 行为完全一致。这也是「不再出现缺失依赖」的根因解法。
-  //
-  // 系统终端仍然保留（desktop 调试时可以用真 bash），但仅在显式要求时启用：
-  // 环境变量 LOOPSOAR_TERMINAL=system。
+  // 终端后端：**内置 shell 优先**。Android 上没有 bash（只有 mksh/sh），
+  // 「有 bash 就用 bash」永远得到一排 ⛔；内置 shell 跑在已存在的 Node 里，
+  // 零外部二进制，从 Android 7 到 15 行为一致。系统终端仅在 LOOPSOAR_TERMINAL=system 时启用。
   const useSystemTerminal = (opts.env ?? process.env).LOOPSOAR_TERMINAL === "system";
   const shellSessionFor = (cwd: string, env: Record<string, string>, onOutput: (text: string) => void) =>
     new ShellSession({
@@ -591,12 +587,9 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     // 权限策略：设置页四档（read/write/terminal/network）；沙箱 L0–L5 仍在后面兜底。
     permissionPolicy: () => settings.read().permissions,
     getContextWindow: () => contextWindowOf(),
-    // 压缩阈值必须一直注入：不注入时 ChatService 用 0.75 兜底，看起来一样，
-    // 但用户改了设置却不生效（设置面板里明明有这一项）。现在直接读设置，缺省 0.75。
+    // 压缩阈值必须一直注入：不注入时 ChatService 用 0.75 兜底，用户改设置会不生效。
     getContextCompressRatio: () => settings.read().compressRatio ?? 0.75,
     ...(maxOutputOf() ? { getMaxOutputTokens: () => maxOutputOf() } : {}),
-    // 记忆召回 + 技能提示
-    // 图片附件：网页拿不到文件字节，只有宿主能读（见 attachment.ts）。
     readImageAttachment: (filePath: string) => readImageAttachment({ workspaceRoot, dataDir }, filePath),
     getMemoryFor: (text) => memory.promptFor(text),
     getSkillPrompt: (text) => skills.promptFor(text),
@@ -626,7 +619,10 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
       // 待办是「这一轮的工作清单」：收束后清空，避免下一轮看到上一轮的残留。
       todos.clear(sessionId);
       broadcast({ type: "todos/updated", sessionId, todos: [] });
-      void result;
+      // 记忆自动抽取（PC 的 captureFromTurn 同一套 core 规则，实现在 memory.ts）。
+      if (memory.captureTurn(turnsOf(sessionId).at(-1)?.user, result.finalText, sessionId)) {
+        broadcast({ type: "settings/updated" });
+      }
     },
   });
 
@@ -659,6 +655,8 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   /** 首屏标题：第一条用户文本前 24 个字；没有就「新会话」。 */
   // 会话摘要所需的三处状态（磁盘 journal / 内核投影 / 元数据）。
   const viewDeps: SessionViewDeps = { runLog, kernel, sessionMeta, journalViews };
+
+  const browserStore = new BrowserStore(dataDir, now);
 
   // 外部文件导入（技能/规则/扩展）：落点规则见 contentImport.ts。
   const importFile = (kind: string, filePath: string): { ok: boolean; kind: string; target?: string; error?: string } =>
@@ -1157,6 +1155,9 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
       return;
     }
 
+    // 浏览器数据 CRUD（收藏/历史/下载/主页）。
+    if (await handleBrowserRoutes({ pathname, method, readBody: async () => (await readJsonBody(req)) as Record<string, unknown>, sendJson, res, store: browserStore })) return;
+
     // AI 浏览器三条路由（实现在 browseRoutes.ts）。
     if (
       await handleBrowseRoutes(
@@ -1422,6 +1423,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
         httpServer.listen(port, bindHost);
       }),
     close: async () => {
+      browserStore.flush();
       // 扩展是子进程：不显式停会留下孤儿 worker（Android 上尤其致命，进程不会被回收）。
       extensions.stopAll();
       detachRunLog();

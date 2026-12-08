@@ -111,18 +111,41 @@ export function ChatPage(props: ChatPageProps) {
     return el.scrollHeight - el.scrollTop - el.clientHeight;
   };
 
+  /**
+   * 最后一次**用户主动**滚动的时间。
+   *
+   * 为什么要记录：`scrollTop = scrollHeight` 这种程序滚动同样会触发 onScroll。
+   * 旧实现对每个 onScroll 都重算 pinned——内容刚长高、程序滚动还没落地的那一帧
+   * gap 很大，于是它把自己判成"用户在往上翻"，从此再也不跟随。
+   * 这正是"自动滚动一直没生效"的真因：不是没触发，是触发了又立刻自我取消。
+   */
+  const userScrollAt = useRef(0);
+  const markUserScroll = () => {
+    userScrollAt.current = Date.now();
+  };
+
   const scrollToLatest = (smooth = true) => {
-    bottomRef.current?.scrollIntoView({ behavior: smooth ? "smooth" : "auto", block: "end" });
+    const el = streamRef.current;
     setPinned(true);
     setUnread(0);
+    if (!el) return;
+    // 直接改容器的 scrollTop，而不是 scrollIntoView：
+    // scrollIntoView 会连带滚动最近的**可滚动祖先**（在移动端往往还包括外层容器），
+    // 结果是把整页顶动，我们自己这个 stream 反而没到底。
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
   };
 
   const onStreamScroll = () => {
     const gap = distanceFromBottom();
     // 40px 容差：iOS 的橡皮筋与亚像素会让"到底"永远差一两像素。
     const atBottom = gap < 40;
-    setPinned(atBottom);
-    if (atBottom) setUnread(0);
+    if (atBottom) {
+      setPinned(true);
+      setUnread(0);
+      return;
+    }
+    // 只有用户真的动过手指/滚轮才允许解绑；程序滚动的中间态一律忽略
+    if (Date.now() - userScrollAt.current < 700) setPinned(false);
   };
   /**
    * 已关闭的错误文本。
@@ -152,16 +175,30 @@ export function ChatPage(props: ChatPageProps) {
     return merged as unknown as MobileChatMessage[];
   }, [kernel.stream.messages, lastUserTurn, sessionId]);
 
-  // 只有"锁在最新"时才自动跟随；用户往上翻之后不抢滚动，改为累计未读数。
+  /**
+   * 软固定：跟随最新，但不锁死。
+   *
+   * 语义（用户明确要求）：
+   *   · 只要视图停在底部 → 新内容到达就继续跟随；
+   *   · 用户主动往上翻 → 立刻停止跟随，改为累计"有新内容"；
+   *   · 用户滚回底部 → 自动恢复跟随。
+   *
+   * 触发条件必须包含**正文长度**，而不只是消息条数：
+   * 流式输出时消息条数不变、只有 text 在增长，旧实现因此完全不会跟随
+   * （这就是"自动滚动一直没实现"的真正原因）。
+   */
+  const lastTextLength = messages.reduce((sum, message) => sum + message.text.length, 0);
   useEffect(() => {
-    if (pinned) {
-      bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    if (!pinned) {
+      setUnread((n) => n + 1);
       return;
     }
-    setUnread((n) => n + 1);
-    // 只关心"有新内容"，不关心具体是哪一条
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [messages.length, pending.length, todos.todos.length]);
+    // 用 rAF 合并：一次流式更新可能连续触发多次，逐次滚动会互相打断
+    const frame = window.requestAnimationFrame(() => {
+      scrollToLatest(true);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [lastTextLength, messages.length, pending.length, todos.todos.length, pinned]);
 
   const submit = async () => {
     const text = draft.trim();
@@ -234,6 +271,10 @@ export function ChatPage(props: ChatPageProps) {
   return (
     <div className="chat-page">
       <div className="chat-statusbar">
+        {/*
+          只有这里保留呼吸灯。顶部标题旁那颗（AppShell 里的 .app-title-dot）已删除：
+          同一个状态在两处闪，用户不知道哪个才是"真的在跑"。
+        */}
         <span className={"chat-phase" + (running ? " chat-phase-busy" : "")}>
           <span className={`chat-phase-dot ${running ? "chat-phase-dot-busy" : ""}`} />
           {running ? "工作中" : phaseLabel}
@@ -261,7 +302,16 @@ export function ChatPage(props: ChatPageProps) {
         </div>
       ) : null}
 
-      <div className="chat-stream" ref={streamRef} onScroll={onStreamScroll}>
+      <div
+        className="chat-stream"
+        ref={streamRef}
+        onScroll={onStreamScroll}
+        // 用户意图的三种来源：触摸拖动、鼠标滚轮、拖动滚动条。任一发生就算"用户滚动"。
+        onTouchStart={markUserScroll}
+        onTouchMove={markUserScroll}
+        onWheel={markUserScroll}
+        onPointerDown={markUserScroll}
+      >
         <TodoCard todos={todos.todos} loading={todos.loading} error={todos.error} onRefresh={todos.refresh} />
 
         {messages.map((message) => (

@@ -20,6 +20,7 @@
     "./tools/classifier":    "./dist/tools/classifier.js",
     "./sandbox":    "./dist/sandbox.js",
     "./websearch":    "./dist/websearch/index.js",
+    "./searchResults": "./dist/searchResults.js",
     "./provider":    "./dist/provider.js",
     "./agent":    "./dist/agent.js",
     "./preferences":    "./dist/preferences.js",

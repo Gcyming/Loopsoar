@@ -26,7 +26,15 @@ import type {
   SettingsTestResponse,
 } from "./protocol.js";
 
-export type SearchEngine = "bing" | "duckduckgo";
+/**
+ * 可用的搜索引擎。
+ *
+ * 之前只有 bing / duckduckgo，而设置面板（照抄 PC）还给了 google / baidu，
+ * 于是用户选 google 或 baidu 会被**静默改写成 bing**——界面显示一个、实际用另一个。
+ * 现在 baidu 真正实现（百度 HTML 解析在 core/searchResults），google 从选项里去掉：
+ * 在本机 DNS 环境下 google 不可达，摆一个选了就坏掉的选项比没有更糟。
+ */
+export type SearchEngine = "bing" | "baidu" | "duckduckgo";
 export type ApiFormat = "auto" | "openai" | "anthropic";
 
 export interface LlmSettings {
@@ -223,7 +231,11 @@ function normalizeFormat(raw: unknown): ApiFormat {
 }
 
 function normalizeEngine(raw: unknown): SearchEngine {
-  return raw === "duckduckgo" ? "duckduckgo" : "bing";
+  // 只做"未知值回落 bing"，不再把合法的 baidu 改写成 bing。
+  // 旧配置里可能存着 google：那是不可达的引擎，明确落到 bing 并在设置页提示用户改。
+  if (raw === "duckduckgo") return "duckduckgo";
+  if (raw === "baidu") return "baidu";
+  return "bing";
 }
 
 /** 数字边界收敛：null/undefined = 自动，其余按合理区间夹紧。 */

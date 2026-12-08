@@ -49,6 +49,7 @@ import { useSettings } from "./hooks/useSettings.js";
 import { useTodos } from "./hooks/useTodos.js";
 import { pickFolder } from "./native/folderPicker.js";
 import { BrowserPage } from "./pages/BrowserPage.js";
+import { createBrowserDataApi } from "./api/browserDataApi.js";
 import { ChatPage } from "./pages/ChatPage.js";
 import type { LastUserTurn } from "./pages/ChatPage.js";
 import { FsPage } from "./pages/FsPage.js";
@@ -276,6 +277,8 @@ export function App() {
   const approvalApi = useMemo(() => createApprovalApi(http), [http]);
   const runtimesApi = useMemo(() => createRuntimesApi(http), [http]);
   const settingsApi = useMemo(() => createSettingsApi(http), [http]);
+  // 浏览器数据（收藏/历史/下载/主页）持久化在宿主，见 browserStore.ts。
+  const browserDataApi = useMemo(() => createBrowserDataApi(http), [http]);
   const fsApi = useMemo(() => createFsApi(http), [http]);
   const toolsApi = useMemo(() => createToolsApi(http), [http]);
   const todosApi = useMemo(() => createTodosApi(http), [http]);
@@ -933,9 +936,14 @@ export function App() {
           onToggleJavaScript: () => setBrowserJs((prev) => !prev),
           blockThirdParty: browserNoThirdParty,
           onToggleBlockThirdParty: () => setBrowserNoThirdParty((prev) => !prev),
+          /**
+           * 「清除浏览记录」必须真的清掉宿主里的历史。
+           * 原来它只是把"上次打开的地址"清空——关掉页面再打开，历史照样在。
+           */
           onClearHistory: () => {
             setBrowserUrl(null);
             writeStored(BROWSER_URL_KEY, null);
+            void browserDataApi.clearHistory();
           },
         }}
       />
@@ -1031,6 +1039,7 @@ export function App() {
         <div className="app-page">
           <BrowserPage
             api={browseApi}
+            data={browserDataApi}
             initialUrl={browserUrl}
             mode={browserMode}
             onModeChange={setBrowserMode}

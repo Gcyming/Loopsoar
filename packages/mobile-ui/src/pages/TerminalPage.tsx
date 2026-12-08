@@ -203,7 +203,11 @@ export function TerminalPage(props: TerminalPageProps) {
         {screen.status === "opening" ? <span className="terminal-opening">启动中…</span> : null}
       </div>
 
-      <details className="terminal-env" open>
+      {/*
+        默认折叠：这一块有十几个 shell 档位，绝大多数是"不可用"。
+        展开着会把终端挤成一条缝，用户要的终端反而看不见。
+      */}
+      <details className="terminal-env">
         <summary>终端环境探测</summary>
         <div className="terminal-env-section">
           <div className="terminal-env-title">

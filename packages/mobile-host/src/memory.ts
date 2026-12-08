@@ -18,6 +18,7 @@ import path from "node:path";
 import {
   MemoryStore,
   buildMemoryGraph,
+  extractMemoryCandidates,
   layoutMemoryGraph,
   type MemoryFact,
   type MemoryStats,
@@ -123,6 +124,56 @@ export class HostMemory {
     ]);
     this.scheduleSave();
     return result.added;
+  }
+
+  /**
+   * 一轮对话结束后自动抽取记忆（与 PC 的 `MemoryService.captureFromTurn` 同一套）。
+   *
+   * 为什么移动端此前"记忆永远是 0 条"：宿主只注册了 `memory_add` 工具，
+   * 但没有任何东西在**回合结束时**去抽候选——模型不主动调用就永远没有记忆。
+   * PC 是在 done 时调 `extractMemoryCandidates`（正则规则库）再走五闸写入，
+   * 这里原样复用同一份 core 逻辑（规则、分类、重要度、去重、合并都在 store 里）。
+   */
+  /**
+   * 便捷入口：给一轮对话文本就抽记忆；真的写入了才返回 true。
+   *
+   * 返回布尔而不是计数：调用方（宿主）只关心"要不要广播一次刷新"，
+   * 计数属于诊断信息，不该出现在热路径的调用点。
+   */
+  captureTurn(userMessage: string | undefined, assistantReply: string | undefined, sessionId?: string): boolean {
+    if (!userMessage || !assistantReply) return false;
+    const captured = this.captureFromTurn({ userMessage, assistantReply, ...(sessionId ? { sessionId } : {}) });
+    return captured.added > 0 || captured.merged > 0;
+  }
+
+  captureFromTurn(input: { userMessage: string; assistantReply: string; sessionId?: string }): {
+    added: number;
+    merged: number;
+    deduped: number;
+  } {
+    const candidates = extractMemoryCandidates({
+      userMessage: input.userMessage,
+      assistantReply: input.assistantReply,
+    });
+    if (candidates.length === 0) return { added: 0, merged: 0, deduped: 0 };
+    const result = this.store.write(
+      candidates.map((candidate) => ({
+        ...candidate,
+        workspaceId: WORKSPACE,
+        provenance: {
+          ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+          workspaceId: WORKSPACE,
+          trust: candidate.source === "assistant" ? ("agent" as const) : ("user" as const),
+          capturedBy: "auto" as const,
+        },
+      })),
+    );
+    if (result.added.length > 0 || result.merged.length > 0) this.scheduleSave();
+    return {
+      added: result.added.length,
+      merged: result.merged.length,
+      deduped: result.deduped.length,
+    };
   }
 
   /** 编辑：与 PC 的"编辑"同一入口（store.update 会重建索引/更新时间）。 */

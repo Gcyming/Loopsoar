@@ -5122,3 +5122,269 @@ html, body, #root {
 }
 .chat-jump-latest:active { transform: none; }
 
+
+
+/* ── 思考内容不溢出 ──────────────────────────────────────────────────── */
+/*
+  思考文本是**一整段连续中文**（没有空格、没有换行机会），
+  而 flex 子项默认 min-width:auto —— 于是它撑破容器，横向溢出到屏幕外。
+  三处一起修：
+    1. 折叠卡与内部步骤允许收缩（min-width: 0）；
+    2. 文本强制换行（anywhere，中文长串也能断）；
+    3. 高度上限 + 内部滚动，超长思考不会把正文顶到看不见。
+*/
+.msg-card-thinkgroup,
+.msg-card-thinkgroup-body,
+.msg-card-step {
+  min-width: 0;
+  max-width: 100%;
+}
+.msg-card-thinkgroup-body .msg-card-step-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-height: 38vh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* ── 终端：环境探测默认折叠 + 页面可滚动 ──────────────────────────────── */
+/*
+  之前 .terminal-host 是 flex:1 + overflow:hidden，而 .terminal-env 又很长（十几个 shell 档位），
+  两者挤在一个不滚动的列里 —— 终端区域被压扁、页面整体又滚不动，
+  用户看到的是"终端页无法滚动"。
+  现在：整页可纵向滚动；终端区域给一个最小高度；环境探测默认收起。
+*/
+.terminal-page {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* 工具栏与快捷键条不参与滚动：它们要一直可点（终端滚动的是 xterm 自己的缓冲）。 */
+.terminal-page > .terminal-toolbar { flex: none; }
+/*
+  必须给**确定高度**而不是 min-height。
+  xterm 的 fit 插件按容器高度算行数：只给 min-height 时容器高度取决于内容，
+  内容又取决于行数 —— 于是它算出了 18000px 的终端（实测），整页被撑成一条无限长的纸。
+  height: 46vh 让 fit 有一个稳定的边界；环境探测折叠后剩下的空间由页面滚动承接。
+*/
+.terminal-host {
+  flex: none;
+  height: 46vh;
+  overflow: hidden;
+}
+.terminal-env > summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+
+
+/* ── 浏览器起始页 / 面板 / 列表行（对齐 PC 的新标签页与下载/历史面板） ───────── */
+/*
+  之前起始页只有一句"输入网址"，等于把浏览器最有用的一屏浪费掉了。
+  现在起始页 = 主页卡片 + 收藏夹磁贴 + 最近访问；收藏/历史/下载各有一个可滚动的覆盖面板。
+*/
+.browser-start {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 14px 14px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.browser-start-card {
+  border: 1px solid var(--ink-line);
+  border-radius: var(--r-card);
+  background: var(--ink-1);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.browser-start-home {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--paper);
+  font-size: 14px;
+}
+.browser-start-home-url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-start-go {
+  flex: none;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ember) 45%, transparent);
+  background: color-mix(in srgb, var(--ember) 18%, transparent);
+  color: var(--paper);
+  font-size: 12.5px;
+}
+.browser-start-sub { color: var(--paper-mute); font-size: 12.5px; }
+.browser-start-section { display: flex; flex-direction: column; gap: 9px; }
+.browser-start-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--paper-dim);
+  font-size: 12.5px;
+}
+.browser-start-head button {
+  border: 0;
+  background: none;
+  color: var(--paper-mute);
+  font-size: 12px;
+}
+.browser-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.browser-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: flex-start;
+  padding: 10px 11px;
+  border-radius: 12px;
+  border: 1px solid var(--ink-line);
+  background: var(--ink-1);
+  text-align: left;
+  min-width: 0;
+}
+.browser-tile-name {
+  color: var(--paper);
+  font-size: 13px;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-tile-host { color: var(--paper-mute); font-size: 11px; }
+
+.browser-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.browser-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 2px;
+  border-bottom: 1px solid var(--ink-line);
+  min-width: 0;
+}
+.browser-row:last-child { border-bottom: 0; }
+.browser-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: 0;
+  background: none;
+  padding: 0;
+  text-align: left;
+}
+.browser-row-static { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.browser-row-title {
+  color: var(--paper);
+  font-size: 13.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.browser-row-url { color: var(--paper-mute); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-row-extra { flex: none; color: var(--paper-mute); font-size: 11.5px; }
+.browser-row-del {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--paper-mute);
+}
+.browser-row-del:active { background: var(--ink-2); }
+
+/* 覆盖面板：历史/收藏/下载。手机会话里不用新窗口，覆盖层最直观。 */
+.browser-panel {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 14px 24px;
+  background: var(--ink);
+}
+.browser-panel-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 46px;
+  background: var(--ink);
+  border-bottom: 1px solid var(--ink-line);
+}
+.browser-panel-back {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: none;
+  color: var(--paper);
+}
+.browser-panel-title { flex: 1; color: var(--paper); font-size: 14px; }
+.browser-panel-count { color: var(--paper-mute); font-size: 12px; }
+.browser-panel-clear { border: 0; background: none; color: var(--ember); font-size: 12.5px; }
+.browser-panel-empty { padding: 26px 2px; color: var(--paper-mute); font-size: 13px; line-height: 1.6; }
+
+/* ── 记忆关系图（canvas + 2D/3D） ───────────────────────────────────────── */
+/*
+  改 canvas 的原因：3D 每帧要重投影上百点，SVG 改属性会触发布局；
+  PC 端也是 canvas 自绘，这里与它同构。
+*/
+.memory-graph-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.memory-graph-title { color: var(--paper-dim); font-size: 13px; }
+.memory-graph-modes { display: flex; gap: 6px; }
+.memory-graph-modes .chip {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--ink-line);
+  background: var(--ink-1);
+  color: var(--paper-mute);
+  font-size: 12px;
+}
+.memory-graph-modes .chip-on {
+  border-color: color-mix(in srgb, var(--ember) 50%, transparent);
+  background: color-mix(in srgb, var(--ember) 20%, transparent);
+  color: var(--paper);
+}
+.memory-graph-canvas {
+  position: relative;
+  border-radius: var(--r-card);
+  border: 1px solid var(--ink-line);
+  background: var(--ink-1);
+  overflow: hidden;
+}
+.memory-graph-canvas canvas { display: block; touch-action: none; }
+.memory-graph-hint {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, .5);
+  color: var(--paper-mute);
+  font-size: 11px;
+}
+.memory-graph-note { margin-top: 8px; color: var(--paper-mute); font-size: 12px; line-height: 1.6; }
+

@@ -30,7 +30,7 @@ export interface SettingsDraft {
   contextWindow: string;
   maxOutputTokens: string;
   compressRatio: string;
-  searchEngine: "bing" | "duckduckgo";
+  searchEngine: "bing" | "baidu" | "duckduckgo";
   soulEnabled: boolean;
   /** 自定义请求头（每行一条）。 */
   headers: string;

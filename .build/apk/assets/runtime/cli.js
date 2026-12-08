@@ -3785,9 +3785,9 @@ module.exports = __toCommonJS(cli_exports);
 
 // packages/mobile-host/src/server.ts
 var import_node_crypto5 = require("node:crypto");
-var import_node_fs26 = __toESM(require("node:fs"), 1);
+var import_node_fs27 = __toESM(require("node:fs"), 1);
 var import_node_http2 = require("node:http");
-var import_node_path27 = __toESM(require("node:path"), 1);
+var import_node_path28 = __toESM(require("node:path"), 1);
 
 // node_modules/.pnpm/ws@8.23.1/node_modules/ws/wrapper.mjs
 var import_stream = __toESM(require_stream(), 1);
@@ -4148,11 +4148,11 @@ async function auditClaims(text, exists) {
     const windowText = text.slice(windowStart, windowEnd);
     const pathMatches = windowText.match(PATH_RE) || [];
     for (const rawPath of pathMatches) {
-      const path27 = rawPath.trim();
-      if (looksLikeUrlFragment(path27)) {
+      const path28 = rawPath.trim();
+      if (looksLikeUrlFragment(path28)) {
         findings.push({
           claim: text.slice(Math.max(0, verbIndex - 50), Math.min(text.length, verbIndex + 100)),
-          path: path27,
+          path: path28,
           verb,
           exists: false,
           verified: false,
@@ -4160,7 +4160,7 @@ async function auditClaims(text, exists) {
         });
         continue;
       }
-      const absPathIndex = text.indexOf(path27, Math.max(0, verbIndex - 200));
+      const absPathIndex = text.indexOf(path28, Math.max(0, verbIndex - 200));
       if (absPathIndex !== -1 && inFencedCodeBlock(text, absPathIndex)) {
         continue;
       }
@@ -4168,7 +4168,7 @@ async function auditClaims(text, exists) {
       let verified = false;
       let reason;
       try {
-        existsResult = await exists(path27);
+        existsResult = await exists(path28);
         verified = true;
       } catch (err) {
         existsResult = false;
@@ -4177,7 +4177,7 @@ async function auditClaims(text, exists) {
       }
       findings.push({
         claim: text.slice(Math.max(0, verbIndex - 50), Math.min(text.length, verbIndex + 100)),
-        path: path27,
+        path: path28,
         verb,
         exists: existsResult,
         verified,
@@ -7264,11 +7264,11 @@ function readDef(schema) {
 function isZodLike(value) {
   return typeof value === "object" && value !== null;
 }
-function warn(ctx, path27, typeName, reason) {
-  ctx.warnings.push({ path: path27, typeName, reason });
+function warn(ctx, path28, typeName, reason) {
+  ctx.warnings.push({ path: path28, typeName, reason });
 }
-function fallbackObject(ctx, path27, typeName, reason) {
-  warn(ctx, path27, typeName, reason);
+function fallbackObject(ctx, path28, typeName, reason) {
+  warn(ctx, path28, typeName, reason);
   return { type: "object" };
 }
 function readLengthValue(raw) {
@@ -7276,23 +7276,23 @@ function readLengthValue(raw) {
     return null;
   return raw.value;
 }
-function readShape(def, path27, ctx) {
+function readShape(def, path28, ctx) {
   const raw = def.shape;
   if (typeof raw === "function") {
     try {
       const shape = raw();
       if (shape && typeof shape === "object")
         return shape;
-      warn(ctx, path27, "ZodObject", "shape() \u672A\u8FD4\u56DE\u5BF9\u8C61\uFF0Cproperties \u7F6E\u7A7A");
+      warn(ctx, path28, "ZodObject", "shape() \u672A\u8FD4\u56DE\u5BF9\u8C61\uFF0Cproperties \u7F6E\u7A7A");
       return {};
     } catch (err) {
-      warn(ctx, path27, "ZodObject", `shape() \u629B\u9519\uFF08\u5DF2\u7F6E\u7A7A properties\uFF09\uFF1A${err instanceof Error ? err.message : String(err)}`);
+      warn(ctx, path28, "ZodObject", `shape() \u629B\u9519\uFF08\u5DF2\u7F6E\u7A7A properties\uFF09\uFF1A${err instanceof Error ? err.message : String(err)}`);
       return {};
     }
   }
   if (raw && typeof raw === "object")
     return raw;
-  warn(ctx, path27, "ZodObject", "\u7F3A\u5C11 shape\uFF0Cproperties \u7F6E\u7A7A");
+  warn(ctx, path28, "ZodObject", "\u7F3A\u5C11 shape\uFF0Cproperties \u7F6E\u7A7A");
   return {};
 }
 function isRequiredSchema(schema, depth = 0) {
@@ -7409,12 +7409,12 @@ function convertNumber(def) {
     node.exclusiveMaximum = exclusiveMaximum;
   return node;
 }
-function convertObject(def, path27, depth, ctx) {
-  const shape = readShape(def, path27, ctx);
+function convertObject(def, path28, depth, ctx) {
+  const shape = readShape(def, path28, ctx);
   const properties = {};
   const required = [];
   for (const [key, child] of Object.entries(shape)) {
-    const childPath = path27 === "$" ? key : `${path27}.${key}`;
+    const childPath = path28 === "$" ? key : `${path28}.${key}`;
     properties[key] = convertNode(child, childPath, depth + 1, ctx);
     if (isRequiredSchema(child))
       required.push(key);
@@ -7424,11 +7424,11 @@ function convertObject(def, path27, depth, ctx) {
     node.required = required;
   return node;
 }
-function convertArray(def, path27, depth, ctx) {
+function convertArray(def, path28, depth, ctx) {
   const itemSchema = isZodLike(def.type) ? def.type : null;
   const node = {
     type: "array",
-    items: itemSchema ? convertNode(itemSchema, `${path27}[]`, depth + 1, ctx) : fallbackObject(ctx, `${path27}[]`, "ZodArray", '\u7F3A\u5C11\u5143\u7D20 schema\uFF0Citems \u964D\u7EA7\u4E3A {type:"object"}')
+    items: itemSchema ? convertNode(itemSchema, `${path28}[]`, depth + 1, ctx) : fallbackObject(ctx, `${path28}[]`, "ZodArray", '\u7F3A\u5C11\u5143\u7D20 schema\uFF0Citems \u964D\u7EA7\u4E3A {type:"object"}')
   };
   const exact = readLengthValue(def.exactLength);
   const min = readLengthValue(def.minLength);
@@ -7444,47 +7444,47 @@ function convertArray(def, path27, depth, ctx) {
   }
   return node;
 }
-function convertUnion(def, path27, depth, ctx) {
+function convertUnion(def, path28, depth, ctx) {
   const options = Array.isArray(def.options) ? def.options.filter(isZodLike) : [];
   if (options.length === 0) {
-    return fallbackObject(ctx, path27, "ZodUnion", 'union \u65E0\u53EF\u7528\u9009\u9879\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
+    return fallbackObject(ctx, path28, "ZodUnion", 'union \u65E0\u53EF\u7528\u9009\u9879\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
   }
   return {
-    anyOf: options.map((option, index) => convertNode(option, `${path27}|${index + 1}`, depth + 1, ctx))
+    anyOf: options.map((option, index) => convertNode(option, `${path28}|${index + 1}`, depth + 1, ctx))
   };
 }
-function convertRecord(def, path27, depth, ctx) {
+function convertRecord(def, path28, depth, ctx) {
   const valueSchema = isZodLike(def.valueType) ? def.valueType : null;
   return {
     type: "object",
-    additionalProperties: valueSchema ? convertNode(valueSchema, `${path27}.*`, depth + 1, ctx) : true
+    additionalProperties: valueSchema ? convertNode(valueSchema, `${path28}.*`, depth + 1, ctx) : true
   };
 }
-function convertLazy(schema, def, path27, depth, ctx) {
+function convertLazy(schema, def, path28, depth, ctx) {
   if (ctx.lazyStack.has(schema)) {
-    return fallbackObject(ctx, path27, "ZodLazy", '\u68C0\u6D4B\u5230\u9012\u5F52\u5F15\u7528\uFF0C\u5DF2\u622A\u65AD\u4E3A {type:"object"}');
+    return fallbackObject(ctx, path28, "ZodLazy", '\u68C0\u6D4B\u5230\u9012\u5F52\u5F15\u7528\uFF0C\u5DF2\u622A\u65AD\u4E3A {type:"object"}');
   }
   let target = null;
   try {
     target = typeof def.getter === "function" ? def.getter() : null;
   } catch (err) {
-    warn(ctx, path27, "ZodLazy", `getter() \u629B\u9519\uFF1A${err instanceof Error ? err.message : String(err)}`);
+    warn(ctx, path28, "ZodLazy", `getter() \u629B\u9519\uFF1A${err instanceof Error ? err.message : String(err)}`);
     return { type: "object" };
   }
   if (!isZodLike(target)) {
-    return fallbackObject(ctx, path27, "ZodLazy", 'getter() \u672A\u8FD4\u56DE schema\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
+    return fallbackObject(ctx, path28, "ZodLazy", 'getter() \u672A\u8FD4\u56DE schema\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
   }
   ctx.lazyStack.add(schema);
   try {
-    return convertNode(target, path27, depth + 1, ctx);
+    return convertNode(target, path28, depth + 1, ctx);
   } finally {
     ctx.lazyStack.delete(schema);
   }
 }
-function convertByType(schema, def, typeName, path27, depth, ctx) {
+function convertByType(schema, def, typeName, path28, depth, ctx) {
   switch (typeName) {
     case "ZodObject":
-      return convertObject(def, path27, depth, ctx);
+      return convertObject(def, path28, depth, ctx);
     case "ZodString":
       return convertString(def);
     case "ZodNumber":
@@ -7494,7 +7494,7 @@ function convertByType(schema, def, typeName, path27, depth, ctx) {
     case "ZodEnum": {
       const values = Array.isArray(def.values) ? def.values.filter((v) => typeof v === "string") : [];
       if (values.length === 0) {
-        return fallbackObject(ctx, path27, "ZodEnum", 'enum \u503C\u4E3A\u7A7A\u6216\u975E\u5B57\u7B26\u4E32\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
+        return fallbackObject(ctx, path28, "ZodEnum", 'enum \u503C\u4E3A\u7A7A\u6216\u975E\u5B57\u7B26\u4E32\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
       }
       return { type: "string", enum: [...values] };
     }
@@ -7510,46 +7510,46 @@ function convertByType(schema, def, typeName, path27, depth, ctx) {
       else if (value === null)
         node.type = "null";
       else
-        warn(ctx, path27, "ZodLiteral", "literal \u503C\u975E\u539F\u59CB\u7C7B\u578B\uFF0C\u4EC5\u8F93\u51FA enum");
+        warn(ctx, path28, "ZodLiteral", "literal \u503C\u975E\u539F\u59CB\u7C7B\u578B\uFF0C\u4EC5\u8F93\u51FA enum");
       return node;
     }
     case "ZodArray":
-      return convertArray(def, path27, depth, ctx);
+      return convertArray(def, path28, depth, ctx);
     case "ZodOptional":
     case "ZodDefault": {
       const inner = isZodLike(def.innerType) ? def.innerType : null;
-      return inner ? convertNode(inner, path27, depth + 1, ctx) : fallbackObject(ctx, path27, typeName, '\u7F3A\u5C11 innerType\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
+      return inner ? convertNode(inner, path28, depth + 1, ctx) : fallbackObject(ctx, path28, typeName, '\u7F3A\u5C11 innerType\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
     }
     case "ZodNullable": {
       const inner = isZodLike(def.innerType) ? def.innerType : null;
       if (!inner)
-        return fallbackObject(ctx, path27, "ZodNullable", '\u7F3A\u5C11 innerType\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
-      return { anyOf: [convertNode(inner, path27, depth + 1, ctx), { type: "null" }] };
+        return fallbackObject(ctx, path28, "ZodNullable", '\u7F3A\u5C11 innerType\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
+      return { anyOf: [convertNode(inner, path28, depth + 1, ctx), { type: "null" }] };
     }
     case "ZodUnion":
-      return convertUnion(def, path27, depth, ctx);
+      return convertUnion(def, path28, depth, ctx);
     case "ZodRecord":
-      return convertRecord(def, path27, depth, ctx);
+      return convertRecord(def, path28, depth, ctx);
     case "ZodLazy":
-      return convertLazy(schema, def, path27, depth, ctx);
+      return convertLazy(schema, def, path28, depth, ctx);
     case "ZodEffects": {
       const inner = isZodLike(def.schema) ? def.schema : null;
-      return inner ? convertNode(inner, path27, depth + 1, ctx) : fallbackObject(ctx, path27, "ZodEffects", '\u7F3A\u5C11 schema\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
+      return inner ? convertNode(inner, path28, depth + 1, ctx) : fallbackObject(ctx, path28, "ZodEffects", '\u7F3A\u5C11 schema\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
     }
     default:
-      return fallbackObject(ctx, path27, typeName, `\u4E0D\u652F\u6301\u7684 zod \u7C7B\u578B ${typeName}\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}`);
+      return fallbackObject(ctx, path28, typeName, `\u4E0D\u652F\u6301\u7684 zod \u7C7B\u578B ${typeName}\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}`);
   }
 }
-function convertNode(schema, path27, depth, ctx) {
+function convertNode(schema, path28, depth, ctx) {
   if (depth > MAX_DEPTH) {
-    return fallbackObject(ctx, path27, "depth", `\u5D4C\u5957\u8D85\u8FC7 ${MAX_DEPTH} \u5C42\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}`);
+    return fallbackObject(ctx, path28, "depth", `\u5D4C\u5957\u8D85\u8FC7 ${MAX_DEPTH} \u5C42\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}`);
   }
   const def = readDef(schema);
   if (!def) {
-    return fallbackObject(ctx, path27, "unknown", '\u4E0D\u662F\u53EF\u8BC6\u522B\u7684 zod schema\uFF08\u7F3A\u5C11 _def\uFF09\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
+    return fallbackObject(ctx, path28, "unknown", '\u4E0D\u662F\u53EF\u8BC6\u522B\u7684 zod schema\uFF08\u7F3A\u5C11 _def\uFF09\uFF0C\u5DF2\u964D\u7EA7\u4E3A {type:"object"}');
   }
   const typeName = typeof def.typeName === "string" ? def.typeName : "unknown";
-  const node = convertByType(schema, def, typeName, path27, depth, ctx);
+  const node = convertByType(schema, def, typeName, path28, depth, ctx);
   if (typeof def.description === "string" && def.description.trim() && node.description === void 0) {
     node.description = def.description.trim();
   }
@@ -8002,8 +8002,8 @@ function getErrorMap() {
   return overrideErrorMap;
 }
 var makeIssue = (params) => {
-  const { data, path: path27, errorMaps, issueData } = params;
-  const fullPath = [...path27, ...issueData.path || []];
+  const { data, path: path28, errorMaps, issueData } = params;
+  const fullPath = [...path28, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -8125,11 +8125,11 @@ var errorUtil;
 var _ZodEnum_cache;
 var _ZodNativeEnum_cache;
 var ParseInputLazyPath = class {
-  constructor(parent, value, path27, key) {
+  constructor(parent, value, path28, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path27;
+    this._path = path28;
     this._key = key;
   }
   get path() {
@@ -15322,6 +15322,48 @@ ${lines.join("\n")}`,
   }
 };
 
+// packages/core/dist/memory/extract.js
+var RULES = [
+  { category: "preference", importance: 7, pattern: /(偏好|喜欢|习惯|不要|别用|默认|风格)/, tags: ["\u504F\u597D"] },
+  { category: "convention", importance: 8, pattern: /(约定|决定|采用|以后|记住|规范|规则|必须)/, tags: ["\u7EA6\u5B9A"] },
+  { category: "project", importance: 9, pattern: /(项目|仓库|代码库|路径|端口|技术栈|框架|版本|模块)/, tags: ["\u9879\u76EE"] },
+  { category: "identity", importance: 6, pattern: /(我是|我的|叫我|用户是)/, tags: ["\u8EAB\u4EFD"] }
+];
+var MAX_CANDIDATES_PER_TURN = 5;
+var MAX_CANDIDATE_CHARS = 300;
+function splitSentences(text) {
+  return text.split(/[。！？!?；;\n]+/).map((s) => s.trim()).filter((s) => s.length >= 6 && s.length <= 600).filter((s) => !/[?？]$/.test(s));
+}
+function extractMemoryCandidates(input) {
+  const max = input.maxCandidates ?? MAX_CANDIDATES_PER_TURN;
+  const sentences = [
+    ...splitSentences(input.userMessage).map((s) => ({ text: s, source: "user" })),
+    ...splitSentences(input.assistantReply ?? "").map((s) => ({ text: s, source: "assistant" }))
+  ];
+  const candidates = [];
+  for (const sentence of sentences) {
+    if (candidates.length >= max)
+      break;
+    const matchers = RULES.filter((rule) => rule.pattern.test(sentence.text));
+    if (matchers.length === 0)
+      continue;
+    const primary = matchers[0];
+    const tags = [...new Set(matchers.flatMap((m) => m.tags))].slice(0, 4);
+    const content = sentence.text.slice(0, MAX_CANDIDATE_CHARS).replace(/^[-*\s]+/, "");
+    if (content.length < 6)
+      continue;
+    candidates.push({
+      content,
+      category: primary.category,
+      importance: Math.max(...matchers.map((m) => m.importance)),
+      tags,
+      source: sentence.source,
+      layer: primary.category === "project" ? "semantic" : "episodic"
+    });
+  }
+  return candidates;
+}
+
 // packages/core/dist/memory/graph.js
 var DAY = 864e5;
 var ORIGIN_NODE_ID = "origin";
@@ -18807,22 +18849,22 @@ function imageAttachmentParts(text, read) {
   const collect = (regex, trimClosingMarker) => {
     let match;
     while ((match = regex.exec(text)) !== null) {
-      let path27 = match[1]?.trim() ?? "";
-      if (!path27)
+      let path28 = match[1]?.trim() ?? "";
+      if (!path28)
         continue;
       if (trimClosingMarker) {
-        const index = path27.indexOf("\u3010/\u9644\u4EF6\u3011");
+        const index = path28.indexOf("\u3010/\u9644\u4EF6\u3011");
         if (index >= 0)
-          path27 = path27.slice(0, index).trim();
+          path28 = path28.slice(0, index).trim();
       }
-      if (!path27 || found.has(path27))
+      if (!path28 || found.has(path28))
         continue;
-      found.add(path27);
-      const image = read(path27);
+      found.add(path28);
+      const image = read(path28);
       if (!image)
         continue;
       if ("error" in image)
-        skipped.push({ path: path27, reason: image.error });
+        skipped.push({ path: path28, reason: image.error });
       else
         parts.push({ type: "image", mime: image.mime, base64: image.base64 });
     }
@@ -21536,7 +21578,9 @@ function normalizeFormat(raw) {
   return raw === "openai" || raw === "anthropic" ? raw : "auto";
 }
 function normalizeEngine(raw) {
-  return raw === "duckduckgo" ? "duckduckgo" : "bing";
+  if (raw === "duckduckgo") return "duckduckgo";
+  if (raw === "baidu") return "baidu";
+  return "bing";
 }
 function normalizePositive(raw, min, max) {
   if (raw === null || raw === void 0) return null;
@@ -23294,6 +23338,245 @@ function readImageAttachment(roots, filePath) {
   }
 }
 
+// packages/mobile-host/src/browserStore.ts
+var import_node_fs8 = __toESM(require("node:fs"), 1);
+var import_node_path9 = __toESM(require("node:path"), 1);
+var MAX_HISTORY = 500;
+var MAX_DOWNLOADS = 100;
+function emptyState() {
+  return { home: "https://www.bing.com", bookmarks: [], history: [], downloads: [] };
+}
+var BrowserStore = class {
+  constructor(dataDir, now = () => Date.now()) {
+    this.dataDir = dataDir;
+    this.now = now;
+    this.file = import_node_path9.default.join(dataDir, "browser.json");
+    this.state = this.load();
+  }
+  file;
+  state;
+  writeTimer = null;
+  load() {
+    try {
+      const raw = JSON.parse(import_node_fs8.default.readFileSync(this.file, "utf8"));
+      return {
+        home: typeof raw.home === "string" && raw.home ? raw.home : emptyState().home,
+        bookmarks: Array.isArray(raw.bookmarks) ? raw.bookmarks.filter((item) => item && typeof item.url === "string") : [],
+        history: Array.isArray(raw.history) ? raw.history.filter((item) => item && typeof item.url === "string") : [],
+        downloads: Array.isArray(raw.downloads) ? raw.downloads.filter((item) => item && typeof item.url === "string") : []
+      };
+    } catch {
+      return emptyState();
+    }
+  }
+  save() {
+    if (this.writeTimer) return;
+    this.writeTimer = setTimeout(() => {
+      this.writeTimer = null;
+      try {
+        import_node_fs8.default.mkdirSync(this.dataDir, { recursive: true });
+        const tmp = this.file + ".tmp";
+        import_node_fs8.default.writeFileSync(tmp, JSON.stringify(this.state, null, 2), "utf8");
+        import_node_fs8.default.renameSync(tmp, this.file);
+      } catch {
+      }
+    }, 400);
+    this.writeTimer.unref?.();
+  }
+  flush() {
+    if (this.writeTimer) {
+      clearTimeout(this.writeTimer);
+      this.writeTimer = null;
+    }
+    try {
+      import_node_fs8.default.mkdirSync(this.dataDir, { recursive: true });
+      import_node_fs8.default.writeFileSync(this.file, JSON.stringify(this.state, null, 2), "utf8");
+    } catch {
+    }
+  }
+  snapshot() {
+    return {
+      home: this.state.home,
+      bookmarks: [...this.state.bookmarks],
+      history: [...this.state.history],
+      downloads: [...this.state.downloads]
+    };
+  }
+  setHome(url) {
+    const next = url.trim();
+    if (!/^https?:\/\//i.test(next)) return this.state.home;
+    this.state.home = next;
+    this.save();
+    return next;
+  }
+  addBookmark(url, title) {
+    const clean = url.trim();
+    if (!/^https?:\/\//i.test(clean)) return null;
+    if (this.state.bookmarks.some((item) => item.url === clean)) return null;
+    const bookmark = {
+      id: "bm-" + this.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6),
+      url: clean,
+      title: title.trim() || clean,
+      createdAt: this.now()
+    };
+    this.state.bookmarks = [bookmark, ...this.state.bookmarks].slice(0, 300);
+    this.save();
+    return bookmark;
+  }
+  removeBookmark(id) {
+    const before = this.state.bookmarks.length;
+    this.state.bookmarks = this.state.bookmarks.filter((item) => item.id !== id);
+    if (this.state.bookmarks.length === before) return false;
+    this.save();
+    return true;
+  }
+  recordVisit(url, title) {
+    const clean = url.trim();
+    if (!/^https?:\/\//i.test(clean)) return;
+    const existing = this.state.history.find((item) => item.url === clean);
+    if (existing) {
+      existing.visitedAt = this.now();
+      existing.visits += 1;
+      if (title.trim()) existing.title = title.trim();
+    } else {
+      this.state.history = [
+        {
+          id: "h-" + this.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6),
+          url: clean,
+          title: title.trim() || clean,
+          visitedAt: this.now(),
+          visits: 1
+        },
+        ...this.state.history
+      ].slice(0, MAX_HISTORY);
+    }
+    this.save();
+  }
+  clearHistory() {
+    const count = this.state.history.length;
+    this.state.history = [];
+    this.save();
+    return count;
+  }
+  removeHistory(id) {
+    const before = this.state.history.length;
+    this.state.history = this.state.history.filter((item) => item.id !== id);
+    if (this.state.history.length === before) return false;
+    this.save();
+    return true;
+  }
+  recordDownload(input) {
+    const entry = {
+      ...input,
+      id: "d-" + this.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6),
+      at: this.now()
+    };
+    this.state.downloads = [entry, ...this.state.downloads].slice(0, MAX_DOWNLOADS);
+    this.save();
+    return entry;
+  }
+  clearDownloads() {
+    const count = this.state.downloads.length;
+    this.state.downloads = [];
+    this.save();
+    return count;
+  }
+};
+
+// packages/mobile-host/src/browserRoutes.ts
+async function handleBrowserRoutes(deps) {
+  const { pathname, method, readBody, sendJson: sendJson2, res, store } = deps;
+  if (!pathname.startsWith("/api/browser/")) return false;
+  if (pathname === "/api/browser/state") {
+    if (method !== "GET") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    sendJson2(res, 200, store.snapshot());
+    return true;
+  }
+  if (pathname === "/api/browser/home") {
+    if (method !== "POST") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    const body = await readBody();
+    const url = typeof body.url === "string" ? body.url : "";
+    sendJson2(res, 200, { ok: true, home: store.setHome(url) });
+    return true;
+  }
+  if (pathname === "/api/browser/visit") {
+    if (method !== "POST") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    const body = await readBody();
+    const url = typeof body.url === "string" ? body.url : "";
+    const title = typeof body.title === "string" ? body.title : "";
+    if (!url) {
+      sendJson2(res, 400, { error: "\u7F3A\u5C11 url" });
+      return true;
+    }
+    store.recordVisit(url, title);
+    sendJson2(res, 200, { ok: true });
+    return true;
+  }
+  if (pathname === "/api/browser/bookmark") {
+    if (method !== "POST") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    const body = await readBody();
+    const url = typeof body.url === "string" ? body.url : "";
+    const title = typeof body.title === "string" ? body.title : "";
+    if (!url) {
+      sendJson2(res, 400, { error: "\u7F3A\u5C11 url" });
+      return true;
+    }
+    const bookmark = store.addBookmark(url, title);
+    sendJson2(res, 200, { ok: true, added: bookmark !== null, bookmarks: store.snapshot().bookmarks });
+    return true;
+  }
+  if (pathname === "/api/browser/bookmark/remove") {
+    if (method !== "POST") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    const body = await readBody();
+    const id = typeof body.id === "string" ? body.id : "";
+    sendJson2(res, 200, { ok: store.removeBookmark(id), bookmarks: store.snapshot().bookmarks });
+    return true;
+  }
+  if (pathname === "/api/browser/history/clear") {
+    if (method !== "POST") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    sendJson2(res, 200, { ok: true, cleared: store.clearHistory() });
+    return true;
+  }
+  if (pathname === "/api/browser/history/remove") {
+    if (method !== "POST") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    const body = await readBody();
+    const id = typeof body.id === "string" ? body.id : "";
+    sendJson2(res, 200, { ok: store.removeHistory(id), history: store.snapshot().history });
+    return true;
+  }
+  if (pathname === "/api/browser/downloads/clear") {
+    if (method !== "POST") {
+      sendJson2(res, 405, { error: "\u65B9\u6CD5\u4E0D\u5141\u8BB8" });
+      return true;
+    }
+    sendJson2(res, 200, { ok: true, cleared: store.clearDownloads() });
+    return true;
+  }
+  sendJson2(res, 404, { error: "\u672A\u627E\u5230\u8BE5\u63A5\u53E3" });
+  return true;
+}
+
 // packages/mobile-host/src/modelLimits.ts
 function activeModel(current) {
   return (current.llm.providers ?? []).find((provider) => provider.id === current.llm.activeProviderId)?.models.find((model) => model.id === current.llm.model);
@@ -23348,8 +23631,8 @@ function allSessionIds(deps) {
 
 // packages/mobile-host/src/extensionHost.ts
 var import_node_child_process7 = require("node:child_process");
-var import_node_fs8 = __toESM(require("node:fs"), 1);
-var import_node_path9 = __toESM(require("node:path"), 1);
+var import_node_fs9 = __toESM(require("node:fs"), 1);
+var import_node_path10 = __toESM(require("node:path"), 1);
 var import_node_readline = __toESM(require("node:readline"), 1);
 
 // packages/core/dist/extensionWorker.js
@@ -23450,7 +23733,7 @@ var MobileExtensionHost = class {
   initialized = false;
   loadEnabled() {
     try {
-      const raw = JSON.parse(import_node_fs8.default.readFileSync(this.opts.stateFile, "utf8"));
+      const raw = JSON.parse(import_node_fs9.default.readFileSync(this.opts.stateFile, "utf8"));
       if (Array.isArray(raw.enabled)) {
         this.enabled = new Set(raw.enabled.filter((x) => typeof x === "string"));
         this.initialized = true;
@@ -23460,8 +23743,8 @@ var MobileExtensionHost = class {
   }
   saveEnabled() {
     try {
-      import_node_fs8.default.mkdirSync(import_node_path9.default.dirname(this.opts.stateFile), { recursive: true });
-      import_node_fs8.default.writeFileSync(this.opts.stateFile, JSON.stringify({ enabled: [...this.enabled], version: 1 }, null, 2), "utf8");
+      import_node_fs9.default.mkdirSync(import_node_path10.default.dirname(this.opts.stateFile), { recursive: true });
+      import_node_fs9.default.writeFileSync(this.opts.stateFile, JSON.stringify({ enabled: [...this.enabled], version: 1 }, null, 2), "utf8");
     } catch {
     }
   }
@@ -23470,16 +23753,16 @@ var MobileExtensionHost = class {
     const out = [];
     let entries;
     try {
-      entries = import_node_fs8.default.readdirSync(this.opts.dir, { withFileTypes: true });
+      entries = import_node_fs9.default.readdirSync(this.opts.dir, { withFileTypes: true });
     } catch {
       return out;
     }
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
-      const dir = import_node_path9.default.join(this.opts.dir, entry.name);
+      const dir = import_node_path10.default.join(this.opts.dir, entry.name);
       let raw;
       try {
-        raw = JSON.parse(import_node_fs8.default.readFileSync(import_node_path9.default.join(dir, MANIFEST_FILE), "utf8"));
+        raw = JSON.parse(import_node_fs9.default.readFileSync(import_node_path10.default.join(dir, MANIFEST_FILE), "utf8"));
       } catch {
         continue;
       }
@@ -23547,16 +23830,16 @@ var MobileExtensionHost = class {
   resolveWorker() {
     const candidates = this.opts.workerScript === "auto" ? [
       // APK：worker 与 cli.js 同目录（assets/runtime/），node 在 bin/ 下
-      import_node_path9.default.join(import_node_path9.default.dirname(process.argv[1] ?? ""), "extensionWorker.mjs"),
-      import_node_path9.default.join(import_node_path9.default.dirname(process.execPath), "extensionWorker.mjs"),
-      import_node_path9.default.join(import_node_path9.default.dirname(process.execPath), "..", "extensionWorker.mjs"),
+      import_node_path10.default.join(import_node_path10.default.dirname(process.argv[1] ?? ""), "extensionWorker.mjs"),
+      import_node_path10.default.join(import_node_path10.default.dirname(process.execPath), "extensionWorker.mjs"),
+      import_node_path10.default.join(import_node_path10.default.dirname(process.execPath), "..", "extensionWorker.mjs"),
       // 开发：仓库源码目录
-      import_node_path9.default.resolve("packages/shell/src/main/extensionWorker.mjs")
+      import_node_path10.default.resolve("packages/shell/src/main/extensionWorker.mjs")
     ] : Array.isArray(this.opts.workerScript) ? this.opts.workerScript : [this.opts.workerScript];
     for (const candidate of candidates) {
       if (!candidate) continue;
       try {
-        if (import_node_fs8.default.statSync(candidate).isFile()) return candidate;
+        if (import_node_fs9.default.statSync(candidate).isFile()) return candidate;
       } catch {
       }
     }
@@ -23749,8 +24032,8 @@ var MobileExtensionHost = class {
 
 // packages/mobile-host/src/mcpHost.ts
 var import_node_child_process8 = require("node:child_process");
-var import_node_fs9 = __toESM(require("node:fs"), 1);
-var import_node_path10 = __toESM(require("node:path"), 1);
+var import_node_fs10 = __toESM(require("node:fs"), 1);
+var import_node_path11 = __toESM(require("node:path"), 1);
 var CONNECT_TIMEOUT_MS = 2e4;
 var CALL_TIMEOUT_MS2 = 3e4;
 var STDERR_RING = 40;
@@ -23772,8 +24055,8 @@ var McpHost = class {
   /* ─────────────────────────── 配置 ─────────────────────────── */
   readConfig() {
     try {
-      if (!import_node_fs9.default.existsSync(this.opts.configFile)) return [];
-      const raw = JSON.parse(import_node_fs9.default.readFileSync(this.opts.configFile, "utf8"));
+      if (!import_node_fs10.default.existsSync(this.opts.configFile)) return [];
+      const raw = JSON.parse(import_node_fs10.default.readFileSync(this.opts.configFile, "utf8"));
       if (!Array.isArray(raw)) return [];
       return raw.map((item) => {
         try {
@@ -23787,8 +24070,8 @@ var McpHost = class {
     }
   }
   writeConfig(list) {
-    import_node_fs9.default.mkdirSync(import_node_path10.default.dirname(this.opts.configFile), { recursive: true });
-    import_node_fs9.default.writeFileSync(this.opts.configFile, JSON.stringify(list, null, 2), "utf8");
+    import_node_fs10.default.mkdirSync(import_node_path11.default.dirname(this.opts.configFile), { recursive: true });
+    import_node_fs10.default.writeFileSync(this.opts.configFile, JSON.stringify(list, null, 2), "utf8");
   }
   slug(name, existing) {
     const base = name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "mcp";
@@ -24033,8 +24316,8 @@ var McpHost = class {
       if (msg.method === "roots/list") {
         try {
           const roots = (this.opts.roots?.(conn.rootsSessionId) ?? []).map((root) => ({
-            uri: "file://" + import_node_path10.default.resolve(root).replace(/\\/g, "/"),
-            name: import_node_path10.default.basename(root) || root
+            uri: "file://" + import_node_path11.default.resolve(root).replace(/\\/g, "/"),
+            name: import_node_path11.default.basename(root) || root
           }));
           this.sendRaw(conn, { jsonrpc: "2.0", id: msg.id, result: { roots } });
         } catch {
@@ -24376,13 +24659,13 @@ var McpHost = class {
 function resolveMcpCommand(command) {
   const name = command.trim();
   if (!name) return name;
-  if (import_node_path10.default.isAbsolute(name)) return name;
-  const base = import_node_path10.default.basename(name).replace(/\.exe$/i, "").toLowerCase();
+  if (import_node_path11.default.isAbsolute(name)) return name;
+  const base = import_node_path11.default.basename(name).replace(/\.exe$/i, "").toLowerCase();
   const exe = process.execPath;
   if (base === "node" || base === "nodejs") return exe;
   if (base === "bash" || base === "sh") {
-    const sibling = import_node_path10.default.join(import_node_path10.default.dirname(exe), "bash");
-    return import_node_fs9.default.existsSync(sibling) ? sibling : name;
+    const sibling = import_node_path11.default.join(import_node_path11.default.dirname(exe), "bash");
+    return import_node_fs10.default.existsSync(sibling) ? sibling : name;
   }
   if (base === "npx" || base === "npm" || base === "pnpm" || base === "yarn" || base === "uvx" || base === "uv") {
     throw new Error(
@@ -24447,30 +24730,30 @@ function installKernelUpgrade(deps, server) {
 
 // packages/mobile-host/src/auth.ts
 var import_node_crypto4 = require("node:crypto");
-var import_node_fs10 = __toESM(require("node:fs"), 1);
-var import_node_path11 = __toESM(require("node:path"), 1);
+var import_node_fs11 = __toESM(require("node:fs"), 1);
+var import_node_path12 = __toESM(require("node:path"), 1);
 function sameSecret(a, b) {
   const da = (0, import_node_crypto4.createHash)("sha256").update(a).digest();
   const db = (0, import_node_crypto4.createHash)("sha256").update(b).digest();
   return (0, import_node_crypto4.timingSafeEqual)(da, db);
 }
 function loadOrCreateToken(dataDir) {
-  const file = import_node_path11.default.join(dataDir, "mobile-token.json");
+  const file = import_node_path12.default.join(dataDir, "mobile-token.json");
   try {
-    const parsed = JSON.parse(import_node_fs10.default.readFileSync(file, "utf8"));
+    const parsed = JSON.parse(import_node_fs11.default.readFileSync(file, "utf8"));
     if (typeof parsed.token === "string" && parsed.token.length >= 32) return parsed.token;
   } catch {
   }
   const token = (0, import_node_crypto4.randomBytes)(32).toString("base64url");
   try {
-    import_node_fs10.default.mkdirSync(dataDir, { recursive: true });
-    import_node_fs10.default.writeFileSync(
+    import_node_fs11.default.mkdirSync(dataDir, { recursive: true });
+    import_node_fs11.default.writeFileSync(
       file,
       JSON.stringify({ token, createdAt: (/* @__PURE__ */ new Date()).toISOString() }) + "\n",
       { mode: 384 }
     );
     try {
-      import_node_fs10.default.chmodSync(file, 384);
+      import_node_fs11.default.chmodSync(file, 384);
     } catch {
     }
   } catch {
@@ -24526,14 +24809,14 @@ function describeMobileLlm(info) {
 }
 
 // packages/mobile-host/src/memory.ts
-var import_node_fs11 = __toESM(require("node:fs"), 1);
-var import_node_path12 = __toESM(require("node:path"), 1);
+var import_node_fs12 = __toESM(require("node:fs"), 1);
+var import_node_path13 = __toESM(require("node:path"), 1);
 var WORKSPACE = "default";
 var AGENT = "loopsoar-mobile";
 var HostMemory = class {
   constructor(dataDir) {
     this.dataDir = dataDir;
-    this.file = import_node_path12.default.join(dataDir, "memory.json");
+    this.file = import_node_path13.default.join(dataDir, "memory.json");
     this.store = new MemoryStore({ agentId: AGENT, workspaceId: WORKSPACE });
     this.load();
   }
@@ -24542,7 +24825,7 @@ var HostMemory = class {
   writeTimer = null;
   load() {
     try {
-      const raw = import_node_fs11.default.readFileSync(this.file, "utf8");
+      const raw = import_node_fs12.default.readFileSync(this.file, "utf8");
       const parsed = JSON.parse(raw);
       this.store.restore(parsed);
     } catch {
@@ -24559,10 +24842,10 @@ var HostMemory = class {
   }
   flush() {
     try {
-      import_node_fs11.default.mkdirSync(this.dataDir, { recursive: true });
+      import_node_fs12.default.mkdirSync(this.dataDir, { recursive: true });
       const tmp = this.file + ".tmp";
-      import_node_fs11.default.writeFileSync(tmp, JSON.stringify(this.store.snapshot()), "utf8");
-      import_node_fs11.default.renameSync(tmp, this.file);
+      import_node_fs12.default.writeFileSync(tmp, JSON.stringify(this.store.snapshot()), "utf8");
+      import_node_fs12.default.renameSync(tmp, this.file);
     } catch {
     }
   }
@@ -24581,6 +24864,50 @@ var HostMemory = class {
     ]);
     this.scheduleSave();
     return result.added;
+  }
+  /**
+   * 一轮对话结束后自动抽取记忆（与 PC 的 `MemoryService.captureFromTurn` 同一套）。
+   *
+   * 为什么移动端此前"记忆永远是 0 条"：宿主只注册了 `memory_add` 工具，
+   * 但没有任何东西在**回合结束时**去抽候选——模型不主动调用就永远没有记忆。
+   * PC 是在 done 时调 `extractMemoryCandidates`（正则规则库）再走五闸写入，
+   * 这里原样复用同一份 core 逻辑（规则、分类、重要度、去重、合并都在 store 里）。
+   */
+  /**
+   * 便捷入口：给一轮对话文本就抽记忆；真的写入了才返回 true。
+   *
+   * 返回布尔而不是计数：调用方（宿主）只关心"要不要广播一次刷新"，
+   * 计数属于诊断信息，不该出现在热路径的调用点。
+   */
+  captureTurn(userMessage, assistantReply, sessionId) {
+    if (!userMessage || !assistantReply) return false;
+    const captured = this.captureFromTurn({ userMessage, assistantReply, ...sessionId ? { sessionId } : {} });
+    return captured.added > 0 || captured.merged > 0;
+  }
+  captureFromTurn(input) {
+    const candidates = extractMemoryCandidates({
+      userMessage: input.userMessage,
+      assistantReply: input.assistantReply
+    });
+    if (candidates.length === 0) return { added: 0, merged: 0, deduped: 0 };
+    const result = this.store.write(
+      candidates.map((candidate) => ({
+        ...candidate,
+        workspaceId: WORKSPACE,
+        provenance: {
+          ...input.sessionId ? { sessionId: input.sessionId } : {},
+          workspaceId: WORKSPACE,
+          trust: candidate.source === "assistant" ? "agent" : "user",
+          capturedBy: "auto"
+        }
+      }))
+    );
+    if (result.added.length > 0 || result.merged.length > 0) this.scheduleSave();
+    return {
+      added: result.added.length,
+      merged: result.merged.length,
+      deduped: result.deduped.length
+    };
   }
   /** 编辑：与 PC 的"编辑"同一入口（store.update 会重建索引/更新时间）。 */
   update(id, patch) {
@@ -24789,25 +25116,25 @@ function replayJournals(opts) {
 }
 
 // packages/mobile-host/src/runLog.ts
-var import_node_fs12 = __toESM(require("node:fs"), 1);
-var import_node_path13 = __toESM(require("node:path"), 1);
+var import_node_fs13 = __toESM(require("node:fs"), 1);
+var import_node_path14 = __toESM(require("node:path"), 1);
 var RunLogStore = class {
   dir;
   streams = /* @__PURE__ */ new Map();
   stats = { written: 0, skipped: 0, conflicts: 0, failed: 0 };
   constructor(dataDir) {
-    this.dir = import_node_path13.default.join(dataDir, "runs");
-    import_node_fs12.default.mkdirSync(this.dir, { recursive: true });
+    this.dir = import_node_path14.default.join(dataDir, "runs");
+    import_node_fs13.default.mkdirSync(this.dir, { recursive: true });
   }
   fileOf(sessionId) {
-    return import_node_path13.default.join(this.dir, sanitizeSessionId(sessionId) + ".jsonl");
+    return import_node_path14.default.join(this.dir, sanitizeSessionId(sessionId) + ".jsonl");
   }
   /** 读取某会话的完整运行日志（含坏行与缺口，交给调用方决定怎么呈现）。 */
   read(sessionId) {
     const file = this.fileOf(sessionId);
-    if (!import_node_fs12.default.existsSync(file)) return { events: [], corrupt: [], lastSeq: 0, gaps: [] };
+    if (!import_node_fs13.default.existsSync(file)) return { events: [], corrupt: [], lastSeq: 0, gaps: [] };
     try {
-      return readJournal(import_node_fs12.default.readFileSync(file, "utf8"));
+      return readJournal(import_node_fs13.default.readFileSync(file, "utf8"));
     } catch (err) {
       return {
         events: [],
@@ -24821,7 +25148,7 @@ var RunLogStore = class {
   sessionIds() {
     try {
       const ids = [];
-      for (const entry of import_node_fs12.default.readdirSync(this.dir)) {
+      for (const entry of import_node_fs13.default.readdirSync(this.dir)) {
         if (!entry.endsWith(".jsonl")) continue;
         const id = sanitizeSessionId(entry.slice(0, entry.length - ".jsonl".length));
         if (id !== null) ids.push(id);
@@ -24839,14 +25166,14 @@ var RunLogStore = class {
     const sink = {
       append: (line) => {
         try {
-          import_node_fs12.default.appendFileSync(file, line, "utf8");
+          import_node_fs13.default.appendFileSync(file, line, "utf8");
         } catch {
           this.stats.failed += 1;
         }
       },
       size: () => {
         try {
-          return import_node_fs12.default.statSync(file).size;
+          return import_node_fs13.default.statSync(file).size;
         } catch {
           return 0;
         }
@@ -24901,7 +25228,7 @@ var RunLogStore = class {
     this.streams.delete(sessionId);
     try {
       const file = this.fileOf(sessionId);
-      if (import_node_fs12.default.existsSync(file)) import_node_fs12.default.rmSync(file, { force: true });
+      if (import_node_fs13.default.existsSync(file)) import_node_fs13.default.rmSync(file, { force: true });
       return true;
     } catch {
       return false;
@@ -24910,8 +25237,8 @@ var RunLogStore = class {
 };
 
 // packages/mobile-host/src/rules.ts
-var import_node_fs13 = __toESM(require("node:fs"), 1);
-var import_node_path14 = __toESM(require("node:path"), 1);
+var import_node_fs14 = __toESM(require("node:fs"), 1);
+var import_node_path15 = __toESM(require("node:path"), 1);
 
 // packages/core/dist/rules/document.js
 var NEGATIVE = /(不要|禁止|不得|不能|不允许|严禁|别再|请勿|绝不|never|do not|don't|must not|cannot|can't)/i;
@@ -24991,9 +25318,9 @@ function pathFromWriteRule(text) {
   if (zh) {
     const after = text.slice((zh.index ?? 0) + zh[0].length).replace(/^(在|对|把|将)?\s*/, "");
     const token = after.match(/^([^\s，,。；;]+)/)?.[1] ?? "";
-    const path27 = cleanPath(token);
-    if (path27)
-      return path27;
+    const path28 = cleanPath(token);
+    if (path28)
+      return path28;
   }
   const en = text.match(EN_WRITE);
   return en ? cleanPath(en[1]) : null;
@@ -25003,9 +25330,9 @@ function pathFromReadRule(text) {
   if (zh) {
     const after = text.slice((zh.index ?? 0) + zh[0].length).replace(/^(在|对|把|将)?\s*/, "");
     const token = after.match(/^([^\s，,。；;]+)/)?.[1] ?? "";
-    const path27 = cleanPath(token);
-    if (path27)
-      return path27;
+    const path28 = cleanPath(token);
+    if (path28)
+      return path28;
   }
   const en = text.match(EN_READ);
   return en ? cleanPath(en[1]) : null;
@@ -25152,20 +25479,20 @@ function checkCommandGuards(guards, command) {
 }
 
 // packages/mobile-host/src/rules.ts
-var RULE_FILES = ["AGENTS.md", "agents.md", import_node_path14.default.join(".loopsoar", "AGENTS.md")];
+var RULE_FILES = ["AGENTS.md", "agents.md", import_node_path15.default.join(".loopsoar", "AGENTS.md")];
 var MAX_RULE_BYTES = 64 * 1024;
 var EMPTY = { sources: [], guards: [], commandGuards: [], prompt: "" };
 function loadRules(workspaceRoot) {
   const sources = [];
   const seen = /* @__PURE__ */ new Set();
   for (const relative of RULE_FILES) {
-    const file = import_node_path14.default.resolve(workspaceRoot, relative);
+    const file = import_node_path15.default.resolve(workspaceRoot, relative);
     try {
-      const stat2 = import_node_fs13.default.statSync(file);
+      const stat2 = import_node_fs14.default.statSync(file);
       if (!stat2.isFile() || stat2.size > MAX_RULE_BYTES) continue;
       const real = (() => {
         try {
-          return import_node_fs13.default.realpathSync(file);
+          return import_node_fs14.default.realpathSync(file);
         } catch {
           return file;
         }
@@ -25173,7 +25500,7 @@ function loadRules(workspaceRoot) {
       const key = process.platform === "win32" || process.platform === "darwin" ? real.toLowerCase() : real;
       if (seen.has(key)) continue;
       seen.add(key);
-      const text = import_node_fs13.default.readFileSync(file, "utf8");
+      const text = import_node_fs14.default.readFileSync(file, "utf8");
       if (text.trim().length === 0) continue;
       sources.push({ id: relative, text });
     } catch {
@@ -25211,14 +25538,14 @@ function guardToolCall(rules, input) {
 }
 
 // packages/mobile-host/src/sessionMeta.ts
-var import_node_fs14 = __toESM(require("node:fs"), 1);
-var import_node_path15 = __toESM(require("node:path"), 1);
+var import_node_fs15 = __toESM(require("node:fs"), 1);
+var import_node_path16 = __toESM(require("node:path"), 1);
 var SessionMetaStore = class {
   constructor(dataDir) {
     this.dataDir = dataDir;
-    this.file = import_node_path15.default.join(dataDir, "sessions.json");
+    this.file = import_node_path16.default.join(dataDir, "sessions.json");
     try {
-      const parsed = JSON.parse(import_node_fs14.default.readFileSync(this.file, "utf8"));
+      const parsed = JSON.parse(import_node_fs15.default.readFileSync(this.file, "utf8"));
       if (parsed && typeof parsed === "object") this.data = parsed;
     } catch {
     }
@@ -25249,18 +25576,18 @@ var SessionMetaStore = class {
   }
   save() {
     try {
-      import_node_fs14.default.mkdirSync(this.dataDir, { recursive: true });
+      import_node_fs15.default.mkdirSync(this.dataDir, { recursive: true });
       const tmp = this.file + ".tmp";
-      import_node_fs14.default.writeFileSync(tmp, JSON.stringify(this.data, null, 2) + "\n", "utf8");
-      import_node_fs14.default.renameSync(tmp, this.file);
+      import_node_fs15.default.writeFileSync(tmp, JSON.stringify(this.data, null, 2) + "\n", "utf8");
+      import_node_fs15.default.renameSync(tmp, this.file);
     } catch {
     }
   }
 };
 
 // packages/mobile-host/src/workspaces.ts
-var import_node_fs15 = __toESM(require("node:fs"), 1);
-var import_node_path16 = __toESM(require("node:path"), 1);
+var import_node_fs16 = __toESM(require("node:fs"), 1);
+var import_node_path17 = __toESM(require("node:path"), 1);
 var DEFAULT_WORKSPACE_ID3 = "default";
 var NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u;
 var REGISTRY_FILE = "workspaces.json";
@@ -25281,9 +25608,9 @@ function resolveInside(rootDir, id) {
   if (!id || id === DEFAULT_WORKSPACE_ID3) return null;
   const relative = toPosixRelative(id);
   if (!relative) return null;
-  const target = import_node_path16.default.resolve(rootDir, relative);
+  const target = import_node_path17.default.resolve(rootDir, relative);
   if (target === rootDir) return null;
-  if (!target.startsWith(rootDir + import_node_path16.default.sep)) return null;
+  if (!target.startsWith(rootDir + import_node_path17.default.sep)) return null;
   return target;
 }
 var WorkspaceStore = class {
@@ -25292,8 +25619,8 @@ var WorkspaceStore = class {
   /** 已登记的相对路径（"/" 分隔，去重、去越界）。 */
   registered;
   constructor(rootDir, dataDir) {
-    this.rootDir = import_node_path16.default.resolve(rootDir);
-    this.registryPath = import_node_path16.default.join(import_node_path16.default.resolve(dataDir), REGISTRY_FILE);
+    this.rootDir = import_node_path17.default.resolve(rootDir);
+    this.registryPath = import_node_path17.default.join(import_node_path17.default.resolve(dataDir), REGISTRY_FILE);
     this.registered = this.readRegistry();
   }
   /**
@@ -25304,7 +25631,7 @@ var WorkspaceStore = class {
   readRegistry() {
     let parsed;
     try {
-      parsed = JSON.parse(import_node_fs15.default.readFileSync(this.registryPath, "utf8"));
+      parsed = JSON.parse(import_node_fs16.default.readFileSync(this.registryPath, "utf8"));
     } catch {
       return [];
     }
@@ -25320,8 +25647,8 @@ var WorkspaceStore = class {
     return out;
   }
   writeRegistry() {
-    import_node_fs15.default.mkdirSync(import_node_path16.default.dirname(this.registryPath), { recursive: true });
-    import_node_fs15.default.writeFileSync(this.registryPath, JSON.stringify(this.registered, null, 2) + "\n", "utf8");
+    import_node_fs16.default.mkdirSync(import_node_path17.default.dirname(this.registryPath), { recursive: true });
+    import_node_fs16.default.writeFileSync(this.registryPath, JSON.stringify(this.registered, null, 2) + "\n", "utf8");
   }
   /** 默认 + 根下一层子目录 ∪ 登记表（按 id 去重；登记项即使不是直接子目录也列出）。 */
   list() {
@@ -25331,7 +25658,7 @@ var WorkspaceStore = class {
     const seen = /* @__PURE__ */ new Set([DEFAULT_WORKSPACE_ID3]);
     let entries = [];
     try {
-      entries = import_node_fs15.default.readdirSync(this.rootDir, { withFileTypes: true });
+      entries = import_node_fs16.default.readdirSync(this.rootDir, { withFileTypes: true });
     } catch {
       entries = [];
     }
@@ -25343,7 +25670,7 @@ var WorkspaceStore = class {
       items.push({
         id: entry.name,
         name: entry.name,
-        path: import_node_path16.default.join(this.rootDir, entry.name),
+        path: import_node_path17.default.join(this.rootDir, entry.name),
         exists: true
       });
     }
@@ -25354,7 +25681,7 @@ var WorkspaceStore = class {
       seen.add(relative);
       items.push({
         id: relative,
-        name: import_node_path16.default.basename(absolute),
+        name: import_node_path17.default.basename(absolute),
         path: absolute,
         exists: isDirectory(absolute)
       });
@@ -25372,25 +25699,25 @@ var WorkspaceStore = class {
   add(rawPath) {
     const trimmed = rawPath.trim();
     if (!trimmed) throw badRequest("\u7F3A\u5C11\u76EE\u5F55\u8DEF\u5F84");
-    const absolute = import_node_path16.default.resolve(trimmed);
+    const absolute = import_node_path17.default.resolve(trimmed);
     if (absolute === this.rootDir) throw badRequest("\u6839\u76EE\u5F55\u5DF2\u662F\u9ED8\u8BA4\u5DE5\u4F5C\u533A\uFF0C\u4E0D\u9700\u8981\u91CD\u590D\u767B\u8BB0");
-    if (!absolute.startsWith(this.rootDir + import_node_path16.default.sep)) {
+    if (!absolute.startsWith(this.rootDir + import_node_path17.default.sep)) {
       throw badRequest("\u76EE\u5F55\u4E0D\u5728\u5DE5\u4F5C\u533A\u6839\u5185\uFF1A" + absolute);
     }
     let stat2;
     try {
-      stat2 = import_node_fs15.default.statSync(absolute);
+      stat2 = import_node_fs16.default.statSync(absolute);
     } catch {
       throw badRequest("\u76EE\u5F55\u4E0D\u5B58\u5728\uFF1A" + absolute);
     }
     if (!stat2.isDirectory()) throw badRequest("\u4E0D\u662F\u76EE\u5F55\uFF1A" + absolute);
-    const relative = toPosixRelative(import_node_path16.default.relative(this.rootDir, absolute));
+    const relative = toPosixRelative(import_node_path17.default.relative(this.rootDir, absolute));
     if (!relative) throw badRequest("\u76EE\u5F55\u4E0D\u5728\u5DE5\u4F5C\u533A\u6839\u5185\uFF1A" + absolute);
     if (!this.registered.includes(relative)) {
       this.registered.push(relative);
       this.writeRegistry();
     }
-    return { id: relative, name: import_node_path16.default.basename(absolute) || relative, path: absolute, exists: true };
+    return { id: relative, name: import_node_path17.default.basename(absolute) || relative, path: absolute, exists: true };
   }
   /**
    * 建工作区。名字直接当目录名，所以必须先校验：
@@ -25404,13 +25731,13 @@ var WorkspaceStore = class {
     if (name === DEFAULT_WORKSPACE_ID3) {
       throw Object.assign(new Error("\u8BE5\u540D\u5B57\u88AB\u4FDD\u7559"), { statusCode: 400 });
     }
-    const target = import_node_path16.default.join(this.rootDir, name);
+    const target = import_node_path17.default.join(this.rootDir, name);
     const root = this.rootDir;
-    const resolved = import_node_path16.default.resolve(target);
-    if (resolved !== root && !resolved.startsWith(root + import_node_path16.default.sep)) {
+    const resolved = import_node_path17.default.resolve(target);
+    if (resolved !== root && !resolved.startsWith(root + import_node_path17.default.sep)) {
       throw Object.assign(new Error("\u5DE5\u4F5C\u533A\u8DEF\u5F84\u8D8A\u754C"), { statusCode: 400 });
     }
-    import_node_fs15.default.mkdirSync(resolved, { recursive: true });
+    import_node_fs16.default.mkdirSync(resolved, { recursive: true });
     return { id: name, name, path: resolved, exists: true };
   }
   /** 会话工作根：未知/缺失一律回落到根目录（不抛错，避免一条坏 meta 让会话打不开）。 */
@@ -25424,35 +25751,35 @@ var WorkspaceStore = class {
 };
 function isDirectory(target) {
   try {
-    return import_node_fs15.default.statSync(target).isDirectory();
+    return import_node_fs16.default.statSync(target).isDirectory();
   } catch {
     return false;
   }
 }
 
 // packages/mobile-host/src/soulStore.ts
-var import_node_fs16 = __toESM(require("node:fs"), 1);
-var import_node_path17 = __toESM(require("node:path"), 1);
+var import_node_fs17 = __toESM(require("node:fs"), 1);
+var import_node_path18 = __toESM(require("node:path"), 1);
 function readJson(file) {
   try {
-    return JSON.parse(import_node_fs16.default.readFileSync(file, "utf8"));
+    return JSON.parse(import_node_fs17.default.readFileSync(file, "utf8"));
   } catch {
     return void 0;
   }
 }
 function writeJson(file, value) {
   try {
-    import_node_fs16.default.mkdirSync(import_node_path17.default.dirname(file), { recursive: true });
+    import_node_fs17.default.mkdirSync(import_node_path18.default.dirname(file), { recursive: true });
     const tmp = file + ".tmp";
-    import_node_fs16.default.writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", "utf8");
-    import_node_fs16.default.renameSync(tmp, file);
+    import_node_fs17.default.writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n", "utf8");
+    import_node_fs17.default.renameSync(tmp, file);
   } catch {
   }
 }
 function createSoulStore(dataDir) {
-  const dir = import_node_path17.default.join(dataDir, "soul");
-  const gapsFile = import_node_path17.default.join(dir, "gaps.json");
-  const ledgerFile = import_node_path17.default.join(dir, "praxis-ledger.json");
+  const dir = import_node_path18.default.join(dataDir, "soul");
+  const gapsFile = import_node_path18.default.join(dir, "gaps.json");
+  const ledgerFile = import_node_path18.default.join(dir, "praxis-ledger.json");
   let gapsCache = readJson(gapsFile) ?? {};
   let ledgerCache = readJson(ledgerFile);
   return {
@@ -25475,24 +25802,24 @@ function createSoulStore(dataDir) {
 }
 
 // packages/mobile-host/src/skills.ts
-var import_node_fs17 = __toESM(require("node:fs"), 1);
-var import_node_path18 = __toESM(require("node:path"), 1);
+var import_node_fs18 = __toESM(require("node:fs"), 1);
+var import_node_path19 = __toESM(require("node:path"), 1);
 var MAX_FILE_BYTES = 128 * 1024;
 function readSkillsIn(dir, source) {
   const out = [];
   let entries;
   try {
-    entries = import_node_fs17.default.readdirSync(dir, { withFileTypes: true });
+    entries = import_node_fs18.default.readdirSync(dir, { withFileTypes: true });
   } catch {
     return out;
   }
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
-    const file = import_node_path18.default.join(dir, entry.name, "SKILL.md");
+    const file = import_node_path19.default.join(dir, entry.name, "SKILL.md");
     try {
-      const stat2 = import_node_fs17.default.statSync(file);
+      const stat2 = import_node_fs18.default.statSync(file);
       if (!stat2.isFile() || stat2.size > MAX_FILE_BYTES) continue;
-      const raw = import_node_fs17.default.readFileSync(file, "utf8");
+      const raw = import_node_fs18.default.readFileSync(file, "utf8");
       const parsed = parseSkillMarkdown(raw, entry.name);
       out.push({
         name: parsed.frontmatter.name || entry.name,
@@ -25513,8 +25840,8 @@ var SkillHost = class {
   }
   list() {
     return [
-      ...readSkillsIn(import_node_path18.default.join(this.dataDir, "skills"), "data"),
-      ...readSkillsIn(import_node_path18.default.join(this.workspaceRoot, ".loopsoar", "skills"), "workspace")
+      ...readSkillsIn(import_node_path19.default.join(this.dataDir, "skills"), "data"),
+      ...readSkillsIn(import_node_path19.default.join(this.workspaceRoot, ".loopsoar", "skills"), "workspace")
     ];
   }
   get(name) {
@@ -25547,8 +25874,8 @@ var SkillHost = class {
 };
 
 // packages/mobile-host/src/spill.ts
-var import_node_fs18 = __toESM(require("node:fs"), 1);
-var import_node_path19 = __toESM(require("node:path"), 1);
+var import_node_fs19 = __toESM(require("node:fs"), 1);
+var import_node_path20 = __toESM(require("node:path"), 1);
 function sanitizePart(value, fallback) {
   const cleaned = value.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 48);
   return cleaned || fallback;
@@ -25558,16 +25885,16 @@ var HostSpillStore = class {
   now;
   counter = 0;
   constructor(opts) {
-    this.dir = import_node_path19.default.join(opts.dataDir, "spill");
+    this.dir = import_node_path20.default.join(opts.dataDir, "spill");
     this.now = opts.now ?? (() => Date.now());
-    import_node_fs18.default.mkdirSync(this.dir, { recursive: true });
+    import_node_fs19.default.mkdirSync(this.dir, { recursive: true });
   }
   /** 同步落盘：ChatService.spillToolResult 用（返回值直接写进模型的截断标注）。 */
   writeSync(input) {
     const name = sanitizePart(input.toolName, "tool");
     this.counter += 1;
-    const file = import_node_path19.default.join(this.dir, name + "-" + this.now() + "-" + this.counter + ".txt");
-    import_node_fs18.default.writeFileSync(file, input.text, "utf8");
+    const file = import_node_path20.default.join(this.dir, name + "-" + this.now() + "-" + this.counter + ".txt");
+    import_node_fs19.default.writeFileSync(file, input.text, "utf8");
     return file;
   }
   /** 终端 / ExecEngine 用的异步 handler。 */
@@ -25584,7 +25911,7 @@ var HostSpillStore = class {
   /** 当前 spill 文件数（health/调试用）。 */
   count() {
     try {
-      return import_node_fs18.default.readdirSync(this.dir).filter((name) => name.endsWith(".txt")).length;
+      return import_node_fs19.default.readdirSync(this.dir).filter((name) => name.endsWith(".txt")).length;
     } catch {
       return 0;
     }
@@ -25592,8 +25919,8 @@ var HostSpillStore = class {
 };
 
 // packages/mobile-host/src/static.ts
-var import_node_fs19 = __toESM(require("node:fs"), 1);
-var import_node_path20 = __toESM(require("node:path"), 1);
+var import_node_fs20 = __toESM(require("node:fs"), 1);
+var import_node_path21 = __toESM(require("node:path"), 1);
 var CONTENT_TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -25611,7 +25938,7 @@ var CONTENT_TYPES = {
   ".map": "application/json; charset=utf-8"
 };
 function contentTypeOf(file) {
-  return CONTENT_TYPES[import_node_path20.default.extname(file).toLowerCase()] ?? "application/octet-stream";
+  return CONTENT_TYPES[import_node_path21.default.extname(file).toLowerCase()] ?? "application/octet-stream";
 }
 function serveStatic(req, res, rootDir) {
   if (!rootDir) return false;
@@ -25623,18 +25950,18 @@ function serveStatic(req, res, rootDir) {
   } catch {
     pathname = "/";
   }
-  const root = import_node_path20.default.resolve(rootDir);
+  const root = import_node_path21.default.resolve(rootDir);
   const relative = pathname.replace(/^\/+/, "");
-  const candidate = import_node_path20.default.resolve(root, relative);
-  if (candidate !== root && !candidate.startsWith(root + import_node_path20.default.sep)) return false;
-  const indexPath = import_node_path20.default.join(root, "index.html");
+  const candidate = import_node_path21.default.resolve(root, relative);
+  if (candidate !== root && !candidate.startsWith(root + import_node_path21.default.sep)) return false;
+  const indexPath = import_node_path21.default.join(root, "index.html");
   let file = candidate;
   try {
-    const stat2 = import_node_fs19.default.statSync(candidate);
-    if (stat2.isDirectory()) file = import_node_path20.default.join(candidate, "index.html");
+    const stat2 = import_node_fs20.default.statSync(candidate);
+    if (stat2.isDirectory()) file = import_node_path21.default.join(candidate, "index.html");
   } catch {
-    if (import_node_path20.default.extname(candidate) !== "") {
-      if (import_node_fs19.default.existsSync(candidate)) {
+    if (import_node_path21.default.extname(candidate) !== "") {
+      if (import_node_fs20.default.existsSync(candidate)) {
         file = candidate;
       } else {
         res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
@@ -25647,7 +25974,7 @@ function serveStatic(req, res, rootDir) {
   }
   let data;
   try {
-    data = import_node_fs19.default.readFileSync(file);
+    data = import_node_fs20.default.readFileSync(file);
   } catch {
     res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
     res.end("Not Found");
@@ -25982,8 +26309,8 @@ function parse(line) {
 }
 
 // packages/shell-js/dist/expand.js
-var import_node_fs20 = __toESM(require("node:fs"), 1);
-var import_node_path21 = __toESM(require("node:path"), 1);
+var import_node_fs21 = __toESM(require("node:fs"), 1);
+var import_node_path22 = __toESM(require("node:path"), 1);
 var TILDE = "~";
 var BACKTICK = String.fromCharCode(96);
 function matchParen(text, from) {
@@ -26176,12 +26503,12 @@ function glob(word, ctx) {
   if (word.includes("/") && word.split("/").slice(0, -1).some((seg) => seg.includes("*"))) {
     return null;
   }
-  const dir = import_node_path21.default.dirname(word);
-  const pattern = import_node_path21.default.basename(word);
-  const base = import_node_path21.default.resolve(ctx.cwd, dir);
+  const dir = import_node_path22.default.dirname(word);
+  const pattern = import_node_path22.default.basename(word);
+  const base = import_node_path22.default.resolve(ctx.cwd, dir);
   let entries;
   try {
-    entries = import_node_fs20.default.readdirSync(base);
+    entries = import_node_fs21.default.readdirSync(base);
   } catch {
     return null;
   }
@@ -26189,7 +26516,7 @@ function glob(word, ctx) {
   const matched = entries.filter((name) => regex.test(name)).sort();
   if (matched.length === 0)
     return null;
-  return matched.map((name) => dir === "." ? name : import_node_path21.default.join(dir, name));
+  return matched.map((name) => dir === "." ? name : import_node_path22.default.join(dir, name));
 }
 function globToRegex2(pattern) {
   let out = "^";
@@ -26246,12 +26573,12 @@ function expandWords(words, ctx) {
 
 // packages/shell-js/dist/exec.js
 var import_node_child_process9 = require("node:child_process");
-var import_node_fs22 = __toESM(require("node:fs"), 1);
-var import_node_path23 = __toESM(require("node:path"), 1);
+var import_node_fs23 = __toESM(require("node:fs"), 1);
+var import_node_path24 = __toESM(require("node:path"), 1);
 
 // packages/shell-js/dist/builtins.js
-var import_node_fs21 = __toESM(require("node:fs"), 1);
-var import_node_path22 = __toESM(require("node:path"), 1);
+var import_node_fs22 = __toESM(require("node:fs"), 1);
+var import_node_path23 = __toESM(require("node:path"), 1);
 var RESET = "\x1B[0m";
 var DIM = "\x1B[2m";
 var BOLD = "\x1B[1m";
@@ -26265,20 +26592,20 @@ function fail(message, code = 1) {
   return { code, stdout: "", stderr: message };
 }
 function resolvePath2(cwd, rootDir, raw) {
-  const target = import_node_path22.default.resolve(cwd, raw);
-  const root = import_node_path22.default.resolve(rootDir);
-  if (target !== root && !target.startsWith(root + import_node_path22.default.sep)) {
+  const target = import_node_path23.default.resolve(cwd, raw);
+  const root = import_node_path23.default.resolve(rootDir);
+  if (target !== root && !target.startsWith(root + import_node_path23.default.sep)) {
     return { ok: false, reason: "\u8DEF\u5F84\u8D8A\u754C\uFF1A\u53EA\u80FD\u8BBF\u95EE\u5DE5\u4F5C\u533A\u5185\u7684\u6587\u4EF6\uFF08" + raw + "\uFF09" };
   }
   return { ok: true, abs: target };
 }
 function shortPath(rootDir, cwd) {
-  const root = import_node_path22.default.resolve(rootDir);
-  const abs = import_node_path22.default.resolve(cwd);
+  const root = import_node_path23.default.resolve(rootDir);
+  const abs = import_node_path23.default.resolve(cwd);
   if (abs === root)
     return "~";
-  if (abs.startsWith(root + import_node_path22.default.sep))
-    return "~/" + import_node_path22.default.relative(root, abs).split(import_node_path22.default.sep).join("/");
+  if (abs.startsWith(root + import_node_path23.default.sep))
+    return "~/" + import_node_path23.default.relative(root, abs).split(import_node_path23.default.sep).join("/");
   return abs;
 }
 function humanSize(bytes) {
@@ -26309,7 +26636,7 @@ function builtinCd(ctx, args) {
   if (!resolved.ok)
     return fail("cd: " + resolved.reason);
   try {
-    const stat2 = import_node_fs21.default.statSync(resolved.abs);
+    const stat2 = import_node_fs22.default.statSync(resolved.abs);
     if (!stat2.isDirectory())
       return fail("cd: \u4E0D\u662F\u76EE\u5F55\uFF1A" + raw);
   } catch {
@@ -26340,7 +26667,7 @@ function builtinLs(ctx, args) {
     }
     let entries;
     try {
-      entries = import_node_fs21.default.readdirSync(resolved.abs, { withFileTypes: true });
+      entries = import_node_fs22.default.readdirSync(resolved.abs, { withFileTypes: true });
     } catch (error) {
       chunks.push(RED + "ls: " + (error instanceof Error ? error.message : String(error)) + RESET);
       exitCode = 1;
@@ -26353,11 +26680,11 @@ function builtinLs(ctx, args) {
     });
     if (long) {
       for (const entry of rows) {
-        const full = import_node_path22.default.join(resolved.abs, entry.name);
+        const full = import_node_path23.default.join(resolved.abs, entry.name);
         let size = 0;
         let stamp = "";
         try {
-          const stat2 = import_node_fs21.default.statSync(full);
+          const stat2 = import_node_fs22.default.statSync(full);
           size = stat2.size;
           stamp = stat2.mtime.toISOString().slice(5, 16).replace("T", " ");
         } catch {
@@ -26384,7 +26711,7 @@ function builtinCat(ctx, args) {
       continue;
     }
     try {
-      const buffer = import_node_fs21.default.readFileSync(resolved.abs);
+      const buffer = import_node_fs22.default.readFileSync(resolved.abs);
       out += buffer.includes(0) ? DIM + "[\u4E8C\u8FDB\u5236\u6587\u4EF6 " + humanSize(buffer.length) + "]" + RESET + "\n" : buffer.toString("utf8");
     } catch (error) {
       out += RED + "cat: " + (error instanceof Error ? error.message : String(error)) + RESET + "\n";
@@ -26430,7 +26757,7 @@ function builtinMkdir(ctx, args) {
     if (!resolved.ok)
       return fail("mkdir: " + resolved.reason);
     try {
-      import_node_fs21.default.mkdirSync(resolved.abs, { recursive: flags.has("p") });
+      import_node_fs22.default.mkdirSync(resolved.abs, { recursive: flags.has("p") });
     } catch (error) {
       return fail("mkdir: " + (error instanceof Error ? error.message : String(error)));
     }
@@ -26446,10 +26773,10 @@ function builtinTouch(ctx, args) {
       return fail("touch: " + resolved.reason);
     try {
       const stamp = /* @__PURE__ */ new Date();
-      if (import_node_fs21.default.existsSync(resolved.abs))
-        import_node_fs21.default.utimesSync(resolved.abs, stamp, stamp);
+      if (import_node_fs22.default.existsSync(resolved.abs))
+        import_node_fs22.default.utimesSync(resolved.abs, stamp, stamp);
       else
-        import_node_fs21.default.writeFileSync(resolved.abs, "");
+        import_node_fs22.default.writeFileSync(resolved.abs, "");
     } catch (error) {
       return fail("touch: " + (error instanceof Error ? error.message : String(error)));
     }
@@ -26457,11 +26784,11 @@ function builtinTouch(ctx, args) {
   return ok();
 }
 function removeRecursive(target) {
-  const stat2 = import_node_fs21.default.lstatSync(target);
+  const stat2 = import_node_fs22.default.lstatSync(target);
   if (stat2.isDirectory())
-    import_node_fs21.default.rmSync(target, { recursive: true, force: true });
+    import_node_fs22.default.rmSync(target, { recursive: true, force: true });
   else
-    import_node_fs21.default.rmSync(target, { force: true });
+    import_node_fs22.default.rmSync(target, { force: true });
 }
 function builtinRm(ctx, args) {
   const { flags, rest } = splitFlags(args);
@@ -26471,13 +26798,13 @@ function builtinRm(ctx, args) {
     const resolved = resolvePath2(ctx.cwd, ctx.rootDir, target);
     if (!resolved.ok)
       return fail("rm: " + resolved.reason);
-    if (!import_node_fs21.default.existsSync(resolved.abs)) {
+    if (!import_node_fs22.default.existsSync(resolved.abs)) {
       if (flags.has("f"))
         continue;
       return fail("rm: \u4E0D\u5B58\u5728\uFF1A" + target);
     }
     try {
-      const stat2 = import_node_fs21.default.statSync(resolved.abs);
+      const stat2 = import_node_fs22.default.statSync(resolved.abs);
       if (stat2.isDirectory() && !flags.has("r") && !flags.has("R")) {
         return fail("rm: \u662F\u76EE\u5F55\uFF0C\u9700\u8981 -r\uFF1A" + target);
       }
@@ -26500,7 +26827,7 @@ function builtinCpMv(ctx, args, move) {
     return fail(name + ": " + destResolved.reason);
   let destIsDir = false;
   try {
-    destIsDir = import_node_fs21.default.statSync(destResolved.abs).isDirectory();
+    destIsDir = import_node_fs22.default.statSync(destResolved.abs).isDirectory();
   } catch {
     destIsDir = false;
   }
@@ -26510,12 +26837,12 @@ function builtinCpMv(ctx, args, move) {
     const resolved = resolvePath2(ctx.cwd, ctx.rootDir, source);
     if (!resolved.ok)
       return fail(name + ": " + resolved.reason);
-    const finalTarget = destIsDir ? import_node_path22.default.join(destResolved.abs, import_node_path22.default.basename(resolved.abs)) : destResolved.abs;
+    const finalTarget = destIsDir ? import_node_path23.default.join(destResolved.abs, import_node_path23.default.basename(resolved.abs)) : destResolved.abs;
     try {
       if (move)
-        import_node_fs21.default.renameSync(resolved.abs, finalTarget);
+        import_node_fs22.default.renameSync(resolved.abs, finalTarget);
       else
-        import_node_fs21.default.cpSync(resolved.abs, finalTarget, { recursive: flags.has("r") || flags.has("R"), force: flags.has("f") });
+        import_node_fs22.default.cpSync(resolved.abs, finalTarget, { recursive: flags.has("r") || flags.has("R"), force: flags.has("f") });
     } catch (error) {
       return fail(name + ": " + (error instanceof Error ? error.message : String(error)));
     }
@@ -26548,7 +26875,7 @@ function readHeadTail(ctx, args, head) {
     if (!resolved.ok)
       return fail("head/tail: " + resolved.reason);
     try {
-      source = import_node_fs21.default.readFileSync(resolved.abs, "utf8");
+      source = import_node_fs22.default.readFileSync(resolved.abs, "utf8");
     } catch (error) {
       return fail("head/tail: " + (error instanceof Error ? error.message : String(error)));
     }
@@ -26568,7 +26895,7 @@ function builtinWc(ctx, args) {
     if (!resolved.ok)
       return fail("wc: " + resolved.reason);
     try {
-      source = import_node_fs21.default.readFileSync(resolved.abs, "utf8");
+      source = import_node_fs22.default.readFileSync(resolved.abs, "utf8");
       label = " " + rest[0];
     } catch (error) {
       return fail("wc: " + (error instanceof Error ? error.message : String(error)));
@@ -26623,7 +26950,7 @@ function builtinGrep(ctx, args) {
       if (!resolved.ok)
         return fail("grep: " + resolved.reason);
       try {
-        scan(import_node_fs21.default.readFileSync(resolved.abs, "utf8"), target);
+        scan(import_node_fs22.default.readFileSync(resolved.abs, "utf8"), target);
       } catch (error) {
         return fail("grep: " + (error instanceof Error ? error.message : String(error)));
       }
@@ -26661,13 +26988,13 @@ function builtinWhich(ctx, args) {
     }
     const exts = process.platform === "win32" ? (ctx.env.PATHEXT ?? ".EXE;.CMD;.BAT;.COM").split(";") : [""];
     let found = "";
-    for (const dir of (ctx.env.PATH ?? "").split(import_node_path22.default.delimiter)) {
+    for (const dir of (ctx.env.PATH ?? "").split(import_node_path23.default.delimiter)) {
       if (!dir)
         continue;
       for (const ext of exts) {
-        const candidate = import_node_path22.default.join(dir, name + ext);
+        const candidate = import_node_path23.default.join(dir, name + ext);
         try {
-          if (import_node_fs21.default.statSync(candidate).isFile()) {
+          if (import_node_fs22.default.statSync(candidate).isFile()) {
             found = candidate;
             break;
           }
@@ -26780,9 +27107,9 @@ var BUILTIN_MAP = new Map(BUILTINS.map((item) => [item.name, item]));
 var MAX_CAPTURE_BYTES = 4 * 1024 * 1024;
 function resolveCommand(name, env, cwd) {
   if (name.includes("/") || name.includes("\\")) {
-    const abs = import_node_path23.default.resolve(cwd, name);
+    const abs = import_node_path24.default.resolve(cwd, name);
     try {
-      import_node_fs22.default.accessSync(abs, import_node_fs22.default.constants.X_OK);
+      import_node_fs23.default.accessSync(abs, import_node_fs23.default.constants.X_OK);
       return abs;
     } catch {
       return null;
@@ -26790,13 +27117,13 @@ function resolveCommand(name, env, cwd) {
   }
   const pathValue = env.PATH ?? env.Path ?? "";
   const exts = process.platform === "win32" ? (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean) : [""];
-  for (const dir of pathValue.split(import_node_path23.default.delimiter)) {
+  for (const dir of pathValue.split(import_node_path24.default.delimiter)) {
     if (!dir)
       continue;
     for (const ext of exts) {
-      const candidate = import_node_path23.default.join(dir, name + ext);
+      const candidate = import_node_path24.default.join(dir, name + ext);
       try {
-        const stat2 = import_node_fs22.default.statSync(candidate);
+        const stat2 = import_node_fs23.default.statSync(candidate);
         if (!stat2.isFile())
           continue;
         if (process.platform === "win32" || (stat2.mode & 73) !== 0)
@@ -26875,9 +27202,9 @@ function writeFile2(target, data, append) {
   if (DEVICE_SINKS.has(target))
     return;
   if (append)
-    import_node_fs22.default.appendFileSync(target, data, "utf8");
+    import_node_fs23.default.appendFileSync(target, data, "utf8");
   else
-    import_node_fs22.default.writeFileSync(target, data, "utf8");
+    import_node_fs23.default.writeFileSync(target, data, "utf8");
 }
 async function runSimpleCommand(command, ctx, stdin) {
   const argv = expandWords(command.words, expandContextOf(ctx));
@@ -26909,7 +27236,7 @@ async function runSimpleCommand(command, ctx, stdin) {
 }
 function safeRead(file) {
   try {
-    return import_node_fs22.default.readFileSync(file, "utf8");
+    return import_node_fs23.default.readFileSync(file, "utf8");
   } catch {
     return "";
   }
@@ -27194,15 +27521,15 @@ async function expandCommandSubstitution(line, opts) {
 }
 
 // packages/shell-js/dist/session.js
-var import_node_fs23 = __toESM(require("node:fs"), 1);
-var import_node_path24 = __toESM(require("node:path"), 1);
+var import_node_fs24 = __toESM(require("node:fs"), 1);
+var import_node_path25 = __toESM(require("node:path"), 1);
 var DEFAULT_ENV = {
   PS1: "",
   TERM: "xterm-256color",
   LANG: "C.UTF-8",
   LC_ALL: "C.UTF-8"
 };
-var MAX_HISTORY = 500;
+var MAX_HISTORY2 = 500;
 var ShellSession = class {
   cwdValue;
   envValue;
@@ -27218,9 +27545,9 @@ var ShellSession = class {
   jobs = [];
   lastBgPid = 0;
   constructor(opts) {
-    this.rootDir = import_node_path24.default.resolve(opts.rootDir);
-    this.cwdValue = opts.cwd ? import_node_path24.default.resolve(opts.cwd) : this.rootDir;
-    if (this.cwdValue !== this.rootDir && !this.cwdValue.startsWith(this.rootDir + import_node_path24.default.sep)) {
+    this.rootDir = import_node_path25.default.resolve(opts.rootDir);
+    this.cwdValue = opts.cwd ? import_node_path25.default.resolve(opts.cwd) : this.rootDir;
+    if (this.cwdValue !== this.rootDir && !this.cwdValue.startsWith(this.rootDir + import_node_path25.default.sep)) {
       this.cwdValue = this.rootDir;
     }
     this.envValue = { ...DEFAULT_ENV, ...opts.env ?? {} };
@@ -27312,7 +27639,7 @@ var ShellSession = class {
     const trimmed = line.trim();
     if (trimmed.length > 0 && this.historyLines[this.historyLines.length - 1] !== trimmed) {
       this.historyLines.push(trimmed);
-      while (this.historyLines.length > MAX_HISTORY)
+      while (this.historyLines.length > MAX_HISTORY2)
         this.historyLines.shift();
       this.historyStore?.save(this.historyLines);
     }
@@ -27391,11 +27718,11 @@ var ShellSession = class {
     if (isCommandPosition) {
       const candidates = new Set(BUILTIN_NAMES);
       const pathValue = this.envValue.PATH ?? process.env.PATH ?? "";
-      for (const dir of pathValue.split(import_node_path24.default.delimiter)) {
+      for (const dir of pathValue.split(import_node_path25.default.delimiter)) {
         if (!dir)
           continue;
         try {
-          for (const entry of import_node_fs23.default.readdirSync(dir))
+          for (const entry of import_node_fs24.default.readdirSync(dir))
             candidates.add(entry);
         } catch {
         }
@@ -27405,9 +27732,9 @@ var ShellSession = class {
     const slash = word.lastIndexOf("/");
     const dirPart = slash >= 0 ? word.slice(0, slash + 1) : "";
     const prefix = slash >= 0 ? word.slice(slash + 1) : word;
-    const base = import_node_path24.default.resolve(this.cwdValue, dirPart || ".");
+    const base = import_node_path25.default.resolve(this.cwdValue, dirPart || ".");
     try {
-      return import_node_fs23.default.readdirSync(base, { withFileTypes: true }).filter((entry) => entry.name.startsWith(prefix)).map((entry) => dirPart + entry.name + (entry.isDirectory() ? "/" : "")).sort().slice(0, 100);
+      return import_node_fs24.default.readdirSync(base, { withFileTypes: true }).filter((entry) => entry.name.startsWith(prefix)).map((entry) => dirPart + entry.name + (entry.isDirectory() ? "/" : "")).sort().slice(0, 100);
     } catch {
       return [];
     }
@@ -27422,12 +27749,12 @@ var ShellSession = class {
 };
 
 // packages/mobile-host/src/shellHistory.ts
-var import_node_fs24 = __toESM(require("node:fs"), 1);
-var import_node_path25 = __toESM(require("node:path"), 1);
+var import_node_fs25 = __toESM(require("node:fs"), 1);
+var import_node_path26 = __toESM(require("node:path"), 1);
 var MAX_LINES = 500;
 function readHistoryFile(dataDir, name) {
   try {
-    const raw = import_node_fs24.default.readFileSync(import_node_path25.default.join(dataDir, name), "utf8");
+    const raw = import_node_fs25.default.readFileSync(import_node_path26.default.join(dataDir, name), "utf8");
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed.filter((line) => typeof line === "string").slice(-MAX_LINES);
@@ -27437,11 +27764,11 @@ function readHistoryFile(dataDir, name) {
 }
 function writeHistoryFile(dataDir, name, lines) {
   try {
-    import_node_fs24.default.mkdirSync(dataDir, { recursive: true });
-    const file = import_node_path25.default.join(dataDir, name);
+    import_node_fs25.default.mkdirSync(dataDir, { recursive: true });
+    const file = import_node_path26.default.join(dataDir, name);
     const tmp = file + ".tmp";
-    import_node_fs24.default.writeFileSync(tmp, JSON.stringify(lines.slice(-MAX_LINES)), "utf8");
-    import_node_fs24.default.renameSync(tmp, file);
+    import_node_fs25.default.writeFileSync(tmp, JSON.stringify(lines.slice(-MAX_LINES)), "utf8");
+    import_node_fs25.default.renameSync(tmp, file);
   } catch {
   }
 }
@@ -28086,20 +28413,164 @@ var TodoStore = class {
 };
 
 // packages/mobile-host/src/tools.ts
-var import_node_fs25 = __toESM(require("node:fs"), 1);
-var import_node_path26 = __toESM(require("node:path"), 1);
+var import_node_fs26 = __toESM(require("node:fs"), 1);
+var import_node_path27 = __toESM(require("node:path"), 1);
+
+// packages/core/dist/searchResults.js
+function looksLikeBlockPage(html) {
+  const head = html.slice(0, 2e4).toLowerCase();
+  return head.includes("unusual traffic") || head.includes("captcha") || head.includes("are you a robot") || head.includes("\u4EBA\u673A\u9A8C\u8BC1") || head.includes("\u5F02\u5E38\u6D41\u91CF") || head.includes("\u5B89\u5168\u6821\u9A8C");
+}
+function decodeEntities2(text) {
+  return text.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, " ").replace(/&#x([0-9a-f]+);/gi, (_m, hex) => String.fromCodePoint(parseInt(hex, 16))).replace(/&#(\d+);/g, (_m, dec) => String.fromCodePoint(Number(dec)));
+}
+function cleanText(html) {
+  return decodeEntities2(html.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+}
+function attrOf(attrs, name) {
+  const match = new RegExp(name + '\\s*=\\s*"([^"]*)"', "i").exec(attrs);
+  return match ? match[1] ?? "" : "";
+}
+function resolveResultUrl(href, baseUrl) {
+  if (!href)
+    return null;
+  let raw = href;
+  const bing = /[?&]u=a1([A-Za-z0-9_-]+)/.exec(raw);
+  if (bing) {
+    try {
+      const padded = bing[1].replace(/-/g, "+").replace(/_/g, "/");
+      const decoded = Buffer.from(padded, "base64").toString("utf8");
+      if (/^https?:\/\//i.test(decoded))
+        raw = decoded;
+    } catch {
+    }
+  }
+  const ddg = /[?&]uddg=([^&]+)/.exec(raw);
+  if (ddg) {
+    try {
+      const decoded = decodeURIComponent(ddg[1]);
+      if (/^https?:\/\//i.test(decoded))
+        raw = decoded;
+    } catch {
+    }
+  }
+  try {
+    const resolved = new URL(raw, baseUrl);
+    return resolved.protocol === "http:" || resolved.protocol === "https:" ? resolved.toString() : null;
+  } catch {
+    return null;
+  }
+}
+function parseBing(html, baseUrl) {
+  const results = [];
+  const starts = [];
+  const startRe = /<li\b[^>]*\bclass\s*=\s*"[^"]*\bb_algo\b[^"]*"[^>]*>/gi;
+  let match;
+  while ((match = startRe.exec(html)) !== null)
+    starts.push(match.index);
+  for (let i = 0; i < starts.length; i += 1) {
+    const from = starts[i];
+    const to = i + 1 < starts.length ? starts[i + 1] : Math.min(html.length, from + 8e3);
+    const block2 = html.slice(from, to);
+    const titleMatch = /<h2\b[^>]*>[\s\S]*?<a\b([^>]*)>([\s\S]*?)<\/a>/i.exec(block2);
+    if (!titleMatch)
+      continue;
+    const url = resolveResultUrl(attrOf(titleMatch[1] ?? "", "href"), baseUrl);
+    if (!url)
+      continue;
+    const title = cleanText(titleMatch[2] ?? "");
+    let snippet = "";
+    const captionMatch = /<div\b[^>]*\bclass\s*=\s*"[^"]*\b(?:b_caption|b_lineclamp[0-9]*)\b[^"]*"[^>]*>[\s\S]*?<p\b[^>]*>([\s\S]*?)<\/p>/i.exec(block2);
+    if (captionMatch)
+      snippet = cleanText(captionMatch[1] ?? "");
+    else {
+      const pMatch = /<p\b[^>]*>([\s\S]*?)<\/p>/i.exec(block2);
+      if (pMatch)
+        snippet = cleanText(pMatch[1] ?? "");
+    }
+    results.push({ title: title || url, url, snippet });
+  }
+  return results;
+}
+function parseBaidu(html, baseUrl) {
+  const results = [];
+  const starts = [];
+  const startRe = /<div\b[^>]*\bclass\s*=\s*"[^"]*\b(?:result|c-container)\b[^"]*"[^>]*>/gi;
+  let match;
+  while ((match = startRe.exec(html)) !== null)
+    starts.push(match.index);
+  for (let i = 0; i < starts.length; i += 1) {
+    const from = starts[i];
+    const to = i + 1 < starts.length ? starts[i + 1] : Math.min(html.length, from + 8e3);
+    const block2 = html.slice(from, to);
+    const titleMatch = /<h3\b[^>]*>[\s\S]*?<a\b([^>]*)>([\s\S]*?)<\/a>/i.exec(block2);
+    if (!titleMatch)
+      continue;
+    const url = resolveResultUrl(attrOf(titleMatch[1] ?? "", "href"), baseUrl);
+    if (!url || url.includes("baidu.com/link?url=")) {
+      continue;
+    }
+    const title = cleanText(titleMatch[2] ?? "");
+    const snippetMatch = /<span\b[^>]*\bclass\s*=\s*"[^"]*\bcontent-right_[^"]*"[^>]*>([\s\S]*?)<\/span>/i.exec(block2) ?? /<div\b[^>]*\bclass\s*=\s*"[^"]*\bc-abstract\b[^"]*"[^>]*>([\s\S]*?)<\/div>/i.exec(block2);
+    results.push({
+      title: title || url,
+      url,
+      snippet: snippetMatch ? cleanText(snippetMatch[1] ?? "") : ""
+    });
+  }
+  return results;
+}
+function parseDuckDuckGo(html, baseUrl) {
+  const results = [];
+  const anchorRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  let match;
+  while ((match = anchorRe.exec(html)) !== null) {
+    if (!/\bresult__a\b/.test(attrOf(match[1] ?? "", "class")))
+      continue;
+    const url = resolveResultUrl(attrOf(match[1] ?? "", "href"), baseUrl);
+    if (!url)
+      continue;
+    const title = cleanText(match[2] ?? "");
+    const tail = html.slice(anchorRe.lastIndex, anchorRe.lastIndex + 3e3);
+    const snippetMatch = /<(?:a|div|td|span)\b[^>]*\bclass\s*=\s*"[^"]*\bresult__snippet\b[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|td|span)>/i.exec(tail);
+    results.push({ title: title || url, url, snippet: snippetMatch ? cleanText(snippetMatch[1] ?? "") : "" });
+  }
+  return results;
+}
+function parseSearchResults(engine, html, baseUrl) {
+  const items = engine === "duckduckgo" ? parseDuckDuckGo(html, baseUrl) : engine === "baidu" ? parseBaidu(html, baseUrl) : parseBing(html, baseUrl);
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const item of items) {
+    if (seen.has(item.url))
+      continue;
+    seen.add(item.url);
+    out.push(item);
+  }
+  return out;
+}
+function formatSearchResults(results) {
+  return results.map((item, index) => {
+    const lines = [`${index + 1}. ${item.title || item.url}`, `   ${item.url}`];
+    if (item.snippet)
+      lines.push(`   ${item.snippet}`);
+    return lines.join("\n");
+  }).join("\n");
+}
+
+// packages/mobile-host/src/tools.ts
 var MAX_READ_BYTES = 512 * 1024;
 var MAX_LIST_ENTRIES = 500;
 var MAX_GREP_HITS = 200;
 var SKIP_DIRS = /* @__PURE__ */ new Set(["node_modules", ".git", "dist", "build", ".loopsoar", "__pycache__", ".venv"]);
 var TEXT_EXT = /.(txt|md|markdown|json|jsonc|ya?ml|toml|ini|conf|cfg|log|csv|tsv|html?|css|scss|less|js|mjs|cjs|jsx|ts|tsx|vue|svelte|py|rb|go|rs|java|kt|kts|swift|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|ps1|bat|cmd|sql|xml|svg|gitignore|env|lock)$/i;
 function resolveInside2(root, relative) {
-  const rootResolved = import_node_path26.default.resolve(root);
-  const target = import_node_path26.default.resolve(rootResolved, relative || ".");
-  if (target !== rootResolved && !target.startsWith(rootResolved + import_node_path26.default.sep)) {
+  const rootResolved = import_node_path27.default.resolve(root);
+  const target = import_node_path27.default.resolve(rootResolved, relative || ".");
+  if (target !== rootResolved && !target.startsWith(rootResolved + import_node_path27.default.sep)) {
     return { ok: false, reason: "\u8DEF\u5F84\u8D8A\u754C\uFF1A\u53EA\u80FD\u8BBF\u95EE\u5DE5\u4F5C\u533A\u5185\u7684\u6587\u4EF6" };
   }
-  return { ok: true, target, rel: import_node_path26.default.relative(rootResolved, target) || "." };
+  return { ok: true, target, rel: import_node_path27.default.relative(rootResolved, target) || "." };
 }
 function isProbablyText(file, buffer) {
   if (TEXT_EXT.test(file)) return true;
@@ -28133,7 +28604,7 @@ function registerMobileTools(deps) {
       const resolved = resolveInside2(workspaceRoot(), String(params.path ?? ""));
       if (!resolved.ok) return { ok: false, content: "[\u9519\u8BEF] " + resolved.reason };
       try {
-        const buffer = import_node_fs25.default.readFileSync(resolved.target);
+        const buffer = import_node_fs26.default.readFileSync(resolved.target);
         if (!isProbablyText(resolved.target, buffer)) {
           return {
             ok: false,
@@ -28172,9 +28643,9 @@ function registerMobileTools(deps) {
       }
       try {
         const next = params.content ?? "";
-        const old = import_node_fs25.default.existsSync(resolved.target) && import_node_fs25.default.statSync(resolved.target).isFile() ? import_node_fs25.default.readFileSync(resolved.target, "utf8").slice(0, 2e5) : "";
-        import_node_fs25.default.mkdirSync(import_node_path26.default.dirname(resolved.target), { recursive: true });
-        import_node_fs25.default.writeFileSync(resolved.target, next, "utf8");
+        const old = import_node_fs26.default.existsSync(resolved.target) && import_node_fs26.default.statSync(resolved.target).isFile() ? import_node_fs26.default.readFileSync(resolved.target, "utf8").slice(0, 2e5) : "";
+        import_node_fs26.default.mkdirSync(import_node_path27.default.dirname(resolved.target), { recursive: true });
+        import_node_fs26.default.writeFileSync(resolved.target, next, "utf8");
         const stat2 = diffStat(old, next);
         return { ok: true, content: `\u5DF2\u5199\u5165 ${resolved.rel}\uFF08+${stat2.add} \u2212${stat2.del} \u884C\uFF0C${next.length} \u5B57\u7B26\uFF09` };
       } catch (err) {
@@ -28192,12 +28663,12 @@ function registerMobileTools(deps) {
       const resolved = resolveInside2(workspaceRoot(), String(params.path ?? ""));
       if (!resolved.ok) return { ok: false, content: "[\u9519\u8BEF] " + resolved.reason };
       try {
-        const entries = import_node_fs25.default.readdirSync(resolved.target, { withFileTypes: true }).slice(0, MAX_LIST_ENTRIES);
+        const entries = import_node_fs26.default.readdirSync(resolved.target, { withFileTypes: true }).slice(0, MAX_LIST_ENTRIES);
         if (entries.length === 0) return { ok: true, content: `\uFF08\u7A7A\u76EE\u5F55\uFF09${resolved.rel}` };
         const lines = entries.map((entry) => {
           if (entry.isDirectory()) return entry.name + "/";
           try {
-            const size = import_node_fs25.default.statSync(import_node_path26.default.join(resolved.target, entry.name)).size;
+            const size = import_node_fs26.default.statSync(import_node_path27.default.join(resolved.target, entry.name)).size;
             return `${entry.name}  (${size} B)`;
           } catch {
             return entry.name;
@@ -28236,14 +28707,14 @@ function registerMobileTools(deps) {
         if (hits.length >= MAX_GREP_HITS || depth > 8) return;
         let entries;
         try {
-          entries = import_node_fs25.default.readdirSync(dir, { withFileTypes: true });
+          entries = import_node_fs26.default.readdirSync(dir, { withFileTypes: true });
         } catch {
           return;
         }
         for (const entry of entries) {
           if (hits.length >= MAX_GREP_HITS) return;
           if (entry.name.startsWith(".") || SKIP_DIRS.has(entry.name)) continue;
-          const full = import_node_path26.default.join(dir, entry.name);
+          const full = import_node_path27.default.join(dir, entry.name);
           if (entry.isDirectory()) {
             walk(full, depth + 1);
             continue;
@@ -28253,9 +28724,9 @@ function registerMobileTools(deps) {
           if (!TEXT_EXT.test(entry.name)) continue;
           let text;
           try {
-            const stat2 = import_node_fs25.default.statSync(full);
+            const stat2 = import_node_fs26.default.statSync(full);
             if (stat2.size > 2 * 1024 * 1024) continue;
-            text = import_node_fs25.default.readFileSync(full, "utf8");
+            text = import_node_fs26.default.readFileSync(full, "utf8");
           } catch {
             continue;
           }
@@ -28264,7 +28735,7 @@ function registerMobileTools(deps) {
           for (let i = 0; i < lines.length; i += 1) {
             regex.lastIndex = 0;
             if (!regex.test(lines[i] ?? "")) continue;
-            hits.push(`${import_node_path26.default.relative(workspaceRoot(), full)}:${i + 1}:${(lines[i] ?? "").slice(0, 240)}`);
+            hits.push(`${import_node_path27.default.relative(workspaceRoot(), full)}:${i + 1}:${(lines[i] ?? "").slice(0, 240)}`);
             if (hits.length >= MAX_GREP_HITS) return;
           }
         }
@@ -28287,16 +28758,42 @@ function registerMobileTools(deps) {
       const params = ctx.params ?? {};
       const query = String(params.query ?? "").trim();
       if (!query) return { ok: false, content: "[\u9519\u8BEF] \u7F3A\u5C11 query" };
-      const engine = deps.searchEngine();
-      const url = engine === "duckduckgo" ? `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}` : `https://www.bing.com/search?q=${encodeURIComponent(query)}`;
+      const preferred = deps.searchEngine();
+      const chain = [preferred, ...["bing", "baidu", "duckduckgo"].filter((e) => e !== preferred)];
+      const urlOf = (engine, q) => engine === "duckduckgo" ? `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}` : engine === "baidu" ? `https://www.baidu.com/s?wd=${encodeURIComponent(q)}` : `https://www.bing.com/search?q=${encodeURIComponent(q)}`;
+      const maxResults = params.maxResults ?? 5;
       try {
-        const response = await safeFetch(url, { timeoutMs: 15e3, maxChars: 2e5 }, deps.platform);
-        if (response.status < 200 || response.status >= 300) {
-          return { ok: false, content: `[\u9519\u8BEF] \u641C\u7D22\u5931\u8D25\uFF1AHTTP ${response.status}` };
+        const failures = [];
+        for (const engine of chain) {
+          const url = urlOf(engine, query);
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            const response = await safeFetch(url, { timeoutMs: 15e3, maxChars: 4e5 }, deps.platform);
+            if (response.status < 200 || response.status >= 300) {
+              failures.push(`${engine}: HTTP ${response.status}`);
+              continue;
+            }
+            if (response.text.trim().length === 0) {
+              failures.push(`${engine}: \u54CD\u5E94\u4F53\u4E3A\u7A7A`);
+              continue;
+            }
+            if (looksLikeBlockPage(response.text)) {
+              failures.push(`${engine}: \u53CD\u722C/\u9A8C\u8BC1\u9875`);
+              break;
+            }
+            const results = parseSearchResults(engine, response.text, response.finalUrl || url).slice(0, maxResults);
+            if (results.length === 0) {
+              failures.push(`${engine}: \u9875\u9762\u91CC\u6CA1\u6709\u89E3\u6790\u51FA\u7ED3\u679C\u5757`);
+              continue;
+            }
+            const note = engine === preferred ? "" : `
+\uFF08\u5F15\u64CE ${preferred} \u672A\u53D6\u5230\u7ED3\u679C\uFF0C\u5DF2\u56DE\u9000\u5230 ${engine}\uFF09`;
+            return { ok: true, content: formatSearchResults(results) + note };
+          }
         }
-        const results = engine === "duckduckgo" ? parseDdg(response.text) : parseBing(response.text);
-        if (results.length === 0) return { ok: true, content: `\u6CA1\u6709\u627E\u5230\u4E0E\u300C${query}\u300D\u76F8\u5173\u7684\u7ED3\u679C\uFF08\u53EF\u80FD\u662F\u53CD\u722C\u9875\uFF09` };
-        return { ok: true, content: results.slice(0, params.maxResults ?? 5).join("\n") };
+        return {
+          ok: false,
+          content: `[\u641C\u7D22\u672A\u53D6\u5230\u7ED3\u679C] \u5DF2\u5C1D\u8BD5 ${chain.join(" / ")}\uFF1A` + failures.slice(-4).join("\uFF1B") + "\u3002\u5EFA\u8BAE\uFF1A\u6362\u66F4\u77ED\u7684\u5173\u952E\u8BCD\uFF0C\u6216\u76F4\u63A5\u7528 web_fetch \u6253\u5F00\u5DF2\u77E5\u7F51\u5740\u3002"
+        };
       } catch (err) {
         return { ok: false, content: "[\u9519\u8BEF] " + (err instanceof Error ? err.message : String(err)) };
       }
@@ -28486,7 +28983,7 @@ var ENTITIES = {
   rsquo: "\u2019",
   middot: "\xB7"
 };
-function decodeEntities2(text) {
+function decodeEntities3(text) {
   return text.replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (raw, body) => {
     if (body.startsWith("#x") || body.startsWith("#X")) {
       const code = Number.parseInt(body.slice(2), 16);
@@ -28500,74 +28997,12 @@ function decodeEntities2(text) {
   });
 }
 function stripTags(html) {
-  return decodeEntities2(
+  return decodeEntities3(
     html.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(?:p|div|li|h[1-6]|tr|section|article)>/gi, "\n").replace(/<[^>]*>/g, " ")
   ).replace(/[ \t\u00a0]+/g, " ").replace(/\n{3,}/g, "\n\n").trim();
 }
 function htmlToText(html) {
   return stripTags(html);
-}
-function attrOf(attrs, name) {
-  const match = new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)')`, "i").exec(attrs);
-  return match ? match[2] ?? match[3] ?? "" : "";
-}
-function resolveHref(href, baseUrl) {
-  const raw = decodeEntities2(href.trim());
-  if (!raw || /^(?:javascript|mailto|data|tel|file):/i.test(raw)) return null;
-  try {
-    const url = new URL(raw.startsWith("//") ? "https:" + raw : raw, baseUrl);
-    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    return url.toString();
-  } catch {
-    return null;
-  }
-}
-function parseBing(html) {
-  const out = [];
-  const blockRe = /<li\b([^>]*)>([\s\S]*?)<\/li>/gi;
-  let match;
-  while ((match = blockRe.exec(html)) !== null) {
-    if (!/\bb_algo\b/.test(attrOf(match[1] ?? "", "class"))) continue;
-    const block2 = match[2] ?? "";
-    const titleMatch = /<h2\b[^>]*>[\s\S]*?<a\b([^>]*)>([\s\S]*?)<\/a>/i.exec(block2);
-    if (!titleMatch) continue;
-    const url = resolveHref(attrOf(titleMatch[1] ?? "", "href"), "https://www.bing.com/");
-    if (!url) continue;
-    const title = stripTags(titleMatch[2] ?? "") || url;
-    const p = /<p\b[^>]*>([\s\S]*?)<\/p>/i.exec(block2);
-    const snippet = p ? stripTags(p[1] ?? "").slice(0, 300) : "";
-    out.push(`${out.length + 1}. ${title}
-   ${url}${snippet ? "\n   " + snippet : ""}`);
-    if (out.length >= 10) break;
-  }
-  return out;
-}
-function parseDdg(html) {
-  const out = [];
-  const anchorRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
-  let match;
-  while ((match = anchorRe.exec(html)) !== null) {
-    if (!/\bresult__a\b/.test(attrOf(match[1] ?? "", "class"))) continue;
-    const href = attrOf(match[1] ?? "", "href");
-    let url = resolveHref(href, "https://html.duckduckgo.com/");
-    if (!url) continue;
-    try {
-      const parsed = new URL(url);
-      if (parsed.hostname.endsWith("duckduckgo.com") && parsed.pathname === "/l/") {
-        const target = parsed.searchParams.get("uddg");
-        if (target) url = decodeURIComponent(target);
-      }
-    } catch {
-    }
-    const title = stripTags(match[2] ?? "") || url;
-    const tail = html.slice(anchorRe.lastIndex, anchorRe.lastIndex + 2e3);
-    const snippetMatch = /class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/(?:a|div|td|span)>/i.exec(tail);
-    const snippet = snippetMatch ? stripTags(snippetMatch[1] ?? "").slice(0, 300) : "";
-    out.push(`${out.length + 1}. ${title}
-   ${url}${snippet ? "\n   " + snippet : ""}`);
-    if (out.length >= 10) break;
-  }
-  return out;
 }
 
 // packages/mobile-host/src/transport.ts
@@ -28687,12 +29122,12 @@ function planAllowed(category) {
 }
 function createMobileHost(opts = {}) {
   const now = nowMs(opts);
-  const workspaceRoot = import_node_path27.default.resolve(opts.workspaceRoot ?? process.cwd());
-  const dataDir = import_node_path27.default.resolve(opts.dataDir ?? import_node_path27.default.join(process.cwd(), ".loopsoar/mobile-host"));
+  const workspaceRoot = import_node_path28.default.resolve(opts.workspaceRoot ?? process.cwd());
+  const dataDir = import_node_path28.default.resolve(opts.dataDir ?? import_node_path28.default.join(process.cwd(), ".loopsoar/mobile-host"));
   const instanceId = (0, import_node_crypto5.randomBytes)(8).toString("hex");
   const bootedAt = now();
-  import_node_fs26.default.mkdirSync(dataDir, { recursive: true });
-  import_node_fs26.default.mkdirSync(workspaceRoot, { recursive: true });
+  import_node_fs27.default.mkdirSync(dataDir, { recursive: true });
+  import_node_fs27.default.mkdirSync(workspaceRoot, { recursive: true });
   const env = opts.env ?? process.env;
   const settings = new SettingsStore(dataDir, {
     ...opts.llmSeed?.baseUrl ?? env.LOOPSOAR_LIVE_BASE_URL ? { baseUrl: opts.llmSeed?.baseUrl ?? env.LOOPSOAR_LIVE_BASE_URL } : {},
@@ -28738,8 +29173,8 @@ function createMobileHost(opts = {}) {
   const memory = new HostMemory(dataDir);
   const skills = new SkillHost(dataDir, workspaceRoot);
   const extensions = new MobileExtensionHost({
-    dir: import_node_path27.default.join(dataDir, "extensions"),
-    stateFile: import_node_path27.default.join(dataDir, "extensions-state.json"),
+    dir: import_node_path28.default.join(dataDir, "extensions"),
+    stateFile: import_node_path28.default.join(dataDir, "extensions-state.json"),
     workerScript: "auto",
     registry,
     onChange: () => broadcast({ type: "settings/updated" }),
@@ -28751,7 +29186,7 @@ function createMobileHost(opts = {}) {
     }
   });
   const mcp = new McpHost({
-    configFile: import_node_path27.default.join(dataDir, "mcp-servers.json"),
+    configFile: import_node_path28.default.join(dataDir, "mcp-servers.json"),
     registry,
     onChange: () => broadcast({ type: "mcp/updated" }),
     // 新工具必须同步进沙箱，否则会被判「未知工具名」直接拒绝。
@@ -28909,12 +29344,9 @@ function createMobileHost(opts = {}) {
     // 权限策略：设置页四档（read/write/terminal/network）；沙箱 L0–L5 仍在后面兜底。
     permissionPolicy: () => settings.read().permissions,
     getContextWindow: () => contextWindowOf(),
-    // 压缩阈值必须一直注入：不注入时 ChatService 用 0.75 兜底，看起来一样，
-    // 但用户改了设置却不生效（设置面板里明明有这一项）。现在直接读设置，缺省 0.75。
+    // 压缩阈值必须一直注入：不注入时 ChatService 用 0.75 兜底，用户改设置会不生效。
     getContextCompressRatio: () => settings.read().compressRatio ?? 0.75,
     ...maxOutputOf() ? { getMaxOutputTokens: () => maxOutputOf() } : {},
-    // 记忆召回 + 技能提示
-    // 图片附件：网页拿不到文件字节，只有宿主能读（见 attachment.ts）。
     readImageAttachment: (filePath) => readImageAttachment({ workspaceRoot, dataDir }, filePath),
     getMemoryFor: (text) => memory.promptFor(text),
     getSkillPrompt: (text) => skills.promptFor(text),
@@ -28940,7 +29372,9 @@ function createMobileHost(opts = {}) {
       broadcast({ type: "session/updated", sessionId });
       todos.clear(sessionId);
       broadcast({ type: "todos/updated", sessionId, todos: [] });
-      void result;
+      if (memory.captureTurn(turnsOf(sessionId).at(-1)?.user, result.finalText, sessionId)) {
+        broadcast({ type: "settings/updated" });
+      }
     }
   });
   const pairFailures = /* @__PURE__ */ new Map();
@@ -28963,6 +29397,7 @@ function createMobileHost(opts = {}) {
     pairFailures.set(ip, entry);
   }
   const viewDeps = { runLog, kernel, sessionMeta, journalViews };
+  const browserStore = new BrowserStore(dataDir, now);
   const importFile = (kind, filePath) => importContentFile({ workspaceRoot, dataDir }, kind, filePath);
   const httpServer = (0, import_node_http2.createServer)((req, res) => {
     void handleHttp(req, res).catch((err) => {
@@ -29055,7 +29490,7 @@ function createMobileHost(opts = {}) {
       await handleApi(req, res, url, method);
       return;
     }
-    if (serveStatic(req, res, opts.staticDir ? import_node_path27.default.resolve(opts.staticDir) : void 0)) return;
+    if (serveStatic(req, res, opts.staticDir ? import_node_path28.default.resolve(opts.staticDir) : void 0)) return;
     sendJson(res, 404, { error: "\u672A\u627E\u5230\u8BE5\u8D44\u6E90" });
   }
   async function handleApi(req, res, url, method) {
@@ -29311,31 +29746,31 @@ function createMobileHost(opts = {}) {
         return;
       }
       const relative = url.searchParams.get("path") ?? "";
-      const target = import_node_path27.default.resolve(workspaceRoot, relative);
-      if (target !== workspaceRoot && !target.startsWith(workspaceRoot + import_node_path27.default.sep)) {
+      const target = import_node_path28.default.resolve(workspaceRoot, relative);
+      if (target !== workspaceRoot && !target.startsWith(workspaceRoot + import_node_path28.default.sep)) {
         sendJson(res, 400, { error: "\u8DEF\u5F84\u8D8A\u754C\uFF1A\u53EA\u80FD\u6D4F\u89C8\u5DE5\u4F5C\u533A" });
         return;
       }
       try {
-        const entries = import_node_fs26.default.readdirSync(target, { withFileTypes: true }).map((entry) => {
-          const full = import_node_path27.default.join(target, entry.name);
+        const entries = import_node_fs27.default.readdirSync(target, { withFileTypes: true }).map((entry) => {
+          const full = import_node_path28.default.join(target, entry.name);
           let size = 0;
           let modified = 0;
           try {
-            const stat2 = import_node_fs26.default.statSync(full);
+            const stat2 = import_node_fs27.default.statSync(full);
             size = stat2.size;
             modified = stat2.mtimeMs;
           } catch {
           }
           return {
             name: entry.name,
-            path: import_node_path27.default.relative(workspaceRoot, full).split(import_node_path27.default.sep).join("/"),
+            path: import_node_path28.default.relative(workspaceRoot, full).split(import_node_path28.default.sep).join("/"),
             kind: entry.isDirectory() ? "dir" : "file",
             size,
             modified
           };
         }).sort((a, b) => a.kind === b.kind ? a.name.localeCompare(b.name) : a.kind === "dir" ? -1 : 1);
-        const response = { path: import_node_path27.default.relative(workspaceRoot, target).split(import_node_path27.default.sep).join("/"), entries };
+        const response = { path: import_node_path28.default.relative(workspaceRoot, target).split(import_node_path28.default.sep).join("/"), entries };
         sendJson(res, 200, response);
       } catch (err) {
         sendJson(res, 400, { error: "\u5217\u76EE\u5F55\u5931\u8D25\uFF1A" + (err instanceof Error ? err.message : String(err)) });
@@ -29348,19 +29783,19 @@ function createMobileHost(opts = {}) {
         return;
       }
       const relative = url.searchParams.get("path") ?? "";
-      const target = import_node_path27.default.resolve(workspaceRoot, relative);
-      if (target !== workspaceRoot && !target.startsWith(workspaceRoot + import_node_path27.default.sep)) {
+      const target = import_node_path28.default.resolve(workspaceRoot, relative);
+      if (target !== workspaceRoot && !target.startsWith(workspaceRoot + import_node_path28.default.sep)) {
         sendJson(res, 400, { error: "\u8DEF\u5F84\u8D8A\u754C\uFF1A\u53EA\u80FD\u6D4F\u89C8\u5DE5\u4F5C\u533A" });
         return;
       }
       try {
-        const stat2 = import_node_fs26.default.statSync(target);
+        const stat2 = import_node_fs27.default.statSync(target);
         if (stat2.isDirectory()) {
           sendJson(res, 400, { error: "\u8FD9\u662F\u76EE\u5F55\uFF0C\u4E0D\u662F\u6587\u4EF6" });
           return;
         }
         const limit = 256 * 1024;
-        const buffer = import_node_fs26.default.readFileSync(target);
+        const buffer = import_node_fs27.default.readFileSync(target);
         const slice = buffer.subarray(0, limit);
         if (slice.includes(0)) {
           sendJson(res, 200, { error: "\u4E8C\u8FDB\u5236\u6587\u4EF6\uFF0C\u6682\u4E0D\u652F\u6301\u9884\u89C8", path: relative });
@@ -29378,6 +29813,7 @@ function createMobileHost(opts = {}) {
       }
       return;
     }
+    if (await handleBrowserRoutes({ pathname, method, readBody: async () => await readJsonBody(req), sendJson, res, store: browserStore })) return;
     if (await handleBrowseRoutes(
       {
         pathname,
@@ -29618,6 +30054,7 @@ function createMobileHost(opts = {}) {
       httpServer.listen(port, bindHost);
     }),
     close: async () => {
+      browserStore.flush();
       extensions.stopAll();
       detachRunLog();
       memory.flush();
