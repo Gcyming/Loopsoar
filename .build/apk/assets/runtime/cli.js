@@ -5840,7 +5840,7 @@ function createOpenAiClient(opts) {
         const data = await res.json();
         const choice = data.choices?.[0] ?? {};
         const msg = choice.message ?? {};
-        const reasoningText = msg.reasoning_content ?? msg.reasoning;
+        const reasoningText = reasoningTextOf(msg.reasoning_content) ?? reasoningTextOf(msg.reasoning) ?? reasoningDetailsText(msg.reasoning_details);
         if (reasoningText)
           yield { kind: "reasoning", text: reasoningText };
         if (msg.content)
@@ -5919,7 +5919,7 @@ function createOpenAiClient(opts) {
         }
         const choice = obj.choices?.[0];
         const delta = choice?.delta ?? {};
-        const deltaReasoning = delta.reasoning_content ?? delta.reasoning;
+        const deltaReasoning = reasoningTextOf(delta.reasoning_content) ?? reasoningTextOf(delta.reasoning) ?? reasoningDetailsText(delta.reasoning_details);
         if (deltaReasoning)
           yield { kind: "reasoning", text: deltaReasoning };
         if (delta.content)
@@ -6047,6 +6047,36 @@ function createOpenAiClient(opts) {
       }();
     }
   };
+}
+function reasoningTextOf(value) {
+  if (typeof value === "string")
+    return value.length > 0 ? value : void 0;
+  if (Array.isArray(value)) {
+    const joined = value.map((item) => reasoningTextOf(item)).filter(Boolean).join("");
+    return joined.length > 0 ? joined : void 0;
+  }
+  if (value && typeof value === "object") {
+    const record = value;
+    return reasoningTextOf(record.text) ?? reasoningTextOf(record.content) ?? reasoningTextOf(record.summary);
+  }
+  return void 0;
+}
+function reasoningDetailsText(value) {
+  if (!Array.isArray(value))
+    return reasoningTextOf(value);
+  const parts = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object")
+      continue;
+    const record = item;
+    const type = typeof record.type === "string" ? record.type : "";
+    if (type.includes("encrypted") || type.includes("signature"))
+      continue;
+    const text = reasoningTextOf(record.text);
+    if (text)
+      parts.push(text);
+  }
+  return parts.length > 0 ? parts.join("") : void 0;
 }
 
 // packages/core/dist/llm/anthropic.js
@@ -18351,635 +18381,6 @@ function questDirective(queries) {
   return parts.join("\n");
 }
 
-// packages/core/dist/modelCapabilities.data.js
-var NON_CHAT_MODEL_RE = /(embedding|rerank|re-?rank|moderation|tts|text-to-speech|speech|asr|whisper|transcrib|dall-?e|stable-?diffusion|sdxl|flux|midjourney|sora|imagen|image|video|audio)/i;
-var VENDOR_CAPABILITIES = [
-  {
-    key: "openai",
-    label: "OpenAI\uFF08GPT-5 / o \u7CFB\u5217\uFF09",
-    context: 1e6,
-    maxOut: 128e3,
-    models: [
-      { match: "^gpt[-_]?6[-_.]?astra$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5\\.6[-_.]?cyber$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5\\.5[-_.]?cyber$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5\\.6[-_.]?sol$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5\\.6[-_.]?terra$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5\\.6[-_.]?luna$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5\\.5[-_.]?pro$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5\\.5$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5\\.4[-_.]?pro$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5\\.4[-_.]?mini$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5\\.4[-_.]?nano$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5\\.4$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5\\.3[-_.]?codex$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5\\.2[-_.]?pro$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5\\.2$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5\\.1$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5[-_.]?mini$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5[-_.]?nano$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5[-_.]?pro$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5[-_.]?search[-_.]?api$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^gpt[-_]?5$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^chat[-_]?latest$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "^o1[-_.]?pro$", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "^o1$", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "^o3[-_.]?pro$", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "^o3[-_.]?mini$", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "^o3$", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "^o4[-_.]?mini$", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "^gpt[-_]?4\\.1[-_.]?nano$", thinking: false, context: 1e6, maxOut: 32768 },
-      { match: "^gpt[-_]?4\\.1[-_.]?mini$", thinking: false, context: 1e6, maxOut: 32768 },
-      { match: "^gpt[-_]?4\\.1$", thinking: false, context: 1e6, maxOut: 32768 },
-      { match: "gpt[-_]?[5-9]", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
-      { match: "(^|[^a-z0-9])o[1-9]([^a-z0-9]|$)", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "^gpt[-_]4o[-_]2024[-_]0?5[-_]13", thinking: false, context: 128e3, maxOut: 4096 },
-      { match: "^gpt[-_]4o[-_]?mini", thinking: false, context: 128e3, maxOut: 16384 },
-      { match: "^gpt[-_]4o", thinking: false, context: 128e3, maxOut: 16384 },
-      { match: "^gpt[-_]4[-_]?turbo", thinking: false, context: 128e3, maxOut: 4096 },
-      { match: "gpt[-_]4o[-_]2024[-_]0?5[-_]13", thinking: false, context: 128e3, maxOut: 4096 },
-      { match: "gpt[-_]4o[-_]?mini", thinking: false, context: 128e3, maxOut: 16384 },
-      { match: "gpt[-_]4o", thinking: false, context: 128e3, maxOut: 16384 },
-      { match: "gpt[-_]4[-_]?turbo", thinking: false, context: 128e3, maxOut: 4096 },
-      { match: "^gpt[-_]?3\\.5[-_]?turbo[-_.]?0?125$", thinking: false, context: 16385 },
-      { match: "^gpt[-_]?3\\.5[-_]?turbo[-_.]?1106$", thinking: false, context: 16385 },
-      { match: "^gpt[-_]?3\\.5[-_]?turbo[-_.]?instruct$", thinking: false, context: 4096 },
-      { match: "^gpt[-_]?3\\.5[-_]?turbo$", thinking: false, context: 16385 }
-    ]
-  },
-  {
-    key: "claude",
-    label: "Anthropic Claude",
-    context: 2e5,
-    maxOut: 64e3,
-    models: [
-      { match: "claude.*opus[-_.](4[-_.][5-9]|[5-9])([-_.]|$)", thinking: true, efforts: ["low", "medium", "high", "xhigh", "max"], context: 1048576, maxOut: 128e3, endpoint: "anthropic" },
-      { match: "claude.*opus", thinking: true, efforts: ["low", "medium", "high", "xhigh", "max"], context: 2e5, maxOut: 32e3, endpoint: "anthropic" },
-      { match: "claude.*sonnet[-_.]([5-9]|[1-9]\\d)([-_.]|$)", thinking: true, efforts: ["low", "medium", "high", "xhigh", "max"], context: 1048576, maxOut: 128e3, endpoint: "anthropic" },
-      { match: "claude.*sonnet", thinking: true, efforts: ["low", "medium", "high", "xhigh", "max"], context: 1048576, maxOut: 64e3, endpoint: "anthropic" },
-      { match: "claude.*haiku[-_.]([4-9]|[1-9]\\d)([-_.]|$)", thinking: true, efforts: ["low", "medium", "high"], context: 2e5, maxOut: 64e3, endpoint: "anthropic" },
-      { match: "claude[-_.]3[-_.]haiku", thinking: true, efforts: ["low", "medium", "high"], context: 2e5, maxOut: 4096, endpoint: "anthropic" },
-      { match: "claude.*haiku", thinking: true, efforts: ["low", "medium", "high"], context: 2e5, maxOut: 8192, endpoint: "anthropic" },
-      { match: "claude", thinking: true, efforts: ["low", "medium", "high"], endpoint: "anthropic" }
-    ]
-  },
-  {
-    key: "gemini",
-    label: "Google Gemini",
-    context: 1048576,
-    maxOut: 65536,
-    models: [
-      { match: "gemini[-_.]?2[._]?5[-_.]?flash[-_.]?lite", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" },
-      { match: "gemini[-_.]?2[._]?5[-_.]?flash", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" },
-      { match: "gemini[-_.]?2[._]?5[-_.]?pro", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" },
-      { match: "gemini[-_.]?3[._]?5[-_.]?flash[-_.]?lite", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" },
-      { match: "gemini[-_.]?3[._]?1[-_.]?flash[-_.]?lite", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" },
-      { match: "gemini[-_.]?3[._]?5[-_.]?flash", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" },
-      { match: "gemini[-_.]?3[._]?[6-9][-_.]?flash", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" },
-      { match: "gemini[-_.]?3[-_.]?flash", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" },
-      { match: "gemini[-_.]?3(\\.[0-9]+)?[-_.]?pro", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" },
-      { match: "gemini", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" }
-    ]
-  },
-  {
-    key: "grok",
-    label: "xAI Grok",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "grok", thinking: true, efforts: ["low", "medium", "high", "xhigh"] }
-    ]
-  },
-  {
-    key: "mistral",
-    label: "Mistral\uFF08\u542B Mixtral\uFF09",
-    context: 131072,
-    maxOut: 32768,
-    models: [
-      { match: "mistral|mixtral", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  },
-  {
-    key: "cohere",
-    label: "Cohere Command",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "cohere|command", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  },
-  {
-    key: "amazon",
-    label: "Amazon Nova / Titan",
-    context: 2e5,
-    maxOut: 65536,
-    models: [
-      { match: "amazon|nova[-_.]|titan", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  },
-  {
-    key: "llama",
-    label: "Meta Llama",
-    context: 131072,
-    maxOut: 32768,
-    models: [
-      { match: "llama", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" }
-    ]
-  },
-  {
-    key: "gemma",
-    label: "Google Gemma\uFF08\u5F00\u6E90\uFF09",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "gemma", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" }
-    ]
-  },
-  {
-    key: "gpt-oss",
-    label: "OpenAI gpt-oss\uFF08\u5F00\u6E90\uFF09",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "gpt[-_]?oss", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" }
-    ]
-  },
-  {
-    key: "nemotron",
-    label: "NVIDIA Nemotron",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "nemotron", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" }
-    ]
-  },
-  {
-    key: "granite",
-    label: "IBM Granite",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "granite", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  },
-  {
-    key: "phi",
-    label: "Microsoft Phi",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "phi[-_]?[0-9]", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  },
-  {
-    key: "deepseek",
-    label: "DeepSeek\uFF08V4.1 Flash / V4 Pro\uFF09",
-    context: 1048576,
-    maxOut: 393216,
-    models: [
-      { match: "^deepseek[-_.]?v4[-_.]?pro", thinking: true, efforts: ["low", "high", "max"] },
-      { match: "^deepseek[-_.]?flash", thinking: true, efforts: ["low", "high", "max"] },
-      { match: "^deepseek[-_.]?v4[-_.]?1[-_.]?flash", thinking: true, efforts: ["low", "high", "max"] },
-      { match: "^deepseek[-_.]?chat", thinking: true, efforts: ["low", "high", "max"] },
-      { match: "^deepseek[-_.]?reasoner", thinking: true, efforts: ["low", "high", "max"] },
-      { match: "deepseek.*pro", thinking: true, efforts: ["low", "high", "max"] },
-      { match: "deepseek[-_.]?v?4[-_.]?1|deepseek[-_.]?flash|deepseek[-_.]?chat|deepseek[-_.]?reasoner|deepseek[-_.]?v?[23]|deepseek[-_.]?r1", thinking: true, efforts: ["low", "high", "max"] },
-      { match: "deepseek", thinking: true, efforts: ["low", "high", "max"] }
-    ]
-  },
-  {
-    key: "qwen",
-    label: "\u901A\u4E49\u5343\u95EE Qwen",
-    context: 131072,
-    maxOut: 32768,
-    models: [
-      { match: "^qwen3\\.8-max", thinking: true, efforts: ["low", "medium", "xhigh"], thinkingParam: "enable_thinking" },
-      { match: "^qwen3\\.8-flash", thinking: true, efforts: ["low", "medium", "xhigh"], thinkingParam: "enable_thinking" },
-      { match: "^qwen3\\.8-27b", thinking: true, efforts: ["low", "medium", "xhigh"], thinkingParam: "enable_thinking" },
-      { match: "^qwen3\\.7-plus", thinking: true, efforts: ["low", "medium", "xhigh"], thinkingParam: "enable_thinking" },
-      { match: "qwen", thinking: true, efforts: ["low", "medium", "xhigh"], thinkingParam: "enable_thinking" }
-    ]
-  },
-  {
-    key: "glm",
-    label: "\u667A\u8C31 GLM",
-    context: 128e3,
-    maxOut: 16384,
-    models: [
-      { match: "glm[-_.]4[-_.]?flash([-_.]|$)", thinking: true, efforts: ["low", "medium", "high"], context: 2e5, maxOut: 128e3 },
-      { match: "glm[-_.]4[-_.]6v[-_.]?flash([-_.]|$)", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "glm[-_.]4[-_.]7[-_.]?flash([-_.]|$)", thinking: true, efforts: ["low", "medium", "high"], context: 2e5, maxOut: 128e3 },
-      { match: "glm[-_.]4[-_.]5[-_.]?flash([-_.]|$)", thinking: true, efforts: ["low", "medium", "high"], context: 131072, maxOut: 98304 },
-      { match: "glm[-_.]4[-_.]6v[-_.]?flashx", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "glm[-_.]4[-_.]6v", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "glm[-_.]4[-_.]5v", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "glm[-_.]5v[-_.]?turbo", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "glm[-_.]4[-_.]7[-_.]?flashx", thinking: true, efforts: ["low", "medium", "high"], context: 2e5, maxOut: 128e3 },
-      { match: "glm[-_.]4[-_.]7", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "glm[-_.]4[-_.]5[-_.]?air", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "glm[-_.]5[-_.]3[-_.]?flash", thinking: true, efforts: ["low", "medium", "high"], context: 1048576, maxOut: 128e3 },
-      { match: "glm[-_.]5[-_.]3", thinking: true, efforts: ["low", "medium", "high"], context: 1048576, maxOut: 128e3 },
-      { match: "glm[-_.]5[-_.]2", thinking: true, efforts: ["low", "medium", "high"], context: 1048576, maxOut: 128e3 },
-      { match: "glm[-_.]5[-_.]1", thinking: true, efforts: ["low", "medium", "high"], context: 2e5, maxOut: 128e3 },
-      { match: "glm[-_.]5[-_.]?turbo", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "glm[-_.]5", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "glm[-_.]4", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "glm", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  },
-  {
-    key: "kimi",
-    label: "Moonshot Kimi",
-    context: 262144,
-    maxOut: 65536,
-    models: [
-      { match: "^kimi[-_.]?k3", thinking: true, efforts: ["low", "high", "max"] },
-      { match: "^kimi[-_.]?k2\\.7[-_.]?code", thinking: true, efforts: ["low", "high", "max"] },
-      { match: "^kimi[-_.]?k2\\.6", thinking: true, efforts: ["low", "high", "max"] },
-      { match: "^kimi[-_.]?k2\\.5", thinking: true, efforts: ["low", "high", "max"] },
-      { match: "^moonshot[-_.]?v1", thinking: true, efforts: ["low", "high", "max"] },
-      { match: "kimi", thinking: true, efforts: ["low", "high", "max"] }
-    ]
-  },
-  {
-    key: "minimax",
-    label: "MiniMax\uFF08M \u7CFB / abab\uFF09",
-    context: 1e6,
-    maxOut: 65536,
-    models: [
-      { match: "^minimax[-_.]?m3", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "^minimax[-_.]?m2\\.7[-_.]?highspeed", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "^minimax[-_.]?m2\\.7", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "^minimax[-_.]?m2\\.5[-_.]?highspeed", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "^minimax[-_.]?m2\\.5", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "^minimax[-_.]?m2(\\.1)?", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "minimax|abab", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  },
-  {
-    key: "doubao",
-    label: "\u5B57\u8282\u8C46\u5305 Doubao",
-    context: 262144,
-    maxOut: 65536,
-    models: [
-      { match: "^doubao[-_.]?seed[-_.]?2\\.1[-_.]?pro", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "thinking" },
-      { match: "^doubao[-_.]?seed[-_.]?2\\.1[-_.]?turbo", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "thinking" },
-      { match: "^doubao[-_.]?seed[-_.]?evolving", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "thinking" },
-      { match: "doubao", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "thinking" }
-    ]
-  },
-  {
-    key: "hunyuan",
-    label: "\u817E\u8BAF\u6DF7\u5143 Hunyuan",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "^hunyuan[-_.]?turbos", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" },
-      { match: "^hunyuan[-_.]?t1", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" },
-      { match: "^hunyuan[-_.]?a13b", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" },
-      { match: "^hunyuan[-_.]?pro", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" },
-      { match: "hunyuan", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" }
-    ]
-  },
-  {
-    key: "ernie",
-    label: "\u767E\u5EA6\u6587\u5FC3 Ernie",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "^ernie[-_.]?5\\.1", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "^ernie[-_.]?5\\.0", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "^ernie[-_.]?x1", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "^ernie[-_.]?4\\.5[-_.]?turbo[-_.]?vl", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "^ernie[-_.]?4\\.5[-_.]?turbo", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "^ernie[-_.]?4\\.5[-_.]?8k", thinking: true, efforts: ["low", "medium", "high"] },
-      { match: "ernie", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  },
-  {
-    key: "baichuan",
-    label: "\u767E\u5DDD Baichuan",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "baichuan", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  },
-  {
-    key: "sensechat",
-    label: "\u5546\u6C64 SenseChat / SenseNova",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "sensechat|sensenova", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  },
-  {
-    key: "yi",
-    label: "\u96F6\u4E00\u4E07\u7269 Yi",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "yi[-_.]", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  },
-  {
-    key: "minicpm",
-    label: "\u9762\u58C1 MiniCPM",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "minicpm", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  },
-  {
-    key: "skywork",
-    label: "\u6606\u4ED1\u4E07\u7EF4 Skywork",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "skywork", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  },
-  {
-    key: "step",
-    label: "\u9636\u8DC3\u661F\u8FB0 Step",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "step[-_]", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  },
-  {
-    key: "muse",
-    label: "Muse Spark",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "muse", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  },
-  {
-    key: "spark",
-    label: "\u8BAF\u98DE\u661F\u706B Spark",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "spark[-_.]", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  },
-  {
-    key: "agnes",
-    label: "Agnes\uFF08\u81EA\u7814 SILAM\uFF09",
-    context: 512e3,
-    maxOut: 65536,
-    models: [
-      { match: "agnes.*pro.*beta", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" },
-      { match: "agnes.*pro", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" },
-      { match: "agnes", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" }
-    ]
-  },
-  {
-    key: "note",
-    label: "\u70B9\u70B9\u7B14\u8BB0 / \u5C0F\u7EA2\u4E66\uFF08dots\uFF09",
-    context: 512e3,
-    maxOut: 65536,
-    models: [
-      { match: "(^|[^a-z])dot[-_.]?s?(\\d|[^a-z]|$)", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  },
-  {
-    key: "mimo",
-    label: "\u5C0F\u7C73 MiMo",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "mimo", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  },
-  {
-    key: "ling",
-    label: "Ling",
-    context: 131072,
-    maxOut: 65536,
-    models: [
-      { match: "ling[-_]?\\d", thinking: true, efforts: ["low", "medium", "high"] }
-    ]
-  }
-];
-var NIM_MODELS = [
-  { id: "deepseek-v4.1-flash", publisher: "DeepSeek AI", context: 1048576, inputModalities: ["text", "image"], maxOutput: 262144, functionCalling: true, structuredOutput: true, reasoning: true },
-  { id: "diffusiongemma-26b-a4b-it", publisher: "Google", context: 262144, inputModalities: ["text", "image", "video"], functionCalling: true, structuredOutput: false, reasoning: true },
-  { id: "gemma-4-31b-it", publisher: "Google", context: 262144, inputModalities: ["text", "image", "video"], maxOutput: 1024, functionCalling: true, structuredOutput: false, reasoning: true },
-  { id: "glm-5-3", publisher: "Z.ai", context: 1048576, inputModalities: ["text"], functionCalling: true, structuredOutput: true, reasoning: true },
-  { id: "glm-5-3-flash", publisher: "Z.ai", context: 1048576, inputModalities: ["text", "image"], functionCalling: true, structuredOutput: true, reasoning: true },
-  { id: "gpt-oss-20b", publisher: "OpenAI", context: 131072, inputModalities: ["text"], maxOutput: 4096, functionCalling: true, structuredOutput: true, reasoning: true },
-  { id: "ising-calibration-1-35b-a3b", publisher: "NVIDIA", context: 262144, inputModalities: ["image", "text"], functionCalling: false, structuredOutput: false, reasoning: true },
-  { id: "ising-calibration-1.5-31b", publisher: "NVIDIA", context: 262144, inputModalities: ["image", "text"], functionCalling: false, structuredOutput: false, reasoning: false },
-  { id: "kimi-k3", publisher: "Moonshot AI", context: 1048576, inputModalities: ["text", "image"], maxOutput: 16384, functionCalling: true, structuredOutput: true, reasoning: true },
-  { id: "laguna-xs-2.1", publisher: "Poolside", context: 262144, inputModalities: ["text"], functionCalling: true, structuredOutput: false, reasoning: true },
-  { id: "llama-3.1-nemoguard-8b-content-safety", publisher: "NVIDIA", context: 131072, inputModalities: ["text"], functionCalling: false, structuredOutput: false, reasoning: false },
-  { id: "llama-3.1-nemoguard-8b-topic-control", publisher: "NVIDIA", context: 131072, inputModalities: ["text"], functionCalling: false, structuredOutput: false, reasoning: false },
-  { id: "llama-3.1-nemotron-safety-guard-8b-v3", publisher: "NVIDIA", context: 8192, inputModalities: ["text"], functionCalling: false, structuredOutput: false, reasoning: true },
-  { id: "llama-3.2-11b-vision-instruct", publisher: "Meta", context: 131072, inputModalities: ["text", "image"], functionCalling: false, structuredOutput: false, reasoning: false },
-  { id: "llama-3.2-90b-vision-instruct", publisher: "Meta", context: 131072, inputModalities: ["text", "image"], functionCalling: false, structuredOutput: false, reasoning: false },
-  { id: "llama-guard-4-12b", publisher: "Meta", context: 163840, inputModalities: ["text", "image"], functionCalling: false, structuredOutput: false, reasoning: false },
-  { id: "muse-glimmer-30b", publisher: "Meta", context: 131072, inputModalities: ["text", "image"], functionCalling: true, structuredOutput: false, reasoning: true },
-  { id: "nemotron-3-nano-omni-30b-a3b-reasoning", publisher: "NVIDIA", context: 262144, inputModalities: ["video", "audio", "image", "text"], functionCalling: true, structuredOutput: false, reasoning: true },
-  { id: "nemotron-3-super-120b-a12b", publisher: "NVIDIA", context: 1048576, inputModalities: ["text"], functionCalling: true, structuredOutput: true, reasoning: true },
-  { id: "nemotron-3-ultra-550b-a55b", publisher: "NVIDIA", context: 1048576, inputModalities: ["text"], maxOutput: 16384, functionCalling: true, structuredOutput: false, reasoning: true },
-  { id: "nemotron-3.5-content-safety", publisher: "NVIDIA", context: 131072, inputModalities: ["text", "image"], functionCalling: true, structuredOutput: false, reasoning: true },
-  { id: "nemotron-3.5-lightning-30b-a3b", publisher: "NVIDIA", context: 1048576, inputModalities: ["text"], functionCalling: true, structuredOutput: true, reasoning: true },
-  { id: "paligemma", publisher: "Google", context: 8192, inputModalities: ["text", "image"], functionCalling: false, structuredOutput: false, reasoning: false }
-];
-
-// packages/core/dist/modelCapabilities.js
-function isNimEndpoint(options = {}) {
-  const provider = String(options.provider ?? "").toLowerCase();
-  const baseUrl = String(options.baseUrl ?? "").toLowerCase();
-  return /(^|[-_/])nim($|[-_/])/.test(provider) || /nvidia/.test(provider) || /integrate\.api\.nvidia\.com|build\.nvidia\.com|nvidia\.com\/nim/.test(baseUrl);
-}
-function normalizeModelId(modelId) {
-  const raw = String(modelId ?? "").trim().toLowerCase();
-  if (!raw)
-    return "";
-  const tail = raw.includes("/") ? raw.slice(raw.lastIndexOf("/") + 1) : raw;
-  return tail.replace(/:latest$/, "");
-}
-function isNonChatModel(modelId) {
-  return NON_CHAT_MODEL_RE.test(normalizeModelId(modelId));
-}
-var nimById = new Map(NIM_MODELS.map((m) => [m.id.toLowerCase(), m]));
-function findNimModelCapability(modelId) {
-  const id = normalizeModelId(modelId);
-  if (!id)
-    return void 0;
-  const exact = nimById.get(id);
-  if (exact)
-    return exact;
-  for (const [key, value] of nimById) {
-    if (id === key || id.endsWith(`/${key}`) || id.endsWith(`-${key}`))
-      return value;
-  }
-  return void 0;
-}
-function nimCapabilities(hit2) {
-  const modalities = hit2.inputModalities.filter((m) => m === "text" || m === "image" || m === "audio" || m === "video");
-  return {
-    contextWindow: hit2.context,
-    ...hit2.maxOutput !== void 0 ? { maxOutput: hit2.maxOutput } : {},
-    inputModalities: modalities,
-    vision: modalities.includes("image"),
-    ...hit2.reasoning !== void 0 ? { thinking: hit2.reasoning, ...hit2.reasoning ? { thinkingEfforts: ["low", "medium", "high"] } : {} } : {},
-    ...hit2.functionCalling !== void 0 ? { functionCalling: hit2.functionCalling } : {},
-    ...hit2.structuredOutput !== void 0 ? { structuredOutput: hit2.structuredOutput } : {}
-  };
-}
-var vendorRegexCache = /* @__PURE__ */ new WeakMap();
-function vendorRegex(model) {
-  if (vendorRegexCache.has(model))
-    return vendorRegexCache.get(model) ?? null;
-  let compiled = null;
-  try {
-    compiled = new RegExp(model.match, "i");
-  } catch {
-    compiled = null;
-  }
-  vendorRegexCache.set(model, compiled);
-  return compiled;
-}
-function findVendorCapability(modelId) {
-  const id = normalizeModelId(modelId);
-  if (!id)
-    return void 0;
-  for (const vendor of VENDOR_CAPABILITIES) {
-    for (const model of vendor.models) {
-      const re = vendorRegex(model);
-      if (re && re.test(id))
-        return { vendor, model };
-    }
-  }
-  return void 0;
-}
-var SUPPLEMENT_VENDORS = [
-  {
-    key: "subq",
-    label: "SubQ\uFF08Savant / Snap\uFF09",
-    models: [
-      {
-        // 官方文档（docs.subq.ai）：Savant 永远先思考再回答，档位只有 low / high / max，
-        // 且**不能关闭**（reasoning_effort: "none" 会 400）；上下文 4M。
-        match: "^subq[-_]?savant",
-        thinking: true,
-        efforts: ["low", "high", "max"],
-        context: 4e6,
-        // 官方建议 max_tokens 超过 16000（思考与正文共用这份预算），
-        // 这里给 64k：既够长答案，也不会把上游默认的 4096 顶死。
-        maxOut: 64e3
-      },
-      {
-        match: "^subq[-_]?snap",
-        thinking: true,
-        efforts: ["low", "high", "max"],
-        context: 1e6,
-        maxOut: 64e3
-      }
-    ]
-  }
-];
-function findSupplementCapability(id) {
-  for (const vendor of SUPPLEMENT_VENDORS) {
-    for (const model of vendor.models) {
-      const re = new RegExp(model.match, "i");
-      if (re.test(id))
-        return { vendor, model };
-    }
-  }
-  return void 0;
-}
-function inferModelCapabilities(modelId, options = {}) {
-  const id = String(modelId ?? "").trim();
-  if (!id)
-    return { source: "none" };
-  if (isNimEndpoint(options)) {
-    const nim = findNimModelCapability(id);
-    if (nim)
-      return { ...nimCapabilities(nim), source: "nim-catalog" };
-  }
-  if (isNonChatModel(id))
-    return { source: "none", nonChat: true };
-  const hit2 = findSupplementCapability(id) ?? findVendorCapability(id);
-  if (!hit2)
-    return { source: "none" };
-  const { vendor, model } = hit2;
-  const capabilities = {
-    source: "vendor-table",
-    vendor: vendor.key,
-    thinking: model.thinking,
-    ...model.efforts && model.efforts.length > 0 ? { thinkingEfforts: [...model.efforts] } : {},
-    ...(model.context ?? vendor.context) !== void 0 ? { contextWindow: model.context ?? vendor.context } : {},
-    ...(model.maxOut ?? vendor.maxOut) !== void 0 ? { maxOutput: model.maxOut ?? vendor.maxOut } : {}
-  };
-  return capabilities;
-}
-function parseUpstreamCapabilities(raw) {
-  const num = (v) => typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : void 0;
-  const limit = raw.limit;
-  const opencodeCaps = raw.capabilities;
-  const contextWindow = num(raw.context_length) ?? num(raw.context_window) ?? num(raw.max_context_length) ?? num(raw.context_size) ?? num(raw.top_provider?.context_length) ?? num(raw.model_info?.context_length) ?? num(limit?.context);
-  const maxOutput = num(raw.max_output) ?? num(raw.max_output_tokens) ?? num(raw.max_completion_tokens) ?? num(raw.max_tokens) ?? num(raw.top_provider?.max_completion_tokens) ?? num(limit?.output);
-  const modalitiesRaw = Array.isArray(raw.input_modalities) ? raw.input_modalities : Array.isArray(raw.architecture?.input_modalities) ? raw.architecture.input_modalities : Array.isArray(raw.modalities?.input) ? raw.modalities.input : [];
-  const normalizeModality = (m) => {
-    if (typeof m !== "string")
-      return void 0;
-    const value = m.trim().toLowerCase();
-    if (value === "text")
-      return "text";
-    if (value.startsWith("image"))
-      return "image";
-    if (value.startsWith("audio"))
-      return "audio";
-    if (value.startsWith("video"))
-      return "video";
-    return void 0;
-  };
-  const inputModalities = [...new Set(modalitiesRaw.map(normalizeModality).filter((m) => m !== void 0))].slice(0, 4);
-  const reasoning = raw.reasoning;
-  const effortsRaw = Array.isArray(raw.thinking_efforts) ? raw.thinking_efforts : Array.isArray(reasoning?.supported_efforts) ? reasoning.supported_efforts : Array.isArray(opencodeCaps?.reasoning?.effort) ? opencodeCaps.reasoning.effort : void 0;
-  const thinkingEfforts = effortsRaw?.filter((x) => typeof x === "string").slice(0, 10);
-  const vision = raw.vision === true || raw.supports_vision === true || inputModalities.includes("image");
-  const thinking = raw.thinking === true || Boolean(reasoning) || (thinkingEfforts?.length ?? 0) > 0;
-  const functionCalling = raw.supports_function_calling === true || raw.supports_tool_calling === true || raw.function_calling === true || raw.tool_call === true || opencodeCaps?.tools?.supported === true;
-  const structuredOutput = raw.supports_structured_output === true || raw.structured_output === true || raw.response_format === true || opencodeCaps?.structured_output === true;
-  return {
-    ...contextWindow !== void 0 ? { contextWindow } : {},
-    ...maxOutput !== void 0 ? { maxOutput } : {},
-    ...inputModalities.length > 0 ? { inputModalities } : {},
-    ...vision ? { vision: true } : {},
-    ...thinking ? { thinking: true } : {},
-    ...thinkingEfforts && thinkingEfforts.length > 0 ? { thinkingEfforts } : {},
-    ...functionCalling ? { functionCalling: true } : {},
-    ...structuredOutput ? { structuredOutput: true } : {}
-  };
-}
-function enrichModelSpec(raw, options = {}) {
-  const id = typeof raw.id === "string" ? raw.id.trim() : "";
-  if (!id)
-    return { id: "" };
-  const upstream = parseUpstreamCapabilities(raw);
-  const inferred = inferModelCapabilities(id, options);
-  const { source: _source, vendor: _vendor, nonChat: _nonChat, ...inferredCaps } = inferred;
-  void _source;
-  void _vendor;
-  void _nonChat;
-  const merged = { ...inferredCaps, ...upstream };
-  if (merged.vision === void 0 && merged.inputModalities?.includes("image"))
-    merged.vision = true;
-  if (merged.vision === true && !merged.inputModalities)
-    merged.inputModalities = ["text", "image"];
-  return { id, ...merged };
-}
-
 // packages/services/dist/events.js
 var StreamChunkBatcher = class {
   onFlush;
@@ -22070,6 +21471,7 @@ function normalizeProviders(raw) {
   }
   return out;
 }
+var MOBILE_LLM_TIMEOUTS = { idleTimeoutMs: 18e4, firstByteTimeoutMs: 9e4 };
 var DEFAULT_HEADERS = [
   "User-Agent: Loopsoar-Mobile/0.0.2",
   "Accept: application/json",
@@ -22374,7 +21776,11 @@ var SettingsStore = class {
         ...key ? { apiKey: key } : {},
         model: current.llm.model,
         maxRetries: 0,
-        headers: headers2
+        headers: headers2,
+        // 手机网络与桌面不同：切基站/进电梯/5G 回落都会让流停顿几十秒，
+        // 120s 的空闲判死太紧（正常长思考被误杀就是"思考到一半突然不输出"）。
+        // 首包仍保持较短：那是"连不上"，早点告诉用户比干等有用。
+        ...MOBILE_LLM_TIMEOUTS
       });
     }
     if (!current.llm.baseUrl || !current.llm.model) return void 0;
@@ -22396,7 +21802,8 @@ var SettingsStore = class {
       ...current.apiKey ? { apiKey: current.apiKey } : {},
       model: current.llm.model,
       maxRetries: 0,
-      headers
+      headers,
+      ...MOBILE_LLM_TIMEOUTS
     });
   }
   /** 供 health 摘要：只给 mode/model/baseUrl。 */
@@ -22529,6 +21936,635 @@ async function testConnection(req, store, timeoutMs = 2e4) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// packages/core/dist/modelCapabilities.data.js
+var NON_CHAT_MODEL_RE = /(embedding|rerank|re-?rank|moderation|tts|text-to-speech|speech|asr|whisper|transcrib|dall-?e|stable-?diffusion|sdxl|flux|midjourney|sora|imagen|image|video|audio)/i;
+var VENDOR_CAPABILITIES = [
+  {
+    key: "openai",
+    label: "OpenAI\uFF08GPT-5 / o \u7CFB\u5217\uFF09",
+    context: 1e6,
+    maxOut: 128e3,
+    models: [
+      { match: "^gpt[-_]?6[-_.]?astra$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5\\.6[-_.]?cyber$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5\\.5[-_.]?cyber$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5\\.6[-_.]?sol$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5\\.6[-_.]?terra$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5\\.6[-_.]?luna$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5\\.5[-_.]?pro$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5\\.5$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5\\.4[-_.]?pro$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5\\.4[-_.]?mini$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5\\.4[-_.]?nano$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5\\.4$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5\\.3[-_.]?codex$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5\\.2[-_.]?pro$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5\\.2$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5\\.1$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5[-_.]?mini$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5[-_.]?nano$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5[-_.]?pro$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5[-_.]?search[-_.]?api$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^gpt[-_]?5$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^chat[-_]?latest$", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "^o1[-_.]?pro$", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "^o1$", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "^o3[-_.]?pro$", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "^o3[-_.]?mini$", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "^o3$", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "^o4[-_.]?mini$", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "^gpt[-_]?4\\.1[-_.]?nano$", thinking: false, context: 1e6, maxOut: 32768 },
+      { match: "^gpt[-_]?4\\.1[-_.]?mini$", thinking: false, context: 1e6, maxOut: 32768 },
+      { match: "^gpt[-_]?4\\.1$", thinking: false, context: 1e6, maxOut: 32768 },
+      { match: "gpt[-_]?[5-9]", thinking: true, efforts: ["minimal", "low", "medium", "high", "xhigh", "max"], endpoint: "responses" },
+      { match: "(^|[^a-z0-9])o[1-9]([^a-z0-9]|$)", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "^gpt[-_]4o[-_]2024[-_]0?5[-_]13", thinking: false, context: 128e3, maxOut: 4096 },
+      { match: "^gpt[-_]4o[-_]?mini", thinking: false, context: 128e3, maxOut: 16384 },
+      { match: "^gpt[-_]4o", thinking: false, context: 128e3, maxOut: 16384 },
+      { match: "^gpt[-_]4[-_]?turbo", thinking: false, context: 128e3, maxOut: 4096 },
+      { match: "gpt[-_]4o[-_]2024[-_]0?5[-_]13", thinking: false, context: 128e3, maxOut: 4096 },
+      { match: "gpt[-_]4o[-_]?mini", thinking: false, context: 128e3, maxOut: 16384 },
+      { match: "gpt[-_]4o", thinking: false, context: 128e3, maxOut: 16384 },
+      { match: "gpt[-_]4[-_]?turbo", thinking: false, context: 128e3, maxOut: 4096 },
+      { match: "^gpt[-_]?3\\.5[-_]?turbo[-_.]?0?125$", thinking: false, context: 16385 },
+      { match: "^gpt[-_]?3\\.5[-_]?turbo[-_.]?1106$", thinking: false, context: 16385 },
+      { match: "^gpt[-_]?3\\.5[-_]?turbo[-_.]?instruct$", thinking: false, context: 4096 },
+      { match: "^gpt[-_]?3\\.5[-_]?turbo$", thinking: false, context: 16385 }
+    ]
+  },
+  {
+    key: "claude",
+    label: "Anthropic Claude",
+    context: 2e5,
+    maxOut: 64e3,
+    models: [
+      { match: "claude.*opus[-_.](4[-_.][5-9]|[5-9])([-_.]|$)", thinking: true, efforts: ["low", "medium", "high", "xhigh", "max"], context: 1048576, maxOut: 128e3, endpoint: "anthropic" },
+      { match: "claude.*opus", thinking: true, efforts: ["low", "medium", "high", "xhigh", "max"], context: 2e5, maxOut: 32e3, endpoint: "anthropic" },
+      { match: "claude.*sonnet[-_.]([5-9]|[1-9]\\d)([-_.]|$)", thinking: true, efforts: ["low", "medium", "high", "xhigh", "max"], context: 1048576, maxOut: 128e3, endpoint: "anthropic" },
+      { match: "claude.*sonnet", thinking: true, efforts: ["low", "medium", "high", "xhigh", "max"], context: 1048576, maxOut: 64e3, endpoint: "anthropic" },
+      { match: "claude.*haiku[-_.]([4-9]|[1-9]\\d)([-_.]|$)", thinking: true, efforts: ["low", "medium", "high"], context: 2e5, maxOut: 64e3, endpoint: "anthropic" },
+      { match: "claude[-_.]3[-_.]haiku", thinking: true, efforts: ["low", "medium", "high"], context: 2e5, maxOut: 4096, endpoint: "anthropic" },
+      { match: "claude.*haiku", thinking: true, efforts: ["low", "medium", "high"], context: 2e5, maxOut: 8192, endpoint: "anthropic" },
+      { match: "claude", thinking: true, efforts: ["low", "medium", "high"], endpoint: "anthropic" }
+    ]
+  },
+  {
+    key: "gemini",
+    label: "Google Gemini",
+    context: 1048576,
+    maxOut: 65536,
+    models: [
+      { match: "gemini[-_.]?2[._]?5[-_.]?flash[-_.]?lite", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" },
+      { match: "gemini[-_.]?2[._]?5[-_.]?flash", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" },
+      { match: "gemini[-_.]?2[._]?5[-_.]?pro", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" },
+      { match: "gemini[-_.]?3[._]?5[-_.]?flash[-_.]?lite", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" },
+      { match: "gemini[-_.]?3[._]?1[-_.]?flash[-_.]?lite", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" },
+      { match: "gemini[-_.]?3[._]?5[-_.]?flash", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" },
+      { match: "gemini[-_.]?3[._]?[6-9][-_.]?flash", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" },
+      { match: "gemini[-_.]?3[-_.]?flash", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" },
+      { match: "gemini[-_.]?3(\\.[0-9]+)?[-_.]?pro", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" },
+      { match: "gemini", thinking: true, efforts: ["minimal", "low", "medium", "high"], endpoint: "google" }
+    ]
+  },
+  {
+    key: "grok",
+    label: "xAI Grok",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "grok", thinking: true, efforts: ["low", "medium", "high", "xhigh"] }
+    ]
+  },
+  {
+    key: "mistral",
+    label: "Mistral\uFF08\u542B Mixtral\uFF09",
+    context: 131072,
+    maxOut: 32768,
+    models: [
+      { match: "mistral|mixtral", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  },
+  {
+    key: "cohere",
+    label: "Cohere Command",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "cohere|command", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  },
+  {
+    key: "amazon",
+    label: "Amazon Nova / Titan",
+    context: 2e5,
+    maxOut: 65536,
+    models: [
+      { match: "amazon|nova[-_.]|titan", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  },
+  {
+    key: "llama",
+    label: "Meta Llama",
+    context: 131072,
+    maxOut: 32768,
+    models: [
+      { match: "llama", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" }
+    ]
+  },
+  {
+    key: "gemma",
+    label: "Google Gemma\uFF08\u5F00\u6E90\uFF09",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "gemma", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" }
+    ]
+  },
+  {
+    key: "gpt-oss",
+    label: "OpenAI gpt-oss\uFF08\u5F00\u6E90\uFF09",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "gpt[-_]?oss", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" }
+    ]
+  },
+  {
+    key: "nemotron",
+    label: "NVIDIA Nemotron",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "nemotron", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" }
+    ]
+  },
+  {
+    key: "granite",
+    label: "IBM Granite",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "granite", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  },
+  {
+    key: "phi",
+    label: "Microsoft Phi",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "phi[-_]?[0-9]", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  },
+  {
+    key: "deepseek",
+    label: "DeepSeek\uFF08V4.1 Flash / V4 Pro\uFF09",
+    context: 1048576,
+    maxOut: 393216,
+    models: [
+      { match: "^deepseek[-_.]?v4[-_.]?pro", thinking: true, efforts: ["low", "high", "max"] },
+      { match: "^deepseek[-_.]?flash", thinking: true, efforts: ["low", "high", "max"] },
+      { match: "^deepseek[-_.]?v4[-_.]?1[-_.]?flash", thinking: true, efforts: ["low", "high", "max"] },
+      { match: "^deepseek[-_.]?chat", thinking: true, efforts: ["low", "high", "max"] },
+      { match: "^deepseek[-_.]?reasoner", thinking: true, efforts: ["low", "high", "max"] },
+      { match: "deepseek.*pro", thinking: true, efforts: ["low", "high", "max"] },
+      { match: "deepseek[-_.]?v?4[-_.]?1|deepseek[-_.]?flash|deepseek[-_.]?chat|deepseek[-_.]?reasoner|deepseek[-_.]?v?[23]|deepseek[-_.]?r1", thinking: true, efforts: ["low", "high", "max"] },
+      { match: "deepseek", thinking: true, efforts: ["low", "high", "max"] }
+    ]
+  },
+  {
+    key: "qwen",
+    label: "\u901A\u4E49\u5343\u95EE Qwen",
+    context: 131072,
+    maxOut: 32768,
+    models: [
+      { match: "^qwen3\\.8-max", thinking: true, efforts: ["low", "medium", "xhigh"], thinkingParam: "enable_thinking" },
+      { match: "^qwen3\\.8-flash", thinking: true, efforts: ["low", "medium", "xhigh"], thinkingParam: "enable_thinking" },
+      { match: "^qwen3\\.8-27b", thinking: true, efforts: ["low", "medium", "xhigh"], thinkingParam: "enable_thinking" },
+      { match: "^qwen3\\.7-plus", thinking: true, efforts: ["low", "medium", "xhigh"], thinkingParam: "enable_thinking" },
+      { match: "qwen", thinking: true, efforts: ["low", "medium", "xhigh"], thinkingParam: "enable_thinking" }
+    ]
+  },
+  {
+    key: "glm",
+    label: "\u667A\u8C31 GLM",
+    context: 128e3,
+    maxOut: 16384,
+    models: [
+      { match: "glm[-_.]4[-_.]?flash([-_.]|$)", thinking: true, efforts: ["low", "medium", "high"], context: 2e5, maxOut: 128e3 },
+      { match: "glm[-_.]4[-_.]6v[-_.]?flash([-_.]|$)", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "glm[-_.]4[-_.]7[-_.]?flash([-_.]|$)", thinking: true, efforts: ["low", "medium", "high"], context: 2e5, maxOut: 128e3 },
+      { match: "glm[-_.]4[-_.]5[-_.]?flash([-_.]|$)", thinking: true, efforts: ["low", "medium", "high"], context: 131072, maxOut: 98304 },
+      { match: "glm[-_.]4[-_.]6v[-_.]?flashx", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "glm[-_.]4[-_.]6v", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "glm[-_.]4[-_.]5v", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "glm[-_.]5v[-_.]?turbo", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "glm[-_.]4[-_.]7[-_.]?flashx", thinking: true, efforts: ["low", "medium", "high"], context: 2e5, maxOut: 128e3 },
+      { match: "glm[-_.]4[-_.]7", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "glm[-_.]4[-_.]5[-_.]?air", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "glm[-_.]5[-_.]3[-_.]?flash", thinking: true, efforts: ["low", "medium", "high"], context: 1048576, maxOut: 128e3 },
+      { match: "glm[-_.]5[-_.]3", thinking: true, efforts: ["low", "medium", "high"], context: 1048576, maxOut: 128e3 },
+      { match: "glm[-_.]5[-_.]2", thinking: true, efforts: ["low", "medium", "high"], context: 1048576, maxOut: 128e3 },
+      { match: "glm[-_.]5[-_.]1", thinking: true, efforts: ["low", "medium", "high"], context: 2e5, maxOut: 128e3 },
+      { match: "glm[-_.]5[-_.]?turbo", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "glm[-_.]5", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "glm[-_.]4", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "glm", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  },
+  {
+    key: "kimi",
+    label: "Moonshot Kimi",
+    context: 262144,
+    maxOut: 65536,
+    models: [
+      { match: "^kimi[-_.]?k3", thinking: true, efforts: ["low", "high", "max"] },
+      { match: "^kimi[-_.]?k2\\.7[-_.]?code", thinking: true, efforts: ["low", "high", "max"] },
+      { match: "^kimi[-_.]?k2\\.6", thinking: true, efforts: ["low", "high", "max"] },
+      { match: "^kimi[-_.]?k2\\.5", thinking: true, efforts: ["low", "high", "max"] },
+      { match: "^moonshot[-_.]?v1", thinking: true, efforts: ["low", "high", "max"] },
+      { match: "kimi", thinking: true, efforts: ["low", "high", "max"] }
+    ]
+  },
+  {
+    key: "minimax",
+    label: "MiniMax\uFF08M \u7CFB / abab\uFF09",
+    context: 1e6,
+    maxOut: 65536,
+    models: [
+      { match: "^minimax[-_.]?m3", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "^minimax[-_.]?m2\\.7[-_.]?highspeed", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "^minimax[-_.]?m2\\.7", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "^minimax[-_.]?m2\\.5[-_.]?highspeed", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "^minimax[-_.]?m2\\.5", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "^minimax[-_.]?m2(\\.1)?", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "minimax|abab", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  },
+  {
+    key: "doubao",
+    label: "\u5B57\u8282\u8C46\u5305 Doubao",
+    context: 262144,
+    maxOut: 65536,
+    models: [
+      { match: "^doubao[-_.]?seed[-_.]?2\\.1[-_.]?pro", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "thinking" },
+      { match: "^doubao[-_.]?seed[-_.]?2\\.1[-_.]?turbo", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "thinking" },
+      { match: "^doubao[-_.]?seed[-_.]?evolving", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "thinking" },
+      { match: "doubao", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "thinking" }
+    ]
+  },
+  {
+    key: "hunyuan",
+    label: "\u817E\u8BAF\u6DF7\u5143 Hunyuan",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "^hunyuan[-_.]?turbos", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" },
+      { match: "^hunyuan[-_.]?t1", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" },
+      { match: "^hunyuan[-_.]?a13b", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" },
+      { match: "^hunyuan[-_.]?pro", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" },
+      { match: "hunyuan", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" }
+    ]
+  },
+  {
+    key: "ernie",
+    label: "\u767E\u5EA6\u6587\u5FC3 Ernie",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "^ernie[-_.]?5\\.1", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "^ernie[-_.]?5\\.0", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "^ernie[-_.]?x1", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "^ernie[-_.]?4\\.5[-_.]?turbo[-_.]?vl", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "^ernie[-_.]?4\\.5[-_.]?turbo", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "^ernie[-_.]?4\\.5[-_.]?8k", thinking: true, efforts: ["low", "medium", "high"] },
+      { match: "ernie", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  },
+  {
+    key: "baichuan",
+    label: "\u767E\u5DDD Baichuan",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "baichuan", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  },
+  {
+    key: "sensechat",
+    label: "\u5546\u6C64 SenseChat / SenseNova",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "sensechat|sensenova", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  },
+  {
+    key: "yi",
+    label: "\u96F6\u4E00\u4E07\u7269 Yi",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "yi[-_.]", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  },
+  {
+    key: "minicpm",
+    label: "\u9762\u58C1 MiniCPM",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "minicpm", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  },
+  {
+    key: "skywork",
+    label: "\u6606\u4ED1\u4E07\u7EF4 Skywork",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "skywork", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  },
+  {
+    key: "step",
+    label: "\u9636\u8DC3\u661F\u8FB0 Step",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "step[-_]", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  },
+  {
+    key: "muse",
+    label: "Muse Spark",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "muse", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  },
+  {
+    key: "spark",
+    label: "\u8BAF\u98DE\u661F\u706B Spark",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "spark[-_.]", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  },
+  {
+    key: "agnes",
+    label: "Agnes\uFF08\u81EA\u7814 SILAM\uFF09",
+    context: 512e3,
+    maxOut: 65536,
+    models: [
+      { match: "agnes.*pro.*beta", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" },
+      { match: "agnes.*pro", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" },
+      { match: "agnes", thinking: true, efforts: ["low", "medium", "high"], thinkingParam: "chat_template_kwargs" }
+    ]
+  },
+  {
+    key: "note",
+    label: "\u70B9\u70B9\u7B14\u8BB0 / \u5C0F\u7EA2\u4E66\uFF08dots\uFF09",
+    context: 512e3,
+    maxOut: 65536,
+    models: [
+      { match: "(^|[^a-z])dot[-_.]?s?(\\d|[^a-z]|$)", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  },
+  {
+    key: "mimo",
+    label: "\u5C0F\u7C73 MiMo",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "mimo", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  },
+  {
+    key: "ling",
+    label: "Ling",
+    context: 131072,
+    maxOut: 65536,
+    models: [
+      { match: "ling[-_]?\\d", thinking: true, efforts: ["low", "medium", "high"] }
+    ]
+  }
+];
+var NIM_MODELS = [
+  { id: "deepseek-v4.1-flash", publisher: "DeepSeek AI", context: 1048576, inputModalities: ["text", "image"], maxOutput: 262144, functionCalling: true, structuredOutput: true, reasoning: true },
+  { id: "diffusiongemma-26b-a4b-it", publisher: "Google", context: 262144, inputModalities: ["text", "image", "video"], functionCalling: true, structuredOutput: false, reasoning: true },
+  { id: "gemma-4-31b-it", publisher: "Google", context: 262144, inputModalities: ["text", "image", "video"], maxOutput: 1024, functionCalling: true, structuredOutput: false, reasoning: true },
+  { id: "glm-5-3", publisher: "Z.ai", context: 1048576, inputModalities: ["text"], functionCalling: true, structuredOutput: true, reasoning: true },
+  { id: "glm-5-3-flash", publisher: "Z.ai", context: 1048576, inputModalities: ["text", "image"], functionCalling: true, structuredOutput: true, reasoning: true },
+  { id: "gpt-oss-20b", publisher: "OpenAI", context: 131072, inputModalities: ["text"], maxOutput: 4096, functionCalling: true, structuredOutput: true, reasoning: true },
+  { id: "ising-calibration-1-35b-a3b", publisher: "NVIDIA", context: 262144, inputModalities: ["image", "text"], functionCalling: false, structuredOutput: false, reasoning: true },
+  { id: "ising-calibration-1.5-31b", publisher: "NVIDIA", context: 262144, inputModalities: ["image", "text"], functionCalling: false, structuredOutput: false, reasoning: false },
+  { id: "kimi-k3", publisher: "Moonshot AI", context: 1048576, inputModalities: ["text", "image"], maxOutput: 16384, functionCalling: true, structuredOutput: true, reasoning: true },
+  { id: "laguna-xs-2.1", publisher: "Poolside", context: 262144, inputModalities: ["text"], functionCalling: true, structuredOutput: false, reasoning: true },
+  { id: "llama-3.1-nemoguard-8b-content-safety", publisher: "NVIDIA", context: 131072, inputModalities: ["text"], functionCalling: false, structuredOutput: false, reasoning: false },
+  { id: "llama-3.1-nemoguard-8b-topic-control", publisher: "NVIDIA", context: 131072, inputModalities: ["text"], functionCalling: false, structuredOutput: false, reasoning: false },
+  { id: "llama-3.1-nemotron-safety-guard-8b-v3", publisher: "NVIDIA", context: 8192, inputModalities: ["text"], functionCalling: false, structuredOutput: false, reasoning: true },
+  { id: "llama-3.2-11b-vision-instruct", publisher: "Meta", context: 131072, inputModalities: ["text", "image"], functionCalling: false, structuredOutput: false, reasoning: false },
+  { id: "llama-3.2-90b-vision-instruct", publisher: "Meta", context: 131072, inputModalities: ["text", "image"], functionCalling: false, structuredOutput: false, reasoning: false },
+  { id: "llama-guard-4-12b", publisher: "Meta", context: 163840, inputModalities: ["text", "image"], functionCalling: false, structuredOutput: false, reasoning: false },
+  { id: "muse-glimmer-30b", publisher: "Meta", context: 131072, inputModalities: ["text", "image"], functionCalling: true, structuredOutput: false, reasoning: true },
+  { id: "nemotron-3-nano-omni-30b-a3b-reasoning", publisher: "NVIDIA", context: 262144, inputModalities: ["video", "audio", "image", "text"], functionCalling: true, structuredOutput: false, reasoning: true },
+  { id: "nemotron-3-super-120b-a12b", publisher: "NVIDIA", context: 1048576, inputModalities: ["text"], functionCalling: true, structuredOutput: true, reasoning: true },
+  { id: "nemotron-3-ultra-550b-a55b", publisher: "NVIDIA", context: 1048576, inputModalities: ["text"], maxOutput: 16384, functionCalling: true, structuredOutput: false, reasoning: true },
+  { id: "nemotron-3.5-content-safety", publisher: "NVIDIA", context: 131072, inputModalities: ["text", "image"], functionCalling: true, structuredOutput: false, reasoning: true },
+  { id: "nemotron-3.5-lightning-30b-a3b", publisher: "NVIDIA", context: 1048576, inputModalities: ["text"], functionCalling: true, structuredOutput: true, reasoning: true },
+  { id: "paligemma", publisher: "Google", context: 8192, inputModalities: ["text", "image"], functionCalling: false, structuredOutput: false, reasoning: false }
+];
+
+// packages/core/dist/modelCapabilities.js
+function isNimEndpoint(options = {}) {
+  const provider = String(options.provider ?? "").toLowerCase();
+  const baseUrl = String(options.baseUrl ?? "").toLowerCase();
+  return /(^|[-_/])nim($|[-_/])/.test(provider) || /nvidia/.test(provider) || /integrate\.api\.nvidia\.com|build\.nvidia\.com|nvidia\.com\/nim/.test(baseUrl);
+}
+function normalizeModelId(modelId) {
+  const raw = String(modelId ?? "").trim().toLowerCase();
+  if (!raw)
+    return "";
+  const tail = raw.includes("/") ? raw.slice(raw.lastIndexOf("/") + 1) : raw;
+  return tail.replace(/:latest$/, "");
+}
+function isNonChatModel(modelId) {
+  return NON_CHAT_MODEL_RE.test(normalizeModelId(modelId));
+}
+var nimById = new Map(NIM_MODELS.map((m) => [m.id.toLowerCase(), m]));
+function findNimModelCapability(modelId) {
+  const id = normalizeModelId(modelId);
+  if (!id)
+    return void 0;
+  const exact = nimById.get(id);
+  if (exact)
+    return exact;
+  for (const [key, value] of nimById) {
+    if (id === key || id.endsWith(`/${key}`) || id.endsWith(`-${key}`))
+      return value;
+  }
+  return void 0;
+}
+function nimCapabilities(hit2) {
+  const modalities = hit2.inputModalities.filter((m) => m === "text" || m === "image" || m === "audio" || m === "video");
+  return {
+    contextWindow: hit2.context,
+    ...hit2.maxOutput !== void 0 ? { maxOutput: hit2.maxOutput } : {},
+    inputModalities: modalities,
+    vision: modalities.includes("image"),
+    ...hit2.reasoning !== void 0 ? { thinking: hit2.reasoning, ...hit2.reasoning ? { thinkingEfforts: ["low", "medium", "high"] } : {} } : {},
+    ...hit2.functionCalling !== void 0 ? { functionCalling: hit2.functionCalling } : {},
+    ...hit2.structuredOutput !== void 0 ? { structuredOutput: hit2.structuredOutput } : {}
+  };
+}
+var vendorRegexCache = /* @__PURE__ */ new WeakMap();
+function vendorRegex(model) {
+  if (vendorRegexCache.has(model))
+    return vendorRegexCache.get(model) ?? null;
+  let compiled = null;
+  try {
+    compiled = new RegExp(model.match, "i");
+  } catch {
+    compiled = null;
+  }
+  vendorRegexCache.set(model, compiled);
+  return compiled;
+}
+function findVendorCapability(modelId) {
+  const id = normalizeModelId(modelId);
+  if (!id)
+    return void 0;
+  for (const vendor of VENDOR_CAPABILITIES) {
+    for (const model of vendor.models) {
+      const re = vendorRegex(model);
+      if (re && re.test(id))
+        return { vendor, model };
+    }
+  }
+  return void 0;
+}
+var SUPPLEMENT_VENDORS = [
+  {
+    key: "subq",
+    label: "SubQ\uFF08Savant / Snap\uFF09",
+    models: [
+      {
+        // 官方文档（docs.subq.ai）：Savant 永远先思考再回答，档位只有 low / high / max，
+        // 且**不能关闭**（reasoning_effort: "none" 会 400）；上下文 4M。
+        match: "^subq[-_]?savant",
+        thinking: true,
+        efforts: ["low", "high", "max"],
+        context: 4e6,
+        // 官方建议 max_tokens 超过 16000（思考与正文共用这份预算），
+        // 这里给 64k：既够长答案，也不会把上游默认的 4096 顶死。
+        maxOut: 64e3
+      },
+      {
+        match: "^subq[-_]?snap",
+        thinking: true,
+        efforts: ["low", "high", "max"],
+        context: 1e6,
+        maxOut: 64e3
+      }
+    ]
+  }
+];
+function findSupplementCapability(id) {
+  for (const vendor of SUPPLEMENT_VENDORS) {
+    for (const model of vendor.models) {
+      const re = new RegExp(model.match, "i");
+      if (re.test(id))
+        return { vendor, model };
+    }
+  }
+  return void 0;
+}
+function inferModelCapabilities(modelId, options = {}) {
+  const id = String(modelId ?? "").trim();
+  if (!id)
+    return { source: "none" };
+  if (isNimEndpoint(options)) {
+    const nim = findNimModelCapability(id);
+    if (nim)
+      return { ...nimCapabilities(nim), source: "nim-catalog" };
+  }
+  if (isNonChatModel(id))
+    return { source: "none", nonChat: true };
+  const hit2 = findSupplementCapability(id) ?? findVendorCapability(id);
+  if (!hit2)
+    return { source: "none" };
+  const { vendor, model } = hit2;
+  const capabilities = {
+    source: "vendor-table",
+    vendor: vendor.key,
+    thinking: model.thinking,
+    ...model.efforts && model.efforts.length > 0 ? { thinkingEfforts: [...model.efforts] } : {},
+    ...(model.context ?? vendor.context) !== void 0 ? { contextWindow: model.context ?? vendor.context } : {},
+    ...(model.maxOut ?? vendor.maxOut) !== void 0 ? { maxOutput: model.maxOut ?? vendor.maxOut } : {}
+  };
+  return capabilities;
+}
+function parseUpstreamCapabilities(raw) {
+  const num = (v) => typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : void 0;
+  const limit = raw.limit;
+  const opencodeCaps = raw.capabilities;
+  const contextWindow = num(raw.context_length) ?? num(raw.context_window) ?? num(raw.max_context_length) ?? num(raw.context_size) ?? num(raw.top_provider?.context_length) ?? num(raw.model_info?.context_length) ?? num(limit?.context);
+  const maxOutput = num(raw.max_output) ?? num(raw.max_output_tokens) ?? num(raw.max_completion_tokens) ?? num(raw.max_tokens) ?? num(raw.top_provider?.max_completion_tokens) ?? num(limit?.output);
+  const modalitiesRaw = Array.isArray(raw.input_modalities) ? raw.input_modalities : Array.isArray(raw.architecture?.input_modalities) ? raw.architecture.input_modalities : Array.isArray(raw.modalities?.input) ? raw.modalities.input : [];
+  const normalizeModality = (m) => {
+    if (typeof m !== "string")
+      return void 0;
+    const value = m.trim().toLowerCase();
+    if (value === "text")
+      return "text";
+    if (value.startsWith("image"))
+      return "image";
+    if (value.startsWith("audio"))
+      return "audio";
+    if (value.startsWith("video"))
+      return "video";
+    return void 0;
+  };
+  const inputModalities = [...new Set(modalitiesRaw.map(normalizeModality).filter((m) => m !== void 0))].slice(0, 4);
+  const reasoning = raw.reasoning;
+  const effortsRaw = Array.isArray(raw.thinking_efforts) ? raw.thinking_efforts : Array.isArray(reasoning?.supported_efforts) ? reasoning.supported_efforts : Array.isArray(opencodeCaps?.reasoning?.effort) ? opencodeCaps.reasoning.effort : void 0;
+  const thinkingEfforts = effortsRaw?.filter((x) => typeof x === "string").slice(0, 10);
+  const vision = raw.vision === true || raw.supports_vision === true || inputModalities.includes("image");
+  const thinking = raw.thinking === true || Boolean(reasoning) || (thinkingEfforts?.length ?? 0) > 0;
+  const functionCalling = raw.supports_function_calling === true || raw.supports_tool_calling === true || raw.function_calling === true || raw.tool_call === true || opencodeCaps?.tools?.supported === true;
+  const structuredOutput = raw.supports_structured_output === true || raw.structured_output === true || raw.response_format === true || opencodeCaps?.structured_output === true;
+  return {
+    ...contextWindow !== void 0 ? { contextWindow } : {},
+    ...maxOutput !== void 0 ? { maxOutput } : {},
+    ...inputModalities.length > 0 ? { inputModalities } : {},
+    ...vision ? { vision: true } : {},
+    ...thinking ? { thinking: true } : {},
+    ...thinkingEfforts && thinkingEfforts.length > 0 ? { thinkingEfforts } : {},
+    ...functionCalling ? { functionCalling: true } : {},
+    ...structuredOutput ? { structuredOutput: true } : {}
+  };
+}
+function enrichModelSpec(raw, options = {}) {
+  const id = typeof raw.id === "string" ? raw.id.trim() : "";
+  if (!id)
+    return { id: "" };
+  const upstream = parseUpstreamCapabilities(raw);
+  const inferred = inferModelCapabilities(id, options);
+  const { source: _source, vendor: _vendor, nonChat: _nonChat, ...inferredCaps } = inferred;
+  void _source;
+  void _vendor;
+  void _nonChat;
+  const merged = { ...inferredCaps, ...upstream };
+  if (merged.vision === void 0 && merged.inputModalities?.includes("image"))
+    merged.vision = true;
+  if (merged.vision === true && !merged.inputModalities)
+    merged.inputModalities = ["text", "image"];
+  return { id, ...merged };
 }
 
 // packages/mobile-host/src/modelProbeRoutes.ts
@@ -23235,6 +23271,22 @@ function readImageAttachment(roots, filePath) {
   } catch {
     return { error: "\u8BFB\u4E0D\u5230\u8FD9\u4E2A\u6587\u4EF6" };
   }
+}
+
+// packages/mobile-host/src/modelLimits.ts
+function activeModel(current) {
+  return (current.llm.providers ?? []).find((provider) => provider.id === current.llm.activeProviderId)?.models.find((model) => model.id === current.llm.model);
+}
+function resolveContextWindow(current) {
+  if (current.contextWindow) return current.contextWindow;
+  const declared = activeModel(current)?.contextWindow;
+  if (typeof declared === "number" && declared > 0) return declared;
+  return inferModelCapabilities(current.llm.model, { baseUrl: current.llm.baseUrl }).contextWindow ?? 32e3;
+}
+function resolveMaxOutput(current) {
+  if (current.maxOutputTokens) return current.maxOutputTokens;
+  const declared = activeModel(current)?.maxOutputTokens;
+  return typeof declared === "number" && declared > 0 ? declared : void 0;
 }
 
 // packages/mobile-host/src/sessionView.ts
@@ -28804,24 +28856,8 @@ function createMobileHost(opts = {}) {
     if (!sessionId) return workspaceRoot;
     return workspaces.pathOf(sessionMeta.get(sessionId).workspaceId);
   }
-  function contextWindowOf() {
-    const current = settings.read();
-    if (current.contextWindow) return current.contextWindow;
-    const active = (current.llm.providers ?? []).find((p) => p.id === current.llm.activeProviderId);
-    const declared = active?.models.find((m) => m.id === current.llm.model)?.contextWindow;
-    if (typeof declared === "number" && declared > 0) return declared;
-    const inferred = inferModelCapabilities(current.llm.model, { baseUrl: current.llm.baseUrl });
-    return inferred.contextWindow ?? 32e3;
-  }
-  function maxOutputOf() {
-    const current = settings.read();
-    if (current.maxOutputTokens) return current.maxOutputTokens;
-    const active = (current.llm.providers ?? []).find((p) => p.id === current.llm.activeProviderId);
-    const declaredOut = active?.models.find((m) => m.id === current.llm.model)?.maxOutputTokens;
-    if (typeof declaredOut === "number" && declaredOut > 0) return declaredOut;
-    const inferred = inferModelCapabilities(current.llm.model, { baseUrl: current.llm.baseUrl });
-    return inferred.maxOutput;
-  }
+  const contextWindowOf = () => resolveContextWindow(settings.read());
+  const maxOutputOf = () => resolveMaxOutput(settings.read());
   const chat = new ChatService({
     ...injectedLlm ? { llm: injectedLlm } : {},
     // 惰性取客户端：设置页保存后下一轮就生效，不需要重启宿主。

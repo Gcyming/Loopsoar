@@ -120,17 +120,28 @@ export function MessageCard({ message, actions }: { message: MobileChatMessage; 
   const steps = (message.timeline ?? []).filter((step) => step.kind !== "body" || !hasText);
   return (
     <article className={`msg-card ${message.role === "user" ? "msg-card-user" : "msg-card-assistant"}`}>
+      {/* 气泡只装内容；动作行在气泡外面（见下方 .msg-card-foot） */}
+      <div className="msg-card-bubble">
       {message.compressNote ? (
         <div className="msg-card-compaction">
           <Icon name="compact" size={13} />
           {message.compressNote}
         </div>
       ) : null}
+      {/*
+        顺序与 PC 对齐：**思考在上、正文在下**。
+        之前是正文先渲染、时间线步骤（含思考）跟在后面，读起来像"先给结论再补理由"，
+        与 PC 的 think-card → 分隔线 → 正文 完全相反。
+        实现上不移动步骤本身，只把 think 步骤提前渲染，其余（工具/引导/待办）留在正文下方。
+      */}
+      {steps.filter((step) => step.kind === "think").map((step, index) => (
+        <TimelineItem key={"think-" + index} step={step} />
+      ))}
       {message.text ? (
         <div className="msg-card-text msg-card-markdown">{renderMarkdown(message.text)}</div>
       ) : null}
-      {steps.map((step, index) => (
-        <TimelineItem key={index} step={step} />
+      {steps.filter((step) => step.kind !== "think").map((step, index) => (
+        <TimelineItem key={"step-" + index} step={step} />
       ))}
       {message.errorText ? (
         <div className="msg-card-error">
@@ -139,12 +150,17 @@ export function MessageCard({ message, actions }: { message: MobileChatMessage; 
         </div>
       ) : null}
       {badge ? <span className="msg-card-badge">{badge}</span> : null}
+      </div>
+      {/*
+        动作行在气泡**外面**（气泡容器只有正文/思考/错误），时间戳与按钮同处一行且退到右侧。
+        之前按钮塞在气泡内部一块半透明区域里，视觉上像是消息内容的一部分，
+        用户会误以为那是"消息里的某个标记"而不是可点的操作。
+      */}
       <div className="msg-card-foot">
-        {stamp ? <time className="msg-card-time" dateTime={new Date(message.createdAt ?? 0).toISOString()}>{stamp}</time> : null}
         {actions && message.status !== "streaming" ? (
           <div className="msg-card-actions">
             {actions.onCopy && message.text ? (
-              <button type="button" className="msg-action" onClick={() => actions.onCopy!(message.text)} aria-label="复制">
+              <button type="button" className="msg-action" onClick={() => actions.onCopy!(message.text)} aria-label="复制" title="复制正文">
                 <Icon name="copy" size={13} />
               </button>
             ) : null}
@@ -156,7 +172,9 @@ export function MessageCard({ message, actions }: { message: MobileChatMessage; 
                 aria-label="回滚到这里"
                 title="删掉这条之后的对话，正文放回输入框"
               >
-                <Icon name="restore" size={13} />
+                {/* 回滚用「逆时针回转箭头」（history），与复制（两张纸）形状完全不同。
+                    之前用 restore（方框+拐角），缩到 13px 时和复制的方框几乎分不出来。 */}
+                <Icon name="history" size={13} />
               </button>
             ) : null}
             {actions.onFork ? (
@@ -172,6 +190,7 @@ export function MessageCard({ message, actions }: { message: MobileChatMessage; 
             ) : null}
           </div>
         ) : null}
+        {stamp ? <time className="msg-card-time" dateTime={new Date(message.createdAt ?? 0).toISOString()}>{stamp}</time> : null}
       </div>
     </article>
   );

@@ -162,6 +162,17 @@ export interface SettingsSeed {
  * `HTTP-Referer` 或 `X-Title` 才放行；缺了它们，症状是"能用 curl 跑通、
  * 应用里 400"，极难自查。放进默认值，用户只在需要时追加。
  */
+/**
+ * 移动端 LLM 超时策略（与 PC 的差别只有两处，都是网络形态决定的）。
+ *
+ * · idle 180s（PC 120s）：手机上切基站、进电梯、5G 回落都会让流停顿几十秒；
+ *   120s 判死太紧，表现是"思考到一半突然不输出了"——其实是把正常停顿当成了卡死。
+ * · firstByte 90s（PC 120s）：首包超时的语义是"根本没连上"，早点告诉用户更有用；
+ *   真慢的上游连 90s 都没响应头，等满 120s 也只是白白多等 30 秒。
+ * 硬总超时保持不设（PC 同）：它会掐断正常的长输出。
+ */
+export const MOBILE_LLM_TIMEOUTS = { idleTimeoutMs: 180_000, firstByteTimeoutMs: 90_000 } as const;
+
 export const DEFAULT_HEADERS = [
   "User-Agent: Loopsoar-Mobile/0.0.2",
   "Accept: application/json",
@@ -512,6 +523,10 @@ export class SettingsStore {
         model: current.llm.model,
         maxRetries: 0,
         headers,
+        // 手机网络与桌面不同：切基站/进电梯/5G 回落都会让流停顿几十秒，
+        // 120s 的空闲判死太紧（正常长思考被误杀就是"思考到一半突然不输出"）。
+        // 首包仍保持较短：那是"连不上"，早点告诉用户比干等有用。
+        ...MOBILE_LLM_TIMEOUTS,
       });
     }
     if (!current.llm.baseUrl || !current.llm.model) return undefined;
@@ -536,6 +551,7 @@ export class SettingsStore {
       model: current.llm.model,
       maxRetries: 0,
       headers,
+      ...MOBILE_LLM_TIMEOUTS,
     });
   }
 

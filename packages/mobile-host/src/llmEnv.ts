@@ -29,6 +29,8 @@ export function buildLlmFromEnv(env: Record<string, string | undefined>): LlmFro
           model: live.model,
           ...(live.apiKey ? { apiKey: live.apiKey } : {}),
           maxRetries: 0,
+          idleTimeoutMs: 180_000,
+          firstByteTimeoutMs: 90_000,
         });
   return { llm };
 }

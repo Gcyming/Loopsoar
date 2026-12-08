@@ -273,7 +273,7 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
       if (!res.body || contentType.includes("application/json")) {
         const data = (await res.json()) as {
           choices?: {
-            message?: { content?: string; reasoning_content?: string; reasoning?: string; tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[] };
+            message?: { content?: string; reasoning_content?: unknown; reasoning?: unknown; reasoning_details?: unknown; tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[] };
             finish_reason?: string;
           }[];
           usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number };
@@ -282,7 +282,8 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
         const msg = choice.message ?? {};
         // 思考字段有两种约定：DeepSeek 系的 reasoning_content，SubQ 等用 reasoning。
         // 只认前者会让这些模型的思考在界面上完全消失（正文正常、思考永远为空）。
-        const reasoningText = msg.reasoning_content ?? msg.reasoning;
+        const reasoningText =
+          reasoningTextOf(msg.reasoning_content) ?? reasoningTextOf(msg.reasoning) ?? reasoningDetailsText(msg.reasoning_details);
         if (reasoningText) yield { kind: "reasoning", text: reasoningText };
         if (msg.content) yield { kind: "text", text: msg.content };
         for (const tc of msg.tool_calls ?? []) {
@@ -353,7 +354,13 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
         if (payload === "[DONE]") return true;
         let obj: {
           choices?: {
-            delta?: { content?: string; reasoning_content?: string; reasoning?: string; tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[] };
+            delta?: {
+              content?: string;
+              reasoning_content?: unknown;
+              reasoning?: unknown;
+              reasoning_details?: unknown;
+              tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
+            };
             finish_reason?: string | null;
           }[];
           usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number };
@@ -374,7 +381,8 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
         }
         const choice = obj.choices?.[0];
         const delta = choice?.delta ?? {};
-        const deltaReasoning = delta.reasoning_content ?? delta.reasoning;
+        const deltaReasoning =
+          reasoningTextOf(delta.reasoning_content) ?? reasoningTextOf(delta.reasoning) ?? reasoningDetailsText(delta.reasoning_details);
         if (deltaReasoning) yield { kind: "reasoning", text: deltaReasoning };
         if (delta.content) yield { kind: "text", text: delta.content };
         for (const tc of delta.tool_calls ?? []) {
@@ -504,3 +512,47 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
     },
   };
 }
+/**
+ * 把上游各种"思考字段"写法抽成字符串。
+ *
+ * 上游实际会出现四种形态：
+ *   1. reasoning_content: "..."            DeepSeek 系与多数网关
+ *   2. reasoning: "..."                     SubQ
+ *   3. reasoning_content: { text: "..." }   少数自建网关把 delta 包成对象
+ *   4. reasoning_details: [{ type, text }]  vLLM / SGLang / OpenRouter 分块明细
+ *
+ * 旧实现只认字符串：对象形态会变成 "[object Object]" 或被当作空值丢弃，
+ * 用户看到的就是"这个模型没有思考内容"（SubQ 与自建网关都踩过）。
+ */
+function reasoningTextOf(value: unknown): string | undefined {
+  if (typeof value === "string") return value.length > 0 ? value : undefined;
+  if (Array.isArray(value)) {
+    const joined = value.map((item) => reasoningTextOf(item)).filter(Boolean).join("");
+    return joined.length > 0 ? joined : undefined;
+  }
+  if (value && typeof value === "object") {
+    const record = value as { text?: unknown; content?: unknown; summary?: unknown };
+    return (
+      reasoningTextOf(record.text) ??
+      reasoningTextOf(record.content) ??
+      reasoningTextOf(record.summary)
+    );
+  }
+  return undefined;
+}
+
+/** reasoning_details 专用：只取文本类条目，跳过加密/签名条目。 */
+function reasoningDetailsText(value: unknown): string | undefined {
+  if (!Array.isArray(value)) return reasoningTextOf(value);
+  const parts: string[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== "object") continue;
+    const record = item as { type?: unknown; text?: unknown };
+    const type = typeof record.type === "string" ? record.type : "";
+    if (type.includes("encrypted") || type.includes("signature")) continue;
+    const text = reasoningTextOf(record.text);
+    if (text) parts.push(text);
+  }
+  return parts.length > 0 ? parts.join("") : undefined;
+}
+

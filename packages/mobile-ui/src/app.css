@@ -445,13 +445,10 @@ button:active:not(:disabled) {
   font-size: 15px;
 }
 
+/* 用户消息的外壳：只负责靠右与宽度；视觉在 .msg-card-bubble（见文末「气泡与动作行分离」）。 */
 .msg-card-user {
   align-self: flex-end;
   max-width: 88%;
-  background: var(--ink-raised);
-  border: 1px solid var(--ink-line);
-  padding: 10px 13px;
-  border-bottom-right-radius: 6px;
   color: var(--paper);
   white-space: pre-wrap;
   word-break: break-word;
@@ -2500,14 +2497,26 @@ button:active:not(:disabled) {
    注意不能给 user 气泡也套 width:100%，否则 align-self: flex-end 失效、气泡被拉满整行。 */
 .chat-stream > :not(.msg-card-user) { max-width: 720px; margin-inline: auto; width: 100%; }
 
+/*
+  用户气泡：外壳只负责"靠右 + 宽度"，外观（渐变/描边/圆角/内边距）在内层 .msg-card-bubble。
+  为什么要拆：动作行必须落在气泡**外面**（气泡里的按钮会被读成消息内容的一部分）。
+  如果把渐变留在外层，动作行就会压在那块橙色底色上——又变回"按钮在气泡内"。
+*/
 .chat-stream .msg-card-user {
   max-width: min(86%, 640px);
   margin-left: auto;
   margin-right: 0;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--paper);
+}
+.chat-stream .msg-card-user .msg-card-bubble {
   background: linear-gradient(180deg, color-mix(in srgb, var(--ember) 22%, var(--ink-raised)), color-mix(in srgb, var(--ember) 12%, var(--ink-raised)));
   border: 1px solid color-mix(in srgb, var(--ember) 26%, transparent);
+  border-radius: var(--r-card);
   border-bottom-right-radius: 6px;
-  color: var(--paper);
+  padding: 10px 13px;
 }
 
 /* 助手一侧不套气泡（对齐 PC）：只有正文，让长回复读起来像文档而不是卡片堆。 */
@@ -5015,4 +5024,29 @@ html, body, #root {
   animation: dock-in .18s ease-out;
 }
 @keyframes dock-in { from { transform: translateY(8px); opacity: .5 } to { transform: none; opacity: 1 } }
+
+
+
+/* ── 消息气泡与动作行分离 ─────────────────────────────────────────────── */
+/*
+  为什么要拆：动作按钮原来在气泡内部的一块半透明区域里，看起来像"消息内容的一部分"。
+  拆出去之后气泡只承载正文/思考/错误，动作行是独立的工具条（对用户是"对这条消息的操作"）。
+  用户气泡靠右、助手气泡占满，动作行统一右对齐并与时间戳同一行。
+*/
+.msg-card-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.msg-card-user .msg-card-bubble { white-space: pre-wrap; word-break: break-word; }
+.msg-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+  padding: 0 2px;
+}
+.msg-card-actions { display: flex; gap: 2px; opacity: .55; }
+.msg-card-actions:active { opacity: 1; }
 

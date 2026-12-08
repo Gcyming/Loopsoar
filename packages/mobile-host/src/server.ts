@@ -62,6 +62,7 @@ import { handleContentRoutes } from "./contentRoutes.js";
 import { handleSessionOpsRoutes } from "./sessionOps.js";
 import { importContentFile } from "./contentImport.js";
 import { readImageAttachment } from "./attachment.js";
+import { resolveContextWindow, resolveMaxOutput } from "./modelLimits.js";
 import { allSessionIds, summarizeSession, titleFromEvents, type SessionViewDeps } from "./sessionView.js";
 import { MobileExtensionHost } from "./extensionHost.js";
 import { McpHost, resolveMcpCommand } from "./mcpHost.js";
@@ -556,28 +557,9 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     return workspaces.pathOf(sessionMeta.get(sessionId).workspaceId);
   }
 
-  /** 上下文窗口：设置里显式给了就用，否则按模型名推断，最后保守取 32k。 */
-  function contextWindowOf(): number {
-    const current = settings.read();
-    if (current.contextWindow) return current.contextWindow;
-    // 供应商模型自己声明的窗口优先于名字推断：拉列表时已经从上游带回来了。
-    // 用它能避免「4M 上下文的模型被按 128k 压缩」这种浪费。
-    const active = (current.llm.providers ?? []).find((p) => p.id === current.llm.activeProviderId);
-    const declared = active?.models.find((m) => m.id === current.llm.model)?.contextWindow;
-    if (typeof declared === "number" && declared > 0) return declared;
-    const inferred = inferModelCapabilities(current.llm.model, { baseUrl: current.llm.baseUrl });
-    return inferred.contextWindow ?? 32_000;
-  }
-
-  function maxOutputOf(): number | undefined {
-    const current = settings.read();
-    if (current.maxOutputTokens) return current.maxOutputTokens;
-    const active = (current.llm.providers ?? []).find((p) => p.id === current.llm.activeProviderId);
-    const declaredOut = active?.models.find((m) => m.id === current.llm.model)?.maxOutputTokens;
-    if (typeof declaredOut === "number" && declaredOut > 0) return declaredOut;
-    const inferred = inferModelCapabilities(current.llm.model, { baseUrl: current.llm.baseUrl });
-    return inferred.maxOutput;
-  }
+  // 窗口与输出上限的判定规则见 modelLimits.ts（纯函数，可单测）。
+  const contextWindowOf = (): number => resolveContextWindow(settings.read());
+  const maxOutputOf = (): number | undefined => resolveMaxOutput(settings.read());
 
   const chat = new ChatService({
     ...(injectedLlm ? { llm: injectedLlm } : {}),

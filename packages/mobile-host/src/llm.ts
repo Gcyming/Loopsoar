@@ -66,12 +66,21 @@ export function resolveMobileLlm(opts: MobileLlmOptions = {}): ResolvedMobileLlm
   }
   const client =
     config.format === "anthropic"
-      ? createAnthropicClient({ baseUrl: config.baseUrl, apiKey: config.apiKey ?? "", model: config.model, maxRetries: 0 })
+      ? createAnthropicClient({
+          baseUrl: config.baseUrl,
+          apiKey: config.apiKey ?? "",
+          model: config.model,
+          maxRetries: 0,
+          // 手机网络：空闲判死放宽到 180s（见 settings.ts MOBILE_LLM_TIMEOUTS）。
+          idleTimeoutMs: 180_000,
+        })
       : createOpenAiClient({
           baseUrl: config.baseUrl,
           ...(config.apiKey ? { apiKey: config.apiKey } : {}),
           model: config.model,
           maxRetries: 0,
+          idleTimeoutMs: 180_000,
+          firstByteTimeoutMs: 90_000,
         });
   return { ok: true, client, info: mobileLlmInfo(config.format, config), config };
 }
