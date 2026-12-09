@@ -66,6 +66,7 @@ import { BrowserStore } from "./browserStore.js";
 import { LoopStore } from "./loopStore.js";
 import { handleLoopRoutes } from "./loopRoutes.js";
 import { buildToolAllowlist, categoryOfTool, type MobileToolCategory } from "./toolSurface.js";
+import { handleSteerRoutes } from "./steerRoutes.js";
 import { handleBrowserRoutes } from "./browserRoutes.js";
 // 浏览器数据（收藏/历史/下载/主页）：跨重启持久化，实现在 browserStore.ts。
 import { resolveContextWindow, resolveMaxOutput } from "./modelLimits.js";
@@ -341,7 +342,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   const platform = createNodePlatform();
   const registry = new ToolRegistry();
   const shellRegistry = opts.shellRegistry ?? createShellProfileRegistry({ baseEnv: { ...process.env } });
-  // 语言运行时只读探测：A7 终端页需要展示 node/python3 是否可用；不进工具注册表，只暴露探测结果。
+  // 语言运行时只读探测：终端页展示 node/python3 可用性；不进工具注册表。
   const languageRegistry = opts.languageRegistry ?? createLanguageRuntimeRegistry({ baseEnv: { ...process.env } });
   const spill = new HostSpillStore({ dataDir });
   const execEngine = new ExecEngine({ rootDir: workspaceRoot, shellRegistry, spill: spill.handler });
@@ -384,10 +385,8 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   });
   const soul = createSoulStore(dataDir);
   const sessionMeta = new SessionMetaStore(dataDir);
-  // 工作区（"项目"）：会话按它分组，工具执行根跟随它；execEngine/sandbox 仍以
-  // workspaceRoot 为最外层边界，per-session 收窄发生在 tools 与 chat 的
-  // resolveWorkspaceRoot 上（只会更小，不会越界）。第二个参数是登记表数据目录
-  // （<dataDir>/workspaces.json）：选择器选中的目录要落盘，否则重启就消失。
+  // 工作区：会话分组 + 工具执行根；execEngine/sandbox 仍以 workspaceRoot 为最外层边界，
+  // per-session 收窄在 resolveWorkspaceRoot 做（只会更小）。第二个参数是登记表目录。
   const workspaces = new WorkspaceStore(workspaceRoot, dataDir);
   const todos = new TodoStore();
   const askBus = new AskBus({
@@ -637,10 +636,8 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   // 会话摘要所需的三处状态（磁盘 journal / 内核投影 / 元数据）。
   const viewDeps: SessionViewDeps = { runLog, kernel, sessionMeta, journalViews };
 
-  const browserStore = new BrowserStore(dataDir, now);
-  // Agent 循环（声明式 loop + 完全自定义阶段）：<dataDir>/loops.json。
-  const loopStore = new LoopStore(dataDir);
-
+  const browserStore = new BrowserStore(dataDir, now); // 收藏/历史/下载/主页 → browser.json
+  const loopStore = new LoopStore(dataDir); // 执行循环（声明式 + 完全自定义阶段）→ loops.json
   // 外部文件导入（技能/规则/扩展）：落点规则见 contentImport.ts。
   const importFile = (kind: string, filePath: string): { ok: boolean; kind: string; target?: string; error?: string } =>
     importContentFile({ workspaceRoot, dataDir }, kind, filePath);
@@ -910,6 +907,9 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
       sendJson(res, 202, { accepted: true, sessionId, turn });
       return;
     }
+
+    // 运行中插话：先进该会话的总线，模型在轮次边界取走（与 PC 的 chat.steer 同语义）。
+    if (await handleSteerRoutes({ pathname, method, readBody: () => readJsonBody(req), sendJson, res, chat, validSessionId })) return;
 
     if (pathname === "/api/chat/stop") {
       if (method !== "POST") {

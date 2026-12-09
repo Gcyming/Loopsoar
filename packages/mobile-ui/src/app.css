@@ -6137,3 +6137,37 @@ html, body, #root {
 .product-diff-mark { flex: none; width: 8px; opacity: .8; }
 .product-diff-text { flex: 1; min-width: 0; }
 
+
+
+/* ── 运行中插话（steer） ─────────────────────────────────────────────── */
+/*
+  主按钮在运行中「有内容 → 插话 / 无内容 → 停止」，停止始终可达（旁边的小方块）。
+  PC 也是这个语义：用户想的是补充，不是掐断。
+*/
+.composer-send.composer-steer {
+  background: color-mix(in srgb, var(--ember) 55%, transparent);
+  color: var(--paper);
+}
+.composer-stop-mini {
+  width: 30px;
+  height: 30px;
+  margin-left: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--ink-line);
+  background: var(--ink-2);
+  color: var(--paper-dim);
+}
+.composer-steer-error {
+  margin-bottom: 6px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--paper);
+  font-size: 12px;
+  line-height: 1.5;
+}
+

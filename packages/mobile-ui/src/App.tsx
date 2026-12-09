@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "r
 import { createApprovalApi } from "./api/approvalApi.js";
 import { createAskApi } from "./api/askApi.js";
 import { createBrowseApi } from "./api/browseApi.js";
-import { createChatApi } from "./api/chatApi.js";
+import { createChatApi, steerReasonText } from "./api/chatApi.js";
 import { createFsApi } from "./api/fsApi.js";
 import { createHostHttp } from "./api/http.js";
 import { createKernelApi } from "./api/kernelApi.js";
@@ -749,6 +749,7 @@ export function App() {
     [sessionsApi, refreshWorkspaces],
   );
 
+  /** 发送一轮新消息（与插话分开：这个才会开新轮次）。 */
   const send = useCallback(
     async (text: string, sessionIdOverride?: string, workspaceId?: string): Promise<boolean> => {
       const trimmed = text.trim();
@@ -779,6 +780,31 @@ export function App() {
       }
     },
     [chatApi, refreshSessions, refreshWorkspaces, sending, session.activeId, effort],
+  );
+
+  /**
+   * 运行中插话（对齐 PC 的 chat.steer）。
+   *
+   * 为什么不做成"停止再重发"：那会让模型丢掉已经跑完的一半工作。
+   * 插话进入该会话的 SteerBus，模型在下一个轮次边界取走——顺序与语义都由内核保证。
+   */
+  const steerMessage = useCallback(
+    async (text: string) => {
+      try {
+        const result = await chatApi.steer({
+          text,
+          ...(session.activeId ? { sessionId: session.activeId } : {}),
+        });
+        return {
+          accepted: result.accepted,
+          ...(result.reason ? { reason: result.reason } : {}),
+          ...(result.accepted ? {} : { message: steerReasonText(result.reason) }),
+        };
+      } catch (err) {
+        return { accepted: false, message: err instanceof Error ? err.message : "插话失败" };
+      }
+    },
+    [chatApi, session.activeId],
   );
 
   const stop = useCallback(async () => {
@@ -1085,6 +1111,7 @@ export function App() {
               onCopy: copyMessage,
             }}
             menuItems={composerMenu}
+            onSteer={(text) => steerMessage(text)}
             attachedPage={mountedPage}
             onDetachPage={() => setMountedPage(null)}
             modelSlot={

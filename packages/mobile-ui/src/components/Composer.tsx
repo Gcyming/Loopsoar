@@ -42,10 +42,25 @@ export interface ComposerProps {
    */
   attachedPage?: { url: string; title: string } | null;
   onRemoveAttachedPage?: () => void;
+  /**
+   * 运行中插话：有内容时主按钮变「插话」，停止移到旁边的小按钮。
+   *
+   * 为什么不再让主按钮永远等于"停止"：运行中输入的内容用户是想**补充**给模型的
+   * （"顺便也看看 B"），而不是要掐掉当前轮。PC 就是这个语义：
+   * 主按钮=发送/插话，停止是独立动作。
+   */
+  onSteer?: () => void;
+  /** 插话是否正在投递（避免连点产生重复队列项）。 */
+  steering?: boolean;
+  /** 插话被拒绝的原因（no-running / full…），显示在输入框上方。 */
+  steerError?: string | null;
 }
 
 export function Composer(props: ComposerProps) {
-  const { value, onChange, onSubmit, running, onStop, disabled, placeholder, modelSlot, menuItems, attachedPage, onRemoveAttachedPage } = props;
+  const {
+    value, onChange, onSubmit, running, onStop, disabled, placeholder, modelSlot, menuItems,
+    attachedPage, onRemoveAttachedPage, onSteer, steering, steerError,
+  } = props;
   const [menuOpen, setMenuOpen] = useState(false);
   const [focused, setFocused] = useState(false);
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -66,8 +81,13 @@ export function Composer(props: ComposerProps) {
     if (blurTimer.current !== null) clearTimeout(blurTimer.current);
   }, []);
 
+  /** 运行中 → 走插话；空闲 → 正常发送。两者的"有内容才可点"判定一致。 */
   const submit = () => {
     if (!value.trim() || disabled) return;
+    if (running && onSteer) {
+      onSteer();
+      return;
+    }
     onSubmit();
   };
 
@@ -109,6 +129,8 @@ export function Composer(props: ComposerProps) {
         </div>
       ) : null}
 
+      {steerError ? <div className="composer-steer-error">{steerError}</div> : null}
+
       <div className="composer-shell">
         <div className="composer-row">
           <div className="composer-field">
@@ -142,21 +164,38 @@ export function Composer(props: ComposerProps) {
           {/* 发送键用 flex 居中而不是靠 align-items: flex-end：
               多行输入时它应该停在整块区域的垂直中线，而不是被 textarea 拽到最下面。 */}
           <div className="composer-actions">
-            {running ? (
-              <button type="button" className="composer-send composer-stop" onClick={onStop} aria-label="停止">
-                <Icon name="stop" size={17} />
+            {/*
+              运行中：有内容 → 主按钮是「插话」；无内容 → 主按钮是「停止」。
+              这是 PC 的行为（主按钮 = 发送/插话，停止始终可达），
+              也是唯一不会让人误触停止的排布。
+            */}
+            {running && value.trim() ? (
+              <button
+                type="button"
+                className="composer-send composer-steer"
+                disabled={steering}
+                onClick={submit}
+                aria-label="插话"
+                title="作为补充指令插入当前回合（不打断生成）"
+              >
+                <Icon name="steer" size={17} />
               </button>
             ) : (
               <button
                 type="button"
-                className="composer-send"
-                disabled={!value.trim() || disabled}
-                onClick={submit}
-                aria-label="发送"
+                className={"composer-send" + (running ? " composer-stop" : "")}
+                onClick={running ? onStop : submit}
+                disabled={!running && (!value.trim() || disabled)}
+                aria-label={running ? "停止" : "发送"}
               >
-                <Icon name="send" size={17} />
+                <Icon name={running ? "stop" : "send"} size={17} />
               </button>
             )}
+            {running && value.trim() ? (
+              <button type="button" className="composer-stop-mini" onClick={onStop} aria-label="停止">
+                <Icon name="stop" size={13} />
+              </button>
+            ) : null}
           </div>
         </div>
 

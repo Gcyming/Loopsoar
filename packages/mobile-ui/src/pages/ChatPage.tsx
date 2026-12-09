@@ -60,6 +60,11 @@ export interface ChatPageProps {
    */
   attachedPage?: { url: string; title: string; text: string } | null;
   onDetachPage?: () => void;
+  /**
+   * 运行中插话：把输入框内容作为补充指令送进当前轮（不打断生成）。
+   * 返回投递结果，失败时由本页把文本放回输入框并显示原因。
+   */
+  onSteer?: (text: string) => Promise<{ accepted: boolean; reason?: string; message?: string }>;
 }
 
 const PHASE_LABELS: Record<string, string> = {
@@ -73,8 +78,10 @@ export function ChatPage(props: ChatPageProps) {
   const {
     sessionId, kernel, approvals, todos, ask, sending, sendError, lastUserTurn,
     modelSlot, menuItems, onSend, onStop, messageActions, prefill, onPrefillConsumed,
-    appendText, onAppendConsumed, attachedPage, onDetachPage,
+    appendText, onAppendConsumed, attachedPage, onDetachPage, onSteer,
   } = props;
+  const [steering, setSteering] = useState(false);
+  const [steerError, setSteerError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
 
   /**
@@ -207,6 +214,31 @@ export function ChatPage(props: ChatPageProps) {
     });
     return () => window.cancelAnimationFrame(frame);
   }, [lastTextLength, messages.length, pending.length, todos.todos.length, pinned]);
+
+  /**
+   * 运行中插话。
+   *
+   * 与发送的关键区别：**失败时不清空输入框**——文本是用户的，而这次只是没送到；
+   * 清空等于让他重打一遍。成功后清空，并在思考历程里看到「引导」节点（由内核记账）。
+   */
+  const steer = async () => {
+    const typed = draft.trim();
+    if (!typed || !onSteer || steering) return;
+    setSteering(true);
+    setSteerError(null);
+    try {
+      const result = await onSteer(typed);
+      if (result.accepted) {
+        setDraft("");
+        return;
+      }
+      setSteerError(result.message ?? "插话未被接受");
+    } catch (err) {
+      setSteerError(err instanceof Error ? err.message : "插话失败");
+    } finally {
+      setSteering(false);
+    }
+  };
 
   const submit = async () => {
     const typed = draft.trim();
@@ -413,6 +445,9 @@ export function ChatPage(props: ChatPageProps) {
         onSubmit={() => void submit()}
         attachedPage={attachedPage ? { url: attachedPage.url, title: attachedPage.title } : null}
         onRemoveAttachedPage={onDetachPage}
+        onSteer={() => void steer()}
+        steering={steering}
+        steerError={steerError}
         running={running}
         onStop={onStop}
         disabled={sending || kernel.phase === "loading"}

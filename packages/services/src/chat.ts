@@ -1293,6 +1293,14 @@ export class ChatService {
       if (this.aborts.get(sessionId) === controller) this.aborts.delete(sessionId);
       if (this.pauseGates.get(sessionId) === pauseGate) this.pauseGates.delete(sessionId);
       /**
+       * 转向总线也要随本轮一起清理。
+       *
+       * 不清的后果：这一轮结束后 bus 仍然留在 Map 里，于是 steer() 认为"有运行中的回合"
+       * 而接受插话（返回 accepted:true），可指令永远不会被注入——用户看到的是
+       * "投递成功但它没听见"。清理后 steer 会正确回 no-running，前端把文本放回输入框。
+       */
+      if (this.steerBuses.get(sessionId) === steers) this.steerBuses.delete(sessionId);
+      /**
        * 收尾：把流式过滤器里剩下的尾巴补发。
        *
        * 这是**主路径**，不是兜底：createStreamFilter 按整行输出，
@@ -1351,12 +1359,14 @@ export class ChatService {
     if (!bus) return { accepted: false, steerId: id, reason: "no-running" };
     const result = bus.push({ id, text: trimmed, kind: "user", createdAt: Date.now() });
     if (result === "full") return { accepted: false, steerId: id, reason: "full" };
-    // 内核记账：插话也是事实（时间线要能显示「你在第 N 轮插了这句」）。
-    try {
-      this.opts.kernel?.session(target)?.steer(trimmed, { steerId: id, kind: "user" });
-    } catch {
-      // 记账失败不影响投递
-    }
+    /**
+     * 这里**不写内核事件**。
+     *
+     * 记账发生在真正注入的那一刻（tool_loop 在轮次边界 drain 后 emit "steer"，
+     * 由 stream 监听器转成 kernelSession.steer）。两边都写就会在时间线里出现两张
+     * 一模一样的「引导」卡——用户在真机上看到的正是这个。
+     * 待发阶段的可见性由前端自己的待发状态负责，不该冒充"已经注入"。
+     */
     return { accepted: true, steerId: id };
   }
 
