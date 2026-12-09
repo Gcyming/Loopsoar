@@ -280,6 +280,8 @@ export interface PublicSettings {
   contextWindow: number | null;
   maxOutputTokens: number | null;
   compressRatio: number | null;
+  /** 失败重连次数（模型调用层）；null = 默认 3。 */
+  retryLimit: number | null;
   searchEngine: "bing" | "baidu" | "duckduckgo";
   soulEnabled: boolean;
 }
@@ -293,6 +295,7 @@ export interface SettingsPatch {
   contextWindow?: number | null;
   maxOutputTokens?: number | null;
   compressRatio?: number | null;
+  retryLimit?: number | null;
   searchEngine?: "bing" | "baidu" | "duckduckgo";
   soulEnabled?: boolean;
 }

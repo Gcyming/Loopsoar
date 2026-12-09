@@ -7,6 +7,7 @@
 import { formatLiveEvalPlan, resolveLiveEvalConfig, type LiveEvalConfig } from "loopsoar-core/engine";
 import { createAnthropicClient, createOpenAiClient, type LlmClient } from "loopsoar-core/llm";
 import type { MobileLlmInfo } from "./protocol.js";
+import { DEFAULT_RETRY_LIMIT } from "./settings.js";
 
 export interface MobileLlmOptions {
   /** 直接注入客户端（测试用：MockLlmClient）。 */
@@ -70,7 +71,8 @@ export function resolveMobileLlm(opts: MobileLlmOptions = {}): ResolvedMobileLlm
           baseUrl: config.baseUrl,
           apiKey: config.apiKey ?? "",
           model: config.model,
-          maxRetries: 0,
+          // 重试是手机网络的基本需求（瞬时断流是常态），不再硬关（见 settings.resolveRetryLimit）。
+          maxRetries: DEFAULT_RETRY_LIMIT,
           // 手机网络：空闲判死放宽到 180s（见 settings.ts MOBILE_LLM_TIMEOUTS）。
           idleTimeoutMs: 180_000,
         })
@@ -78,7 +80,7 @@ export function resolveMobileLlm(opts: MobileLlmOptions = {}): ResolvedMobileLlm
           baseUrl: config.baseUrl,
           ...(config.apiKey ? { apiKey: config.apiKey } : {}),
           model: config.model,
-          maxRetries: 0,
+          maxRetries: DEFAULT_RETRY_LIMIT,
           idleTimeoutMs: 180_000,
           firstByteTimeoutMs: 90_000,
         });

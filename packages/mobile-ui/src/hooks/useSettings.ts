@@ -30,6 +30,7 @@ export interface SettingsDraft {
   contextWindow: string;
   maxOutputTokens: string;
   compressRatio: string;
+  retryLimit: string;
   searchEngine: "bing" | "baidu" | "duckduckgo";
   soulEnabled: boolean;
   /** 自定义请求头（每行一条）。 */
@@ -60,6 +61,7 @@ export function draftFromSettings(settings: PublicSettings): SettingsDraft {
     contextWindow: asText(settings.contextWindow),
     maxOutputTokens: asText(settings.maxOutputTokens),
     compressRatio: asText(settings.compressRatio),
+    retryLimit: asText(settings.retryLimit),
     searchEngine: settings.searchEngine,
     soulEnabled: settings.soulEnabled,
     headers: settings.llm.headers ?? "",
@@ -79,6 +81,7 @@ function asNumberField(value: string): number | null {
 /** 草稿 → PUT 增量体；apiKey 空串不写入（宿主约定 "" 表示保持不变）。 */
 export function patchFromDraft(draft: SettingsDraft, apiKey: string): SettingsPatch {
   const ratio = asNumberField(draft.compressRatio);
+  const retries = asNumberField(draft.retryLimit);
   const patch: SettingsPatch = {
     llm: {
       mode: draft.mode,
@@ -100,6 +103,8 @@ export function patchFromDraft(draft: SettingsDraft, apiKey: string): SettingsPa
     contextWindow: asNumberField(draft.contextWindow),
     maxOutputTokens: asNumberField(draft.maxOutputTokens),
     compressRatio: ratio === null ? null : Math.min(0.95, Math.max(0.5, ratio)),
+    // 0 允许（完全不重试），上限 8：再多只会让用户干等，而手机网络抖动通常 1–2 次就恢复。
+    retryLimit: retries === null ? null : Math.min(8, Math.max(0, Math.floor(retries))),
     searchEngine: draft.searchEngine,
     soulEnabled: draft.soulEnabled,
   };

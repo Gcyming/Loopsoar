@@ -909,7 +909,15 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
         // 许多 OpenAI 兼容上游默认 max_tokens 远小于模型上限，正常长回答会在半句话被 finish_reason="length" 截断；
         // 旧实现丢弃 finish_reason，UI 看起来就是「消息被截断」。这里把已产出的正文回灌，让模型接着写，
         // 同一助手消息由 UI 继续拼接，用户无感。
-        if ((roundFinishReason === "length" || roundFinishReason === "max_tokens") && lengthContinuations < maxLengthContinuations) {
+        /**
+         * 需要"接着写"的两种收尾：
+         *   · length / max_tokens —— 上游长度上限（老问题）；
+         *   · interrupted        —— 流被网络掐断，但已经写出来的正文还在（手机上的高频故障）。
+         * 两者用同一条续写路径，只是给用户的解释不同。
+         */
+        const needsContinuation =
+          roundFinishReason === "length" || roundFinishReason === "max_tokens" || roundFinishReason === "interrupted";
+        if (needsContinuation && lengthContinuations < maxLengthContinuations) {
           lengthContinuations += 1;
           opts.debug?.("length continuation", {
             round,
@@ -918,7 +926,10 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
             finishReason: roundFinishReason,
           });
           emit("progress", {
-            note: `输出达到上游长度上限，自动续写（第 ${lengthContinuations}/${maxLengthContinuations} 次）…`,
+            note:
+              roundFinishReason === "interrupted"
+                ? `连接中断，已保留输出并自动续接（第 ${lengthContinuations}/${maxLengthContinuations} 次）…`
+                : `输出达到上游长度上限，自动续写（第 ${lengthContinuations}/${maxLengthContinuations} 次）…`,
           });
           conversation = [
             ...conversation,
@@ -932,10 +943,16 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
         }
         // 续写预算用尽但上游仍以长度上限结束：绝不能静默截断。
         // 追加明确标记（进入 finalText / 持久化 / 复制）+ 进度提示，用户一眼能看出「这里是被截断的」。
-        if (roundFinishReason === "length" || roundFinishReason === "max_tokens") {
-          const marker = `\n\n（输出因上游长度上限中断，已自动续写 ${maxLengthContinuations} 次仍未结束）`;
+        if (needsContinuation) {
+          const marker =
+            roundFinishReason === "interrupted"
+              ? `\n\n（连接多次中断，已自动续接 ${maxLengthContinuations} 次仍未完成；可以再发一次"继续"）`
+              : `\n\n（输出因上游长度上限中断，已自动续写 ${maxLengthContinuations} 次仍未结束）`;
           emit("progress", {
-            note: `输出达到上游长度上限且自动续写次数用尽（${maxLengthContinuations} 次），已在末尾标注截断原因`,
+            note:
+              roundFinishReason === "interrupted"
+                ? `连接反复中断且自动续接次数用尽（${maxLengthContinuations} 次），已在末尾标注原因`
+                : `输出达到上游长度上限且自动续写次数用尽（${maxLengthContinuations} 次），已在末尾标注截断原因`,
           });
           emit("chunk", { text: marker });
           finalText += marker;

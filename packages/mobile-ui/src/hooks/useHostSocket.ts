@@ -16,6 +16,8 @@ export const WS_UNAUTHORIZED_CLOSE_CODE = 4001;
 
 const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_MAX_MS = 30_000;
+/** 心跳间隔：比宿主 30s 的空闲判死更密，后台冻结时也能尽早暴露"半死连接"。 */
+const PING_INTERVAL_MS = 20_000;
 
 export interface UseHostSocketOptions {
   /** ws(s)://host[:port]（不带 path/query）；token 与 path 由本 hook 拼。 */
@@ -75,6 +77,7 @@ export function useHostSocket(options: UseHostSocketOptions): HostSocketHandle {
 
   const socketRef = useRef<WebSocket | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pingTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const attemptsRef = useRef(0);
 
   useEffect(() => {
@@ -136,11 +139,33 @@ export function useHostSocket(options: UseHostSocketOptions): HostSocketHandle {
         attemptsRef.current = 0;
         setConnected(true);
         onOpenRef.current?.();
+        /**
+         * 心跳：每 20s 发一条 ping。
+         *
+         * 为什么必须有：WebView 在后台被系统冻结时，socket 会变成"半死"——
+         * TCP 还在、对端早已关闭，而 onclose 可能要几十秒才来。这期间界面显示"已连接"，
+         * 但发出去的消息没有任何响应；回到前台又因为 readyState 还是 OPEN 而不重连。
+         * 主动 ping 让连接保持活跃，也让对端能及时回 pong（宿主侧已有 ping/pong 分支）。
+         */
+        if (pingTimer.current !== null) clearInterval(pingTimer.current);
+        pingTimer.current = setInterval(() => {
+          const current = socketRef.current;
+          if (!current || current.readyState !== WebSocket.OPEN) return;
+          try {
+            current.send(JSON.stringify({ type: "ping", ts: Date.now() }));
+          } catch {
+            // 发送失败交给 onclose 处理
+          }
+        }, PING_INTERVAL_MS);
       };
       ws.onclose = (event) => {
         if (disposed) return;
         setConnected(false);
         socketRef.current = null;
+        if (pingTimer.current !== null) {
+          clearInterval(pingTimer.current);
+          pingTimer.current = null;
+        }
         if (event.code === WS_UNAUTHORIZED_CLOSE_CODE) {
           onUnauthorizedRef.current?.();
           return;
@@ -157,6 +182,10 @@ export function useHostSocket(options: UseHostSocketOptions): HostSocketHandle {
       disposed = true;
       if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
       clearTimer();
+      if (pingTimer.current !== null) {
+        clearInterval(pingTimer.current);
+        pingTimer.current = null;
+      }
       const ws = socketRef.current;
       socketRef.current = null;
       if (ws) {

@@ -121,6 +121,26 @@ class RetryableError extends Error {
 const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504, 529]);
 const DEFAULT_RETRY_BACKOFF = [1000, 3000, 7000];
 
+/**
+ * 瞬时网络故障判定（重试与"续接"共用的唯一判据）。
+ *
+ * 为什么要单独一个函数：这条规则以前散在两处（重试正则 + 错误文案），
+ * 而真机上最常见的那个词 `terminated` **两处都没匹配到** —— undici 在连接被对端关掉时
+ * 抛的是 `TypeError: terminated`，它既不是 RetryableError，也不在旧正则里，
+ * 于是整轮直接失败。用户看到的就是"做着做着突然报错"。
+ *
+ * 手机网络的典型故障词都收进来：连接被掐（terminated / socket hang up / other side closed /
+ * premature close）、底层 socket 错误（UND_ERR_SOCKET / ECONNRESET / EPIPE）、
+ * DNS 抖动（EAI_AGAIN / ENOTFOUND）、以及 Chromium 的 net::ERR_*。
+ */
+export function isTransientNetworkError(err: unknown): boolean {
+  const text =
+    err instanceof Error ? `${err.name} ${err.message} ${String((err as { cause?: unknown }).cause ?? "")}` : String(err);
+  return /terminated|fetch failed|socket hang up|other side closed|premature close|ECONNRESET|ECONNREFUSED|ECONNABORTED|EPIPE|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|UND_ERR_|stream closed|connection (?:closed|reset)|net::ERR_|network/i.test(
+    text,
+  );
+}
+
 function safeParseArgs(raw: string | undefined): unknown {
   if (!raw) return {};
   try {
@@ -340,10 +360,19 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
       let usageOutput: number | undefined;
       let finishReason: string | undefined;
       let buffer = "";
+      /**
+       * 已经产出的内容形态（决定"中途断了"能不能续接）。
+       *
+       * 只看文本：可以像长度截断那样让模型接着写；
+       * 一旦出现过工具调用，参数 JSON 可能只到一半，续接会让残缺调用被执行 → 必须报错。
+       */
+      let sawText = false;
+      let sawToolCall = false;
 
       const flushToolCalls = function* (): Generator<LlmChunk> {
         for (const cur of toolCalls.values()) {
           if (!cur.name) continue;
+          sawToolCall = true;
           yield {
             kind: "tool_call",
             toolCall: {
@@ -407,8 +436,14 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
         const delta = choice?.delta ?? {};
         const deltaReasoning =
           reasoningTextOf(delta.reasoning_content) ?? reasoningTextOf(delta.reasoning) ?? reasoningDetailsText(delta.reasoning_details);
-        if (deltaReasoning) yield { kind: "reasoning", text: deltaReasoning };
-        if (delta.content) yield { kind: "text", text: delta.content };
+        if (deltaReasoning) {
+          sawText = true;
+          yield { kind: "reasoning", text: deltaReasoning };
+        }
+        if (delta.content) {
+          sawText = true;
+          yield { kind: "text", text: delta.content };
+        }
         for (const tc of delta.tool_calls ?? []) {
           const key = tc.index ?? 0;
           const cur = toolCalls.get(key) ?? { id: "", name: "", args: "" };
@@ -469,6 +504,20 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
           };
           return;
         }
+        /**
+         * 中途被掐断（terminated / socket hang up / 连接重置）→ **续接**而不是失败。
+         *
+         * 手机上这是最高频的失败：切后台、基站切换、电梯里掉一格信号，都会让 SSE 连接断掉。
+         * 已经写出来的正文不能丢，也不能让用户重新问一遍；把这一轮标成 "interrupted"，
+         * 由 tool_loop 走与长度截断相同的续写路径（"紧接上文继续，不要重复"）。
+         *
+         * 唯一的例外：已经出现过工具调用。那时参数 JSON 可能只到一半，
+         * 续接等于让模型基于残缺调用继续 —— 必须如实报错。
+         */
+        if (sawText && !sawToolCall && isTransientNetworkError(err)) {
+          yield { kind: "done", finishReason: "interrupted" };
+          return;
+        }
         throw err;
       }
       // 流正常结束但没有 [DONE] / 最后一帧没有尾换行：把残留字节与残留行全部吃掉再收尾。
@@ -503,10 +552,8 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
             if (emitted) throw err; // 已开始输出：不重试，避免重复内容
             // fetch failed / ECONNRESET 等网络错误不是 RetryableError，但它们是瞬时的：
             // 之前直接放弃成「重试 0 次后失败」，长任务里看着就像模型莫名截断。
-            const errText = err instanceof Error
-              ? `${err.message} ${String((err as { cause?: unknown }).cause ?? "")}`
-              : String(err);
-            const networkRetryable = /fetch failed|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND|socket hang up|network/i.test(errText);
+            // 判据统一走 isTransientNetworkError：真机上最常见的 terminated 以前不在这里。
+            const networkRetryable = isTransientNetworkError(err);
             const retryErr = err instanceof RetryableError ? err : null;
             const retryable = retryErr !== null || networkRetryable;
             // 429 自带更严的重试上限（Lead 要求最多 1~2 次），避免长等待刷屏

@@ -147,6 +147,8 @@ export interface PublicSettings {
   maxOutputTokens: number | null;
   compressRatio: number | null;
   searchEngine: "bing" | "baidu" | "duckduckgo";
+  /** 失败重连次数（模型调用层）；null = 用默认 3。 */
+  retryLimit: number | null;
   soulEnabled: boolean;
 }
 
@@ -159,6 +161,7 @@ export interface SettingsPatch {
   maxOutputTokens?: number | null;
   compressRatio?: number | null;
   searchEngine?: "bing" | "baidu" | "duckduckgo";
+  retryLimit?: number | null;
   soulEnabled?: boolean;
 }
 

@@ -8,6 +8,7 @@
  */
 import { formatLiveEvalPlan, resolveLiveEvalConfig } from "loopsoar-core/engine";
 import { createAnthropicClient, createOpenAiClient, type LlmClient } from "loopsoar-core/llm";
+import { DEFAULT_RETRY_LIMIT } from "./settings.js";
 
 export type LlmFromEnv = { llm: LlmClient } | { error: string };
 
@@ -28,7 +29,7 @@ export function buildLlmFromEnv(env: Record<string, string | undefined>): LlmFro
           baseUrl: live.baseUrl,
           model: live.model,
           ...(live.apiKey ? { apiKey: live.apiKey } : {}),
-          maxRetries: 0,
+          maxRetries: DEFAULT_RETRY_LIMIT,
           idleTimeoutMs: 180_000,
           firstByteTimeoutMs: 90_000,
         });

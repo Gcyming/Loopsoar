@@ -81,6 +81,7 @@ export function asPublicSettings(value: unknown): PublicSettings {
     contextWindow: asNullableNumber(record?.contextWindow),
     maxOutputTokens: asNullableNumber(record?.maxOutputTokens),
     compressRatio: asNullableNumber(record?.compressRatio),
+    retryLimit: asNullableNumber(record?.retryLimit),
     searchEngine: record?.searchEngine === "duckduckgo" ? "duckduckgo" : "bing",
     soulEnabled: asBoolean(record?.soulEnabled) ?? false,
   };
@@ -238,6 +239,7 @@ export function emptySettings(): PublicSettings {
     permissions,
     contextWindow: null,
     maxOutputTokens: null,
+    retryLimit: null,
     compressRatio: null,
     searchEngine: "bing",
     soulEnabled: false,

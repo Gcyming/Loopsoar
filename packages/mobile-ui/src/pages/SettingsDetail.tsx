@@ -241,18 +241,42 @@ export function SettingsDetail(props: SettingsDetailProps) {
             />
           </label>
           <label className="settings-field">
-            <span className="settings-label">压缩阈值（0.5–0.95）</span>
+            <span className="settings-label">
+              压缩阈值 {draft.compressRatio ? "· " + Math.round(Number(draft.compressRatio) * 100) + "%" : "· 默认 75%"}
+            </span>
+            {/*
+              用滑杆而不是纯输入框：这是一个"手感"参数，用户要能边调边看百分比，
+              而不是盲输一个 0.62 再猜它意味着什么。
+            */}
             <input
-              className="settings-input"
-              inputMode="decimal"
-              value={draft.compressRatio}
-              placeholder="0.8"
-              onChange={(event) => settings.update({ compressRatio: event.target.value })}
+              className="settings-range"
+              type="range"
+              min={50}
+              max={95}
+              step={1}
+              value={draft.compressRatio ? Math.round(Number(draft.compressRatio) * 100) : 75}
+              onChange={(event) => settings.update({ compressRatio: String(Number(event.target.value) / 100) })}
             />
           </label>
           <div className="settings-muted">
-            估算上下文超过窗口的该比例时压缩历史；调低更省 token、更早压缩。
-            留空则用默认 0.75。模型自带上限（拉列表时从上游读到的）优先于「自动推断」。
+            估算上下文超过窗口的该比例时压缩历史。调低 = 更早压缩、更省 token；调高 = 保留更多原文。
+            留空用默认 75%。模型自带上限（拉列表时从上游读到的）优先于「自动推断」。
+          </div>
+
+          <label className="settings-field">
+            <span className="settings-label">失败重连次数（0–8，留空默认 3）</span>
+            <input
+              className="settings-input"
+              inputMode="numeric"
+              value={draft.retryLimit}
+              placeholder="3"
+              onChange={(event) => settings.update({ retryLimit: event.target.value.replace(/[^0-9]/g, "") })}
+            />
+          </label>
+          <div className="settings-muted">
+            上游断流、连接被掐（terminated）、切基站时的瞬时失败会自动重试。
+            手机网络抖动频繁，建议 3–5；设成 0 等于每次抖动都直接报错。
+            若流已开始输出，重试会先「续接」已有内容，不会重复或丢弃。
           </div>
           <div className="settings-muted">
             每轮固定开销来自三处：记忆召回（最多 5 条、单条 200 字）、技能提示（只给名字与一句话）、

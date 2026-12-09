@@ -7,8 +7,10 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
 import android.util.Log;
 
 /**
@@ -26,6 +28,60 @@ public class EngineService extends Service {
     private static final String TAG = "Loopsoar";
     private static final String CHANNEL_ID = "loopsoar-engine";
     private static final int NOTIFICATION_ID = 1001;
+
+    /**
+     * 部分唤醒锁：屏幕熄灭后 CPU 仍可运行。
+     *
+     * 为什么必须有它：Android 在息屏后进入 Doze，CPU 会被逐步限流，网络也随之挂起。
+     * 我们的内核是"一边跑工具一边等上游 SSE"的长连接，被限流的表现就是
+     * **流中途断掉（terminated）/ 长时间收不到数据**——用户看到的是"后台运行时格外容易报错"。
+     *
+     * 用 PARTIAL_WAKE_LOCK（不亮屏、只保 CPU）+ WIFI 高性能锁，并在 onDestroy 释放：
+     * 漏掉 release 会变成"应用关掉后电池还在掉"。
+     */
+    private PowerManager.WakeLock wakeLock;
+    private WifiManager.WifiLock wifiLock;
+
+    private void acquireLocks() {
+        try {
+            if (wakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                if (pm != null) {
+                    wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Loopsoar:engine");
+                    wakeLock.setReferenceCounted(false);
+                }
+            }
+            if (wakeLock != null && !wakeLock.isHeld()) wakeLock.acquire();
+        } catch (Exception err) {
+            Log.w(TAG, "唤醒锁获取失败：" + err.getMessage());
+        }
+        try {
+            if (wifiLock == null) {
+                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+                if (wm != null) {
+                    // WIFI_MODE_FULL_HIGH_PERF：息屏时不让 Wi-Fi 降频（长连接断流的主因之一）
+                    wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "Loopsoar:wifi");
+                    wifiLock.setReferenceCounted(false);
+                }
+            }
+            if (wifiLock != null && !wifiLock.isHeld()) wifiLock.acquire();
+        } catch (Exception err) {
+            Log.w(TAG, "Wi-Fi 锁获取失败：" + err.getMessage());
+        }
+    }
+
+    private void releaseLocks() {
+        try {
+            if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();
+        } catch (Exception ignored) {
+            // 已释放
+        }
+        try {
+            if (wifiLock != null && wifiLock.isHeld()) wifiLock.release();
+        } catch (Exception ignored) {
+            // 已释放
+        }
+    }
 
     public static void start(Context context) {
         try {
@@ -53,6 +109,7 @@ public class EngineService extends Service {
         } catch (Exception err) {
             Log.w(TAG, "startForeground 失败：" + err.getMessage());
         }
+        acquireLocks();
         // START_STICKY：被系统杀掉后自动重建（重建时 Activity 可能已不在，通知仍显示）
         return START_STICKY;
     }
@@ -86,6 +143,12 @@ public class EngineService extends Service {
     }
 
     @Override
+    public void onDestroy() {
+        // 服务被停/被杀时释放：否则会出现"应用已退出但电池继续掉"。
+        releaseLocks();
+        super.onDestroy();
+    }
+
     public IBinder onBind(Intent intent) {
         return null;
     }

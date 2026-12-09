@@ -154,6 +154,13 @@ export interface StoredSettings {
   compressRatio: number | null;
   searchEngine: SearchEngine;
   soulEnabled: boolean;
+  /**
+   * 失败重连次数（模型调用层）：上游断流/网络瞬断时，同一轮内最多重试几次。
+   *
+   * 为什么做成可调：手机网络质量差异极大——地铁里 5 次都不嫌多，家里 Wi-Fi 下 1 次就够。
+   * 写死一个值必然两头都不讨好。默认 3（与 core 的缺省一致）。
+   */
+  retryLimit: number | null;
 }
 
 export interface SettingsSeed {
@@ -180,6 +187,22 @@ export interface SettingsSeed {
  * 硬总超时保持不设（PC 同）：它会掐断正常的长输出。
  */
 export const MOBILE_LLM_TIMEOUTS = { idleTimeoutMs: 180_000, firstByteTimeoutMs: 90_000 } as const;
+
+/**
+ * 失败重连次数的最终取值。
+ *
+ * 这里曾经硬写 `maxRetries: 0`——移动端"为了不让用户干等"直接关掉了重试。
+ * 但手机网络的瞬时故障（terminated / ECONNRESET / 切基站）是**常态**而不是异常，
+ * 0 次重试等于把每一次网络抖动都变成"这一轮失败了"。用户看到的正是"做着做着就报错"。
+ *
+ * 现在默认 3 次（与 core 缺省一致），可在设置里改（0–8）。
+ */
+export const DEFAULT_RETRY_LIMIT = 3;
+
+export function resolveRetryLimit(stored: number | null | undefined): number {
+  if (typeof stored !== "number" || !Number.isFinite(stored)) return DEFAULT_RETRY_LIMIT;
+  return Math.min(8, Math.max(0, Math.floor(stored)));
+}
 
 export const DEFAULT_HEADERS = [
   "User-Agent: Loopsoar-Mobile/0.0.2",
@@ -212,6 +235,7 @@ const DEFAULTS: StoredSettings = {
   compressRatio: null,
   searchEngine: "bing",
   soulEnabled: true,
+  retryLimit: null,
 };
 
 function cloneDefaults(): StoredSettings {
@@ -228,6 +252,14 @@ function normalizeMode(raw: unknown): MobileLlmMode {
 
 function normalizeFormat(raw: unknown): ApiFormat {
   return raw === "openai" || raw === "anthropic" ? raw : "auto";
+}
+
+/** 重试次数边界：0 允许（完全不重试），上限 8（再多只会让用户干等）。 */
+function normalizeRetryLimit(raw: unknown): number | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  const n = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isFinite(n)) return null;
+  return Math.min(8, Math.max(0, Math.floor(n)));
 }
 
 function normalizeEngine(raw: unknown): SearchEngine {
@@ -326,6 +358,7 @@ export class SettingsStore {
       contextWindow: normalizePositive(parsed.contextWindow ?? fallback.contextWindow, 1024, 4_000_000),
       maxOutputTokens: normalizePositive(parsed.maxOutputTokens ?? fallback.maxOutputTokens, 64, 200_000),
       compressRatio: normalizeRatio(parsed.compressRatio ?? fallback.compressRatio),
+      retryLimit: normalizeRetryLimit(parsed.retryLimit ?? fallback.retryLimit),
       searchEngine: normalizeEngine(parsed.searchEngine ?? fallback.searchEngine),
       soulEnabled: typeof parsed.soulEnabled === "boolean" ? parsed.soulEnabled : fallback.soulEnabled,
     };
@@ -419,6 +452,7 @@ export class SettingsStore {
     if (patch.contextWindow !== undefined) next.contextWindow = normalizePositive(patch.contextWindow, 1024, 4_000_000);
     if (patch.maxOutputTokens !== undefined) next.maxOutputTokens = normalizePositive(patch.maxOutputTokens, 64, 200_000);
     if (patch.compressRatio !== undefined) next.compressRatio = normalizeRatio(patch.compressRatio);
+    if (patch.retryLimit !== undefined) next.retryLimit = normalizeRetryLimit(patch.retryLimit);
     if (patch.searchEngine !== undefined) next.searchEngine = normalizeEngine(patch.searchEngine);
     if (patch.soulEnabled !== undefined) next.soulEnabled = patch.soulEnabled === true;
     this.persist(next);
@@ -461,6 +495,7 @@ export class SettingsStore {
       contextWindow: current.contextWindow,
       maxOutputTokens: current.maxOutputTokens,
       compressRatio: current.compressRatio,
+      retryLimit: current.retryLimit,
       searchEngine: current.searchEngine,
       soulEnabled: current.soulEnabled,
     };
@@ -525,7 +560,7 @@ export class SettingsStore {
           baseUrl,
           apiKey: key,
           model: current.llm.model,
-          maxRetries: 0,
+          maxRetries: resolveRetryLimit(current.retryLimit),
           headers,
         });
       }
@@ -533,7 +568,7 @@ export class SettingsStore {
         baseUrl: root,
         ...(key ? { apiKey: key } : {}),
         model: current.llm.model,
-        maxRetries: 0,
+        maxRetries: resolveRetryLimit(current.retryLimit),
         headers,
         // 手机网络与桌面不同：切基站/进电梯/5G 回落都会让流停顿几十秒，
         // 120s 的空闲判死太紧（正常长思考被误杀就是"思考到一半突然不输出"）。
@@ -553,7 +588,7 @@ export class SettingsStore {
         baseUrl,
         apiKey: current.apiKey,
         model: current.llm.model,
-        maxRetries: 0,
+        maxRetries: resolveRetryLimit(current.retryLimit),
         headers,
       });
     }
@@ -561,7 +596,7 @@ export class SettingsStore {
       baseUrl: current.llm.baseUrl.replace(/\/+$/, ""),
       ...(current.apiKey ? { apiKey: current.apiKey } : {}),
       model: current.llm.model,
-      maxRetries: 0,
+      maxRetries: resolveRetryLimit(current.retryLimit),
       headers,
       ...MOBILE_LLM_TIMEOUTS,
     });

@@ -67,6 +67,7 @@ import { LoopStore } from "./loopStore.js";
 import { handleLoopRoutes } from "./loopRoutes.js";
 import { buildToolAllowlist, categoryOfTool, type MobileToolCategory } from "./toolSurface.js";
 import { handleSteerRoutes } from "./steerRoutes.js";
+import { startSocketHeartbeat } from "./socketHeartbeat.js";
 import { handleBrowserRoutes } from "./browserRoutes.js";
 // 浏览器数据（收藏/历史/下载/主页）：跨重启持久化，实现在 browserStore.ts。
 import { resolveContextWindow, resolveMaxOutput } from "./modelLimits.js";
@@ -330,7 +331,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
 
   const runLog = new RunLogStore(dataDir);
 
-  // 启动重放与恢复（见 bootReplay.ts）：读 journal → 按 seq 重放 → 补半轮 → 建投影 → 开始落盘。
+  // 启动重放与恢复（见 bootReplay.ts）：读 journal → 重放 → 补半轮 → 建投影 → 落盘。
   const boot = replayJournals({
     runLog,
     now,
@@ -351,7 +352,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
 
   const memory = new HostMemory(dataDir);
   const skills = new SkillHost(dataDir, workspaceRoot);
-  // 扩展宿主：与桌面同一份 worker 与协议；裁掉市场/信任/签名与贡献点（见 extensionHost.ts）。
+  // 扩展宿主：与桌面同一份 worker 与协议（裁掉市场/信任/签名，见 extensionHost.ts）。
   const extensions = new MobileExtensionHost({
     dir: path.join(dataDir, "extensions"),
     stateFile: path.join(dataDir, "extensions-state.json"),
@@ -367,7 +368,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     },
   });
 
-  // MCP 客户端宿主：与桌面同一套 core 编解码，传输层按手机实际情况裁过（见 mcpHost.ts）。
+  // MCP 客户端宿主：与桌面同一套 core 编解码（传输层按手机裁过，见 mcpHost.ts）。
   const mcp = new McpHost({
     configFile: path.join(dataDir, "mcp-servers.json"),
     registry,
@@ -518,8 +519,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   }
 
   /** 规则文件（AGENTS.md）：每轮现读，改文件立即生效。 */
-  // 规则按「工作根」缓存：每个项目可以有自己的 AGENTS.md，
-  // 会话切到别的项目就必须读那一个，不能共用根目录的缓存。
+  // 规则按「工作根」缓存：每个项目有自己的 AGENTS.md，切项目必须重读。
   const rulesCache = new Map<string, { at: number; rules: RuleSet }>();
   function currentRules(root: string = workspaceRoot): RuleSet {
     const stamp = Date.now();
@@ -633,7 +633,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   /* ────────────────────────── 会话摘要 ────────────────────────── */
 
   /** 首屏标题：第一条用户文本前 24 个字；没有就「新会话」。 */
-  // 会话摘要所需的三处状态（磁盘 journal / 内核投影 / 元数据）。
+  // 会话摘要所需的三处状态：磁盘 journal / 内核投影 / 元数据。
   const viewDeps: SessionViewDeps = { runLog, kernel, sessionMeta, journalViews };
 
   const browserStore = new BrowserStore(dataDir, now); // 收藏/历史/下载/主页 → browser.json
@@ -1187,7 +1187,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
       broadcast,
     });
 
-  /** 会话/工作区/MCP 三组"元数据"路由的统一入口（实现见 sessionRoutes.ts 与 mcpRoutes.ts）。 */
+  /** 会话/工作区/MCP 元数据路由的统一入口（见 sessionRoutes.ts 与 mcpRoutes.ts）。 */
   async function dispatchMetaRoutes(input: { pathname: string; method: string; url: URL; req: IncomingMessage; res: ServerResponse }): Promise<boolean> {
     const readBody = async (): Promise<Record<string, unknown>> => (await readJsonBody(input.req)) as Record<string, unknown>;
     if (await handleMcpRoutes({ pathname: input.pathname, method: input.method, url: input.url, readBody, sendJson, res: input.res, mcp })) return true;
@@ -1214,11 +1214,9 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     });
   }
 
-  /* ────────────────────────── WebSocket ────────────────────────── */
-
-  // WebSocket：/ws 内核事件流，/ws/terminal 用户终端；两者都必须带有效 token。
-  // 握手校验与 upgrade 分派在 kernelSocket.ts（协议层，不掺 HTTP 路由）。
+  // WebSocket：/ws 内核事件流、/ws/terminal 终端，都必须带 token（升级逻辑见 kernelSocket.ts）。
   const wsServer = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 });
+  const heartbeat = startSocketHeartbeat(kernelSockets); // 死连接清扫（WebView 冻结会变"半死"）
   installKernelUpgrade(
     {
       wsServer,
@@ -1274,6 +1272,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     if (sessionId) sendWs(ws, { type: "todos/updated", sessionId, todos: todos.list(sessionId) });
 
     const onMessage = (raw: RawData): void => {
+      heartbeat.touch(ws); // 任何客户端帧都算活跃（清扫据此判断"半死连接"）
       let message: WsKernelClientMessage;
       try {
         message = JSON.parse(rawToString(raw)) as WsKernelClientMessage;
@@ -1422,6 +1421,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
           // 关停阶段尽最大努力
         }
       }
+      heartbeat.stop();
       for (const ws of kernelSockets) {
         try {
           ws.terminate();

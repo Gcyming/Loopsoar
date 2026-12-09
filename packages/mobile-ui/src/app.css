@@ -6171,3 +6171,12 @@ html, body, #root {
   line-height: 1.5;
 }
 
+
+
+/* 压缩阈值滑杆 */
+.settings-range {
+  width: 100%;
+  margin: 6px 0 2px;
+  accent-color: var(--ember);
+}
+
