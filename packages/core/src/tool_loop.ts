@@ -15,6 +15,12 @@ import { LOOP_HEALTH, HEARTBEAT_MS } from "loopsoar-contracts/security-policy";
 import { LlmClient, LlmRequest, type LlmMessage } from "./llm/index.js";
 import { SteerBus } from "./steerBus.js";
 import { NoProgressTracker, RepeatGuard } from "./engine/policy.js";
+import {
+  RESEARCH_TOOLS,
+  ResearchSaturation,
+  saturationDirective,
+  type ResearchVerdict,
+} from "./engine/researchSaturation.js";
 import { runToolBatch } from "./engine/toolBatch.js";
 import { DEFAULT_TOOL_OUTPUT_MAX_CHARS, clipToolOutput } from "./engine/toolOutput.js";
 import type { ToolResult } from "./tools/registry.js";
@@ -112,6 +118,11 @@ export interface ToolLoopOpts {
    */
   spillToolResult?: (input: { toolCallId: string; toolName: string; text: string }) => string | undefined;
   noProgressRounds?: number;                         // 无进度检测阈值（默认 5 轮）
+  /**
+   * 检索饱和判定参数：换句话问同一件事 / 返回同一批来源都算"没进展"。
+   * nearDuplicateRatio 默认 0.8，stopAfter 默认 2（连续两次无增量就停检索）。
+   */
+  researchSaturation?: { nearDuplicateRatio?: number; stopAfter?: number };
   /** 调用方已组装好的消息（系统提示/记忆/技能/历史）；不传则用默认执行提示。 */
   messages?: LlmMessage[];
   /**
@@ -235,6 +246,16 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
   const startTime = Date.now();
   const npr = configuredNoProgressRounds ?? LOOP_HEALTH.noProgressRounds;
   const noProgress = new NoProgressTracker(npr);
+  /**
+   * 检索饱和跟踪器：判"这次检索有没有带来新信息"。
+   * 与 no-progress 的分工——那边看"有没有成功调用工具"，这边看"信息有没有增量"。
+   * 没有它，模型换个说法连搜八轮也一路被算作"有进度"。
+   */
+  const research = new ResearchSaturation(opts.researchSaturation ?? {});
+  /** 是否已经因为检索饱和下过"停止检索"的指令（一次就够，重复说等于刷屏）。 */
+  let researchBlocked = false;
+  /** 最近一次检索的判定：决定停止指令里怎么解释"为什么停"。 */
+  let lastResearchVerdict: Exclude<ResearchVerdict, "not-research" | "fresh"> = "repeat-query";
   /** 已注入的强制工具轮次数（verifyRound 未通过时累计，受 maxVerifyForcedRounds 封顶）。 */
   let forcedVerifyRounds = 0;
   const maxVerifyForcedRounds = Math.max(0, Math.floor(opts.maxVerifyForcedRounds ?? 2));
@@ -798,7 +819,32 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
                 error: toolResult.error,
               };
             }
-            if (toolResult.ok) roundHadToolProgress = true;
+            /**
+             * 检索类工具：成功 ≠ 有进展。
+             * 换句话问同一件事（repeat-query）或返回同一批来源（repeat-result）都算原地打转，
+             * 此时**不**计入 roundHadToolProgress —— 让 no-progress 与饱和判定对齐，
+             * 而不是被"每次调用都成功"永久清零。
+             */
+            let researchVerdict: ResearchVerdict = "not-research";
+            if (toolResult.ok && RESEARCH_TOOLS.has(call.name)) {
+              const observation = research.observe(call.name, call.args, toolResult.content ?? "");
+              researchVerdict = observation.verdict;
+              if (observation.verdict === "repeat-query" || observation.verdict === "repeat-result") {
+                lastResearchVerdict = observation.verdict;
+                toolResult = {
+                  ok: toolResult.ok,
+                  content: `${toolResult.content ?? ""}\n[检索提示] ${
+                    observation.verdict === "repeat-query"
+                      ? `这次查询与之前的「${observation.similarTo ?? ""}」几乎是同一个问题`
+                      : "这次返回的来源与之前完全相同"
+                  }，没有带来新信息。请基于已有结果作答，不要再换说法重搜。`,
+                  error: toolResult.error,
+                };
+              }
+            }
+            if (toolResult.ok && researchVerdict !== "repeat-query" && researchVerdict !== "repeat-result") {
+              roundHadToolProgress = true;
+            }
           }
           // 未执行（preflight 拒绝/截断/中止）也要进上下文：assistant(tool_calls) 与 tool 结果必须配对，
           // 否则下一次请求会被上游直接 400。
@@ -867,6 +913,25 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
             }).text;
             return { role: "tool" as const, tool_call_id: call.id, content: clipped };
           }),
+          /**
+           * 检索饱和 → 注入"停止检索、立即作答"的指令，并封掉检索类工具。
+           *
+           * 为什么必须在**这一轮的工具结果之后**立刻注入：等它自己发现"搜不出新东西"往往还要再绕两三轮，
+           * 而用户看到的正是那几轮空转。指令里同时给出"没查到就如实说"的出路，
+           * 避免它为了凑结论而编造。
+           */
+          ...(research.shouldStop() && !researchBlocked
+            ? (() => {
+                researchBlocked = true;
+                for (const tool of RESEARCH_TOOLS) blockedTools.add(tool);
+                emit("progress", {
+                  note: `检索连续 ${research.streak()} 次没有新信息，已停止检索并要求直接作答`,
+                });
+                return [
+                  { role: "user" as const, content: saturationDirective(research.streak(), lastResearchVerdict) },
+                ];
+              })()
+            : []),
           ...(toolImages.length > 0
             ? [
                 {
