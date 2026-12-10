@@ -58,7 +58,7 @@ export interface ChatPageProps {
    * 发送时会把它拼成 `[网页] 标题\nURL\n\n正文摘要` 放在正文前面——
    * 这样模型一定看得到"你在问哪一页"，不需要用户再复述一遍。
    */
-  attachedPage?: { url: string; title: string; text: string } | null;
+  attachedPage?: { url: string; title: string; text: string; question?: string } | null;
   onDetachPage?: () => void;
   /**
    * 运行中插话：把输入框内容作为补充指令送进当前轮（不打断生成）。
@@ -244,10 +244,26 @@ export function ChatPage(props: ChatPageProps) {
     const typed = draft.trim();
     // 只挂了网页、没打字也允许发送：用户的意思就是"看看这一页"。
     if ((!typed && !attachedPage) || sending) return;
-    const text = attachedPage
-      ? `[网页] ${attachedPage.title || attachedPage.url}\n${attachedPage.url}\n\n${attachedPage.text.slice(0, 3000)}` +
-        (typed ? `\n\n${typed}` : "")
-      : typed;
+    /**
+     * 拼装挂载网页的消息。
+     *
+     * 与上一版的差别：
+     *   · 正文额度 3000 → 6000（长文被砍一半，模型只能读到开头）；
+     *   · 正文为空时明说"没提取到"，而不是塞一段空白让模型以为这页没内容；
+     *   · 弹层里填的问题拼在正文之后——用户就是为这句话才点进来的。
+     */
+    const excerpt = (attachedPage?.text ?? "").trim();
+    const clipped = excerpt.slice(0, 6000);
+    const pageBlock = attachedPage
+      ? [
+          `[网页] ${attachedPage.title || attachedPage.url}`,
+          attachedPage.url,
+          "",
+          clipped ? `正文（前 ${clipped.length} 字）：\n${clipped}` : "（正文没能提取到，只能依据网址判断）",
+          ...(attachedPage.question ? ["", `我的问题：${attachedPage.question}`] : []),
+        ].join("\n")
+      : "";
+    const text = attachedPage ? pageBlock + (typed ? `\n\n${typed}` : "") : typed;
     const ok = await onSend(text);
     if (ok) {
       setDraft("");

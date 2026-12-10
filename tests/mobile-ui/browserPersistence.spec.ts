@@ -18,19 +18,39 @@ describe("浏览器数据持久化接入", () => {
     expect(page).not.toMatch(/const \[bookmarks, setBookmarks\] = useState<BrowserHistoryEntry\[\]>/);
   });
 
-  it("起始页是专门的搜索界面（品牌 / 模式切换 / 搜索框 / 引擎选择 / 快捷方式 / 收藏夹 / 最近访问）", () => {
+  it("起始页是专门的搜索界面（品牌 / 搜索框 / 引擎选择 / 快捷方式 / 收藏夹 / 最近访问）", () => {
     // 起始页抽成了独立组件 BrowserStart（对齐 PC 的新标签页）：
-    // 大搜索框 + 引擎徽标 + 搜索/问 AI 两种模式 + 可钉的快捷方式。
+    // 大搜索框 + 引擎徽标 + 可钉的快捷方式。
     const start = fs.readFileSync("packages/mobile-ui/src/components/BrowserStart.tsx", "utf8");
     expect(start).toContain("start-brand");
     expect(start).toContain("start-search");
     expect(start).toContain("start-engine");
-    expect(start).toContain("问 AI");
     expect(start).toContain("添加快捷方式");
     expect(start).toContain("收藏夹");
     expect(start).toContain("最近访问");
     // BrowserPage 用组件渲染，而不是自己再写一遍
     expect(page).toContain("<BrowserStart");
+  });
+
+  it("起始页不再有「问 AI」模式（用户明确要求删掉，问网页走工具条菜单）", () => {
+    const start = fs.readFileSync("packages/mobile-ui/src/components/BrowserStart.tsx", "utf8");
+    // 结构标记而不是文案：注释里提到「就此页问 AI」是合理的，但不能再有模式切换 UI。
+    expect(start).not.toContain("start-modes");
+    expect(start).not.toContain('mode === "ask"');
+    // 但「就此页问 AI」必须还在（在更多菜单里）
+    expect(page).toContain("就此页问 AI");
+  });
+
+  it("工具条在地址栏右侧有「返回主页」按钮", () => {
+    const toolbar = fs.readFileSync("packages/mobile-ui/src/components/BrowserToolbar.tsx", "utf8");
+    expect(toolbar).toContain('aria-label="返回主页"');
+    // 位置：地址栏 form 之后、前进之前
+    const formEnd = toolbar.indexOf("</form>");
+    const home = toolbar.indexOf('aria-label="返回主页"');
+    const forward = toolbar.indexOf('aria-label="前进"');
+    expect(formEnd).toBeGreaterThan(0);
+    expect(home).toBeGreaterThan(formEnd);
+    expect(home).toBeLessThan(forward);
   });
 
   it("三个面板都可打开且可清空", () => {

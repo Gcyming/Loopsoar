@@ -19,12 +19,17 @@ export interface AttachTargetSession {
 }
 
 export interface PageAttachDialogProps {
-  page: { url: string; title: string };
+  /** chars = 抽取到的正文字符数；0 表示没抓到正文（纯 JS 页面/图片），会明确提示。 */
+  page: { url: string; title: string; chars?: number };
   sessions: AttachTargetSession[];
   activeSessionId: string | null;
-  onPick: (sessionId: string | null) => void;
+  /** question 是用户在弹层里填的问题（空串 = 不额外提问，只把正文交过去）。 */
+  onPick: (sessionId: string | null, question: string) => void;
   onCancel: () => void;
 }
+
+/** 常用问法：点一下填进输入框，省得每次手打。 */
+const QUICK_QUESTIONS = ["总结这一页的要点", "提取关键数据与结论", "这篇讲的是什么？", "有哪些值得质疑的地方？"];
 
 function hostOf(url: string): string {
   try {
@@ -46,6 +51,7 @@ function when(at?: number): string {
 export function PageAttachDialog(props: PageAttachDialogProps) {
   const { page, sessions, activeSessionId, onPick, onCancel } = props;
   const [query, setQuery] = useState("");
+  const [question, setQuestion] = useState("");
 
   // Esc 关闭：弹层里没有"确认"动作，用户按返回键也应该能退出。
   useEffect(() => {
@@ -73,10 +79,32 @@ export function PageAttachDialog(props: PageAttachDialogProps) {
             <span className="page-attach-host">{hostOf(page.url)}</span>
           </div>
           <div className="page-attach-hint">
-            网页正文会挂到输入框上，发送时一并交给模型；你可以选择开新会话，或接在已有会话后面。
+            {page.chars === 0 ? (
+              <span className="page-attach-warn">这一页没抓到正文（可能是纯脚本渲染或图片页）。只能带上网址，模型无法读到内容。</span>
+            ) : (
+              <>网页正文（约 {page.chars ?? 0} 字）会挂到输入框上，发送时一并交给模型。</>
+            )}
           </div>
 
-          <button type="button" className="page-attach-new" onClick={() => onPick(null)}>
+          <label className="page-attach-field">
+            <span className="page-attach-label">想问什么（可留空，只把正文交过去）</span>
+            <textarea
+              className="page-attach-input"
+              rows={2}
+              value={question}
+              placeholder="例如：总结这一页的要点"
+              onChange={(event) => setQuestion(event.target.value)}
+            />
+          </label>
+          <div className="page-attach-chips">
+            {QUICK_QUESTIONS.map((item) => (
+              <button key={item} type="button" className="chip" onClick={() => setQuestion(item)}>
+                {item}
+              </button>
+            ))}
+          </div>
+
+          <button type="button" className="page-attach-new" onClick={() => onPick(null, question.trim())}>
             <Icon name="newChat" size={16} />
             <span>新会话</span>
             <span className="page-attach-badge">推荐</span>
@@ -97,7 +125,7 @@ export function PageAttachDialog(props: PageAttachDialogProps) {
             <ul className="page-attach-list">
               {list.slice(0, 20).map((row) => (
                 <li key={row.sessionId}>
-                  <button type="button" className="page-attach-row" onClick={() => onPick(row.sessionId)}>
+                  <button type="button" className="page-attach-row" onClick={() => onPick(row.sessionId, question.trim())}>
                     <span className="page-attach-row-title">{row.title || "未命名会话"}</span>
                     <span className="page-attach-row-meta">
                       {row.sessionId === activeSessionId ? "当前" : when(row.updatedAt)}

@@ -146,6 +146,15 @@ export function BrowserToolbar(props: BrowserToolbarProps) {
           ) : null}
         </form>
 
+        {/*
+          主页（返回起始页）：紧贴地址栏右侧。
+          用户明确要求它在这里而不是"更多"里——回到搜索界面是浏览器最高频的动作之一，
+          埋在菜单里等于每次都要两步。
+        */}
+        <button type="button" className="browser-icon-btn" onClick={onHome} aria-label="返回主页">
+          <Icon name="home" size={18} />
+        </button>
+
         <button
           type="button"
           className="browser-icon-btn"

@@ -918,7 +918,7 @@ export function App() {
    */
   const [pendingPage, setPendingPage] = useState<{ url: string; title: string; text: string } | null>(null);
   /** 已挂载到输入框的网页（「就此页问 AI」完成后一直存在，直到发送或手动取消）。 */
-  const [mountedPage, setMountedPage] = useState<{ url: string; title: string; text: string } | null>(null);
+  const [mountedPage, setMountedPage] = useState<{ url: string; title: string; text: string; question?: string } | null>(null);
 
   const askAboutPage = useCallback((payload: { url: string; title: string; text: string }) => {
     pendingPageRef.current = payload;
@@ -932,7 +932,7 @@ export function App() {
    * （内核在 send 里按需创建，这里不需要提前建——建了用户在发送前就多一个空会话）。
    */
   const attachPageToSession = useCallback(
-    (sessionId: string | null) => {
+    (sessionId: string | null, question: string) => {
       const page = pendingPage;
       if (!page) return;
       if (sessionId) selectSession(sessionId);
@@ -940,7 +940,8 @@ export function App() {
       // 进入 Agent 页，但**保持正常的 App 外壳**（拨片、工具条、会话列表都在）。
       setEngine("agent");
       openTab("chat");
-      setMountedPage(page);
+      // question 一起挂上：发送时拼在正文之后，用户不用再打一遍"总结这一页"。
+      setMountedPage({ ...page, ...(question ? { question } : {}) });
       setPendingPage(null);
     },
     [pendingPage, selectSession, openTab],
@@ -1170,13 +1171,6 @@ export function App() {
               return "/api/browse?url=" + encodeURIComponent(url) + "&token=" + encodeURIComponent(current);
             }}
             onAskAboutPage={askAboutPage}
-            onAskAi={(text) => {
-              // 起始页「问 AI」：回到 Agent 引擎，把这句话当作普通消息发出去。
-              // 不挂网页上下文——用户就是在浏览器里顺手问一句，不该被迫选会话。
-              setEngine("agent");
-              openTab("chat");
-              void send(text);
-            }}
             onOpenBrowserSettings={() => {
               openTab("settings");
               setSettingsSection("browser");
@@ -1190,7 +1184,7 @@ export function App() {
       */}
       {pendingPage ? (
         <PageAttachDialog
-          page={{ url: pendingPage.url, title: pendingPage.title }}
+          page={{ url: pendingPage.url, title: pendingPage.title, chars: pendingPage.text.length }}
           sessions={sessionViews.map((row) => ({
             sessionId: row.id,
             title: row.title,

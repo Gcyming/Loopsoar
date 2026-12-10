@@ -48,8 +48,6 @@ export interface BrowserPageProps {
   frameSrc: (url: string) => string;
   /** 「就此页问 AI」：交给 App 切回 Agent 并发一条消息。 */
   onAskAboutPage: (payload: { url: string; title: string; text: string }) => void;
-  /** 起始页「问 AI」：把这句话直接发给 Agent（不挂网页）。 */
-  onAskAi: (text: string) => void;
   onOpenBrowserSettings: () => void;
 }
 
@@ -107,7 +105,6 @@ type NavEntry = { kind: "page"; url: string } | { kind: "results"; query: string
 
 export function BrowserPage(props: BrowserPageProps) {
   const { api, data, initialUrl, mode, onModeChange, onUrlChange, frameSrc, onAskAboutPage, onOpenBrowserSettings } = props;
-  const onAskAi = props.onAskAi;
 
   const [view, setView] = useState<View>(initialUrl ? "page" : "start");
   const [address, setAddress] = useState(initialUrl ?? "");
@@ -308,12 +305,21 @@ export function BrowserPage(props: BrowserPageProps) {
     onUrlChange?.(null);
   };
 
+  /**
+   * 就此页问 AI。
+   *
+   * 地址取"当前真实页面"而不是 address：从搜索结果点进网页后 address 会被清空，
+   * 而用户此刻想问的显然是那一页。阅读模式下正文已经在手里，直接用，不用再抓一次。
+   */
   const ask = async () => {
-    if (!address || asking) return;
+    const target = reading ? (page?.url ?? address) : (page?.url ?? address);
+    if (!target || asking) return;
     setAsking(true);
     setShowMore(false);
     try {
-      const payload = await api.pageText(address);
+      const payload = reading
+        ? { url: target, title: reading.title, text: reading.text }
+        : await api.pageText(target);
       onAskAboutPage(payload);
     } catch (err) {
       setError(err instanceof Error ? err.message : "抓取网页正文失败");
@@ -476,7 +482,6 @@ export function BrowserPage(props: BrowserPageProps) {
               }
             }}
             onSearch={(query, next) => void runSearch(query, { engine: next })}
-            onAskAi={(text) => onAskAi(text)}
             onOpenPage={(url) => void openPage(url)}
             onAddShortcut={(url, title) => {
               void data.addShortcut(url, title).then(setBrowserData);

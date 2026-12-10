@@ -6224,23 +6224,6 @@ html, body, #root {
 }
 .start-brand-name { text-transform: lowercase; }
 
-.start-modes {
-  display: inline-flex;
-  gap: 4px;
-  padding: 3px;
-  border-radius: 999px;
-  background: var(--ink-2);
-  border: 1px solid var(--ink-line);
-}
-.start-mode {
-  display: inline-flex; align-items: center; gap: 6px;
-  height: 30px; padding: 0 14px;
-  border: 0; border-radius: 999px;
-  background: none; color: var(--paper-mute);
-  font-size: 12.5px;
-}
-.start-mode.is-on { background: var(--ink-4, var(--ink-3)); color: var(--paper); }
-
 .start-title {
   margin: 4px 0 0;
   font-size: 26px;
@@ -6432,4 +6415,22 @@ html, body, #root {
 /* 快捷方式按容器自适应：一行 4 个，窄屏也刚好放下 */
 .start-tile, .start-tile-add { width: calc(25% - 9px); min-width: 72px; }
 .start-tile-name { font-size: 11px; }
+
+
+/* 就此页问 AI：问题输入与快捷问法 */
+.page-attach-field { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; }
+.page-attach-label { color: var(--paper-mute); font-size: 12px; }
+.page-attach-input {
+  width: 100%;
+  padding: 9px 10px;
+  border: 1px solid var(--ink-line);
+  border-radius: 10px;
+  background: var(--ink-2);
+  color: var(--paper);
+  font-size: 13.5px;
+  resize: vertical;
+  outline: none;
+}
+.page-attach-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.page-attach-warn { color: #e8a33d; }
 

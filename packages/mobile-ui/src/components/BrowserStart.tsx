@@ -4,7 +4,7 @@
  * 与之前那版的关键差别：
  *   · 有独立的大搜索框（PC 也是这样：工具条地址栏 + 页面中央搜索框并存，各管各的）；
  *   · 搜索框左侧是**引擎徽标**，点它换引擎（必应/百度/DuckDuckGo），当前引擎写在旁边；
- *   · 顶部有「搜索 / 问 AI」两种模式：搜索走引擎，"问 AI"把这句话直接发给 Agent；
+ *   · 只有搜索一种模式（问网页走工具条的「就此页问 AI」，那才是真正需要上下文的地方）；
  *   · 快捷方式网格带「添加快捷方式」，钉住的不再只依赖访问次数；
  *   · 收藏夹 / 最近访问在下面，不抢搜索的视觉重心。
  *
@@ -28,10 +28,8 @@ export interface BrowserStartProps {
   state: BrowserState;
   engine: SearchEngine;
   onEngineChange: (engine: SearchEngine) => void;
-  /** 搜索模式提交：走引擎搜索。 */
+  /** 提交搜索。 */
   onSearch: (query: string, engine: SearchEngine) => void;
-  /** 问 AI 模式提交：把这句话交给 Agent。 */
-  onAskAi: (text: string) => void;
   onOpenPage: (url: string) => void;
   onAddShortcut: (url: string, title: string) => void;
   onRemoveShortcut: (id: string) => void;
@@ -48,8 +46,7 @@ function shortHost(url: string): string {
 }
 
 export function BrowserStart(props: BrowserStartProps) {
-  const { state, engine, onEngineChange, onSearch, onAskAi, onOpenPage, onAddShortcut, onRemoveShortcut, onOpenPanel } = props;
-  const [mode, setMode] = useState<"search" | "ask">("search");
+  const { state, engine, onEngineChange, onSearch, onOpenPage, onAddShortcut, onRemoveShortcut, onOpenPanel } = props;
   const [text, setText] = useState("");
   const [engineOpen, setEngineOpen] = useState(false);
   const [adding, setAdding] = useState(false);
@@ -73,8 +70,7 @@ export function BrowserStart(props: BrowserStartProps) {
   const submit = (): void => {
     const value = text.trim();
     if (!value) return;
-    if (mode === "ask") onAskAi(value);
-    else onSearch(value, engine);
+    onSearch(value, engine);
     setText("");
   };
 
@@ -94,35 +90,13 @@ export function BrowserStart(props: BrowserStartProps) {
         <span className="start-brand-name">loopsoar</span>
       </div>
 
-      <div className="start-modes" role="tablist" aria-label="模式">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "search"}
-          className={"start-mode" + (mode === "search" ? " is-on" : "")}
-          onClick={() => setMode("search")}
-        >
-          <Icon name="search" size={13} /> 搜索
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === "ask"}
-          className={"start-mode" + (mode === "ask" ? " is-on" : "")}
-          onClick={() => setMode("ask")}
-        >
-          <Icon name="sparkle" size={13} /> 问 AI
-        </button>
-      </div>
-
-      <h1 className="start-title">{mode === "ask" ? "让 Loopsoar 去做" : "新建标签页"}</h1>
+      <h1 className="start-title">新建标签页</h1>
 
       <div className="start-search" role="search">
         <button
           type="button"
-          className={"start-engine" + (mode === "ask" ? " is-disabled" : "")}
+          className="start-engine"
           aria-label={"搜索引擎：" + engineMeta.label}
-          disabled={mode === "ask"}
           onClick={() => setEngineOpen((open) => !open)}
         >
           <span className="start-engine-badge">{engineMeta.short}</span>
@@ -130,18 +104,18 @@ export function BrowserStart(props: BrowserStartProps) {
         <input
           className="start-input"
           value={text}
-          placeholder={mode === "ask" ? "问点什么，或者让我去做点什么…" : "搜索或输入网址…"}
+          placeholder="搜索或输入网址…"
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter") submit();
           }}
-          aria-label={mode === "ask" ? "问 AI" : "搜索"}
+          aria-label="搜索"
         />
-        <button type="button" className="start-go" onClick={submit} disabled={!text.trim()} aria-label="提交">
-          <Icon name={mode === "ask" ? "send" : "search"} size={16} />
+        <button type="button" className="start-go" onClick={submit} disabled={!text.trim()} aria-label="搜索">
+          <Icon name="search" size={16} />
         </button>
 
-        {engineOpen && mode === "search" ? (
+        {engineOpen ? (
           <div className="start-engine-menu">
             {ENGINES.map((item) => (
               <button
