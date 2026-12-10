@@ -29,6 +29,7 @@ import { hasSwipeSurface, judgeSwipe, swipeAction } from "./state/swipe.js";
 import { createPairApi } from "./api/pairApi.js";
 import { createRuntimesApi } from "./api/runtimesApi.js";
 import { createSessionsApi } from "./api/sessionsApi.js";
+import { createSchedulesApi } from "./api/schedulesApi.js";
 import { createSessionOpsApi } from "./api/sessionOpsApi.js";
 import { createSettingsApi } from "./api/settingsApi.js";
 import { createTodosApi } from "./api/todosApi.js";
@@ -292,6 +293,7 @@ export function App() {
 
   const pairApi = useMemo(() => createPairApi(http), [http]);
   const sessionsApi = useMemo(() => createSessionsApi(http), [http]);
+  const schedulesApi = useMemo(() => createSchedulesApi(http), [http]);
   const sessionOpsApi = useMemo(() => createSessionOpsApi(http), [http]);
   /** 回滚/分叉后强制重拉投影（历史被改写，缓存作废）。 */
   const [kernelReloadToken, setKernelReloadToken] = useState(0);
@@ -1029,6 +1031,11 @@ export function App() {
     tab === "settings" && settingsSection ? (
       <SettingsDetail
         section={settingsSection}
+        schedulesApi={schedulesApi}
+        onOpenSession={(sessionId) => {
+          selectSession(sessionId);
+          openTab("chat");
+        }}
         settings={settings}
         toolsApi={toolsApi}
         health={health.health}

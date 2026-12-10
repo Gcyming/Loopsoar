@@ -6,11 +6,14 @@
  * 塞在 1400 行的启动流程里既难看也难改。
  */
 import type { ToolRegistry } from "loopsoar-core/tools/registry";
+import type { BrowseProxyOptions } from "./browseProxy.js";
 import type { LlmClient } from "loopsoar-core/llm";
 import type { ToolDefinition } from "loopsoar-core/tools/registry";
 import { BackgroundJobs, registerBackgroundTools } from "./backgroundTools.js";
 import { createDelegateTool } from "./delegateTool.js";
 import { CheckpointStore, registerCheckpointTools } from "./checkpointTools.js";
+import { createDocTools } from "./docTools.js";
+import { createBrowserTools } from "./browserTools.js";
 import { createOpsBashTool } from "loopsoar-mobile-terminal";
 import { createOpsRunCodeTool } from "loopsoar-mobile-terminal";
 import type { ExecEngine } from "loopsoar-mobile-terminal";
@@ -26,6 +29,8 @@ export interface ToolPackOptions extends Omit<ToolPackDeps, "registry"> {
   extraTools?: readonly ToolDefinition[];
   /** 检查点存储（缺省不注册 checkpoint_* 工具）。 */
   checkpoints?: CheckpointStore;
+  /** 文本浏览器的抓取依赖（缺省不注册 browser_* 工具）。 */
+  browse?: BrowseProxyOptions;
 }
 
 /**
@@ -48,6 +53,10 @@ export function registerAllTools(opts: ToolPackOptions): BackgroundJobs {
     searchEngine: opts.searchEngine,
     platform: opts.platform,
   });
+  // 文档读取（pdf/docx/xlsx）：与 PC 同名工具，实现是零依赖的。
+  for (const tool of createDocTools()) registry.register(tool);
+  // 文本浏览器：手机上碰不到 WebView 的 DOM，所以做成"抓页面 + 按编号跟链接"。
+  if (opts.browse) for (const tool of createBrowserTools({ browse: opts.browse })) registry.register(tool);
   // 元工具：子代理按"已注册的工具面"裁剪自己的可用集，所以必须最后注册。
   if (opts.checkpoints) registerCheckpointTools(registry, { store: opts.checkpoints });
   registry.register(createDelegateTool({ registry, getLlm }));

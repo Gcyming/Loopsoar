@@ -58,6 +58,7 @@ import { LoopStore } from "./loopStore.js";
 import { handleLoopRoutes } from "./loopRoutes.js";
 import { buildToolAllowlist, categoryOfTool, type MobileToolCategory } from "./toolSurface.js";
 import { handleSteerRoutes } from "./steerRoutes.js";
+import { createScheduleHost } from "./scheduleHost.js";
 import { BackgroundJobs } from "./backgroundTools.js";
 import { registerAllTools } from "./toolPack.js";
 import { CheckpointStore } from "./checkpointTools.js";
@@ -119,7 +120,7 @@ import { createSoulStore } from "./soulStore.js";
 import { SkillHost } from "./skills.js";
 import { HostSpillStore } from "./spill.js";
 import { serveStatic } from "./static.js";
-import { ShellSession } from "loopsoar-shell-js";
+import { createTerminalHost } from "./terminalHost.js";
 import { readHistoryFile, writeHistoryFile } from "./shellHistory.js";
 import { ShellTerminalManager } from "./shellTerminal.js";
 import { asTerminalBackend } from "./terminalBackend.js";
@@ -332,14 +333,12 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     ...(opts.eventCapacity !== undefined ? { eventCapacity: opts.eventCapacity } : {}),
   });
   const { kernel, journalViews, recovery, sessionIds, detachRunLog } = boot;
-  // 平台/工具/沙箱：与桌面同一套装配，只是不注册浏览器工具（移动端没有 browser 域）
-  const platform = createNodePlatform();
+  const platform = createNodePlatform(); // 平台/工具/沙箱：与桌面同一套装配
   const registry = new ToolRegistry();
   const shellRegistry = opts.shellRegistry ?? createShellProfileRegistry({ baseEnv: { ...process.env } });
-  // 语言运行时只读探测：终端页展示 node/python3 可用性（不进工具注册表）。
-  const languageRegistry = opts.languageRegistry ?? createLanguageRuntimeRegistry({ baseEnv: { ...process.env } });
+  const languageRegistry = opts.languageRegistry ?? createLanguageRuntimeRegistry({ baseEnv: { ...process.env } }); // 终端页探测 node/python3
   const spill = new HostSpillStore({ dataDir });
-  const execEngine = new ExecEngine({ rootDir: workspaceRoot, shellRegistry, spill: spill.handler }); // 与用户终端共用截断/落盘
+  const execEngine = new ExecEngine({ rootDir: workspaceRoot, shellRegistry, spill: spill.handler }); // 截断/落盘与用户终端共用
   const memory = new HostMemory(dataDir);
   const skills = new SkillHost(dataDir, workspaceRoot);
   // 扩展宿主：与桌面同一份 worker 与协议（裁掉市场/信任/签名，见 extensionHost.ts）。
@@ -388,6 +387,8 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   const llmFor = (sessionId?: string): LlmClient | undefined =>
     injectedLlm ?? settings.buildClient(sessionId, sessionId ? sessionMeta.get(sessionId).modelOverride : undefined);
   registerAllTools({ // 工具装配见 toolPack.ts（顺序在那里固定）
+    // 文本浏览器的抓取依赖：与 /api/browse 同一套 SSRF 守卫。
+    browse: { resolveIps: platform.net.resolveIps, getSearchEngine: () => settings.read().searchEngine } as never,
     registry,
     execEngine,
     backgroundJobs: new BackgroundJobs(),
@@ -404,40 +405,17 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   });
 
   const sandbox = new SandboxManager({ workspaceRoot, paths: nodePathPort });
-  sandbox.syncKnownTools(registry.list().map((tool) => tool.name));
+  sandbox.syncKnownTools(registry.list().map((tool) => tool.name)); // 新工具必须同步，否则判"未知工具名"
   // 终端后端：内置 shell 优先（Android 没有 bash）；系统终端仅在 LOOPSOAR_TERMINAL=system 时启用。
   const useSystemTerminal = (opts.env ?? process.env).LOOPSOAR_TERMINAL === "system";
-  const shellSessionFor = (cwd: string, env: Record<string, string>, onOutput: (text: string) => void) =>
-    new ShellSession({
-      rootDir: workspaceRoot,
-      cwd,
-      env,
-      onOutput,
-      historyStore: {
-        load: () => readHistoryFile(dataDir, "shell-history.json"),
-        save: (lines) => writeHistoryFile(dataDir, "shell-history.json", lines),
-      },
-    });
-  const shellTerminalManager = useSystemTerminal
-    ? null
-    : new ShellTerminalManager({
-        rootDir: workspaceRoot,
-        env: { ...process.env } as Record<string, string>,
-        createEngine: ({ cwd, env, onOutput }) => {
-          const session = shellSessionFor(cwd, env, onOutput);
-          return {
-            run: async (line: string) => {
-              const result = await session.feed(line);
-              return { code: result.code ?? 0, ...(result.exit ? { exit: true } : {}) };
-            },
-            prompt: () => session.prompt(),
-            cwd: () => session.cwd,
-            complete: (line: string, cursor: number) => session.complete(line, cursor),
-            dispose: () => session.dispose(),
-          };
-        },
-      });
-  const terminalManager = new TerminalManager({ rootDir: workspaceRoot, registry: shellRegistry });
+  const terminalHost = createTerminalHost({
+    rootDir: workspaceRoot,
+    shellRegistry,
+    readHistory: () => readHistoryFile(dataDir, "shell-history.json"),
+    writeHistory: (lines) => writeHistoryFile(dataDir, "shell-history.json", lines),
+    useSystemTerminal,
+  });
+  const { shellTerminal: shellTerminalManager, terminal: terminalManager } = terminalHost;
   const terminalBackend = asTerminalBackend(shellTerminalManager ?? terminalManager);
   const auth = new HostAuth(dataDir, {
     ...(opts.pairingCode !== undefined ? { pairingCode: opts.pairingCode } : {}),
@@ -533,6 +511,12 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   const contextWindowOf = (): number => resolveContextWindow(settings.read());
   const maxOutputOf = (): number | undefined => resolveMaxOutput(settings.read());
 
+  const schedules = createScheduleHost({
+    dataDir,
+    chat: () => chat,
+    newSessionId: () => "mobile-" + Math.random().toString(36).slice(2, 10) + "-" + Date.now().toString(36),
+    onRun: (title, sessionId) => broadcast({ type: "session/updated", sessionId }),
+  });
   const chat = new ChatService({
     ...(injectedLlm ? { llm: injectedLlm } : {}),
     // 惰性取客户端：设置页保存后下一轮就生效。sessionId 会渲染进 {{sessionId}} 模板头。
@@ -1183,6 +1167,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   async function dispatchMetaRoutes(input: { pathname: string; method: string; url: URL; req: IncomingMessage; res: ServerResponse }): Promise<boolean> {
     const readBody = async (): Promise<Record<string, unknown>> => (await readJsonBody(input.req)) as Record<string, unknown>;
     if (await handleMcpRoutes({ pathname: input.pathname, method: input.method, url: input.url, readBody, sendJson, res: input.res, mcp })) return true;
+    if (await schedules.handle({ pathname: input.pathname, method: input.method, readBody, sendJson, res: input.res })) return true;
     return handleSessionRoutes({
       pathname: input.pathname,
       method: input.method,
@@ -1397,10 +1382,15 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
           resolve(address);
         };
         httpServer.once("error", onError);
-        httpServer.once("listening", onListening);
+        httpServer.once("listening", () => {
+          // 定时任务：服务起来后再启动调度，避免端口占用失败时还在后台跑任务。
+          schedules.start();
+          onListening();
+        });
         httpServer.listen(port, bindHost);
       }),
     close: async () => {
+      schedules.stop();
       browserStore.flush();
       // 扩展是子进程：不显式停会留下孤儿 worker（Android 上尤其致命，进程不会被回收）。
       extensions.stopAll();

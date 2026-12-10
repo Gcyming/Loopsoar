@@ -17,6 +17,8 @@ import type { ContentApi } from "../api/contentApi.js";
 import { McpPage } from "./McpPage.js";
 import { MemoryPage } from "./MemoryPage.js";
 import { LoopPage } from "./LoopPage.js";
+import { SchedulesPage } from "./SchedulesPage.js";
+import type { SchedulesApi } from "../api/schedulesApi.js";
 import type { LoopApi } from "../api/loopApi.js";
 import { SkillsPage } from "./SkillsPage.js";
 import { RulesPage } from "./RulesPage.js";
@@ -80,6 +82,10 @@ export interface SettingsDetailProps {
   memoryApi: MemoryApi;
   /** 执行循环（loop 分区用）。 */
   loopApi: LoopApi;
+  /** 定时任务（schedules 分区用）。 */
+  schedulesApi: SchedulesApi;
+  /** 打开某个会话（定时任务"打开结果"用）。 */
+  onOpenSession?: (sessionId: string) => void;
   /** 技能 / 规则 / 扩展（skills、rules、extensions 分区用）。 */
   contentApi: ContentApi;
   /** 从设备文件导入（原生选择器 → 宿主落盘）；缺省时页面不显示导入按钮。 */
@@ -394,6 +400,16 @@ export function SettingsDetail(props: SettingsDetailProps) {
 
   if (section === "loop") {
     return <LoopPage api={props.loopApi} />;
+  }
+
+  if (section === "schedules") {
+    return (
+      <SchedulesPage
+        api={props.schedulesApi}
+        {...(props.onNotice ? { onNotice: props.onNotice } : {})}
+        {...(props.onOpenSession ? { onOpenSession: props.onOpenSession } : {})}
+      />
+    );
   }
 
   if (section === "memory") {

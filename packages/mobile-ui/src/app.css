@@ -6180,3 +6180,16 @@ html, body, #root {
   accent-color: var(--ember);
 }
 
+
+/* 定时任务 */
+.schedules-page { display: flex; flex-direction: column; gap: 12px; padding: 4px 0 24px; }
+.schedules-add { align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; }
+.schedules-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.schedules-item { border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.schedules-item-title { font-weight: 600; display: flex; gap: 8px; align-items: center; }
+.schedules-off { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--surface-2); color: var(--muted); }
+.schedules-item-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.schedules-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.schedules-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.chip-danger { color: var(--danger); border-color: var(--danger); }
+
