@@ -281,6 +281,8 @@ export interface MobileSessionSummary {
   workspaceId?: string;
   /** 置顶时间（毫秒）；有值 = 置顶。列表按它排在组内最前。 */
   pinnedAt?: number;
+  /** 本会话的模型覆盖（缺省 = 跟随全局）。 */
+  modelOverride?: { providerId?: string; model?: string; effort?: string };
 }
 
 export interface SessionsResponse { sessions: MobileSessionSummary[] }

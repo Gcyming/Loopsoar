@@ -53,6 +53,7 @@ export function summarizeSession(deps: SessionViewDeps, sessionId: string): Mobi
     messageCount: userTurns,
     workspaceId: meta.workspaceId ?? DEFAULT_WORKSPACE_ID,
     ...(meta.pinnedAt !== undefined ? { pinnedAt: meta.pinnedAt } : {}),
+    ...(meta.modelOverride ? { modelOverride: meta.modelOverride } : {}),
   };
 }
 

@@ -43,6 +43,13 @@ export interface ExecContext {
   requestExit(code: number): void;
   /** 内部执行（命令替换 $(...) 用）：同步语义，返回 stdout。 */
   runSubshell(line: string): string;
+  /**
+   * 执行一段脚本并收集输出（bash/sh 内建用）。
+   *
+   * 与 runSubshell 的区别：这个**异步**，能跑多行、含管道与异步内建；
+   * runSubshell 是同步兜底，只够应付 $(...) 那种简单替换。
+   */
+  runScript?: (text: string) => Promise<string>;
   /** 命令替换的递归深度，超过上限直接拒绝（防止 $(echo $(echo ...)) 炸栈）。 */
   depth: number;
   /** 后台任务表（& 用）。 */
@@ -245,6 +252,8 @@ async function runBuiltin(
     exit: (code) => {
       ctx.requestExit(code);
     },
+    // 给 bash/sh 内建用：优先走真正能跑多行的异步入口，没有才退回同步兜底。
+    ...(ctx.runScript ? { runScript: ctx.runScript } : { runScript: async (text: string) => ctx.runSubshell(text) }),
   };
   try {
     // 内建的签名是 run(ctx, args)：ctx 在前，因为它要能改会话状态（cd/export/exit）

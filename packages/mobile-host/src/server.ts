@@ -7,16 +7,9 @@
  *   · 审批默认拒绝：无人应答 = 超时 deny，永远不可配置成自动放行；
  *   · 磁盘日志 RunLogStore 与桌面壳同机制：启动重放 → 中断恢复 → 对齐磁盘 → 增量落盘。
  *
- * 0.3.0 相对 0.2.1 的实质变化（对应《移动端评审 2026-12-06》）：
- *   P0-a 会话历史改读磁盘 journal（runLog.read），不再依赖会裁剪的 EventLog 环形缓冲；
- *   P0-b /api/view 改为「读盘 + 投影」，内核投影只在读盘失败时兜底；
- *   P1   补齐 getSystemRules / guardToolCall / permissionPolicy / getContextWindow / getMaxOutputTokens，
- *        并真正开启器魂（soulEnabled 读设置，账本落本机 dataDir/soul）；
- *   P1   工具面从 3 个扩到 15 个（file_read、file_write、file_list、grep、web_search、web_fetch、
- *        memory_search、memory_add、skill_list、skill_read、todo_write、ask_user、ops_bash、ops_run_code）；
- *   P2   file_read 的图片提示按平台改写（移动端没有 browser_screenshot）；
- *   P2   配对失败计数 + 安全头；
- *   P2   中断轮次保留用户文本（不再两头一起丢）。
+ * 0.3.0（《移动端评审 2026-12-06》）：会话历史改读磁盘 journal（不再依赖会被裁剪的环形缓冲）；
+ * /api/view 改为「读盘 + 投影」，内核投影只在读盘失败时兜底；补齐 getSystemRules / permissionPolicy /
+ * getContextWindow 等钩子并真正开启器魂（账本落本机 dataDir/soul）；工具面 3 → 15 个；中断轮次保留用户文本。
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -47,8 +40,6 @@ import {
   LanguageRuntimeRegistry,
   TerminalManager,
   createLanguageRuntimeRegistry,
-  createOpsBashTool,
-  createOpsRunCodeTool,
   createShellProfileRegistry,
   type ShellProfileRegistry,
 } from "loopsoar-mobile-terminal";
@@ -67,6 +58,9 @@ import { LoopStore } from "./loopStore.js";
 import { handleLoopRoutes } from "./loopRoutes.js";
 import { buildToolAllowlist, categoryOfTool, type MobileToolCategory } from "./toolSurface.js";
 import { handleSteerRoutes } from "./steerRoutes.js";
+import { BackgroundJobs } from "./backgroundTools.js";
+import { registerAllTools } from "./toolPack.js";
+import { CheckpointStore } from "./checkpointTools.js";
 import { startSocketHeartbeat } from "./socketHeartbeat.js";
 import { handleBrowserRoutes } from "./browserRoutes.js";
 // 浏览器数据（收藏/历史/下载/主页）：跨重启持久化，实现在 browserStore.ts。
@@ -131,7 +125,6 @@ import { ShellTerminalManager } from "./shellTerminal.js";
 import { asTerminalBackend } from "./terminalBackend.js";
 import { attachTerminalSocket } from "./terminalBridge.js";
 import { TodoStore } from "./todos.js";
-import { registerMobileTools } from "./tools.js";
 import { WsKernelTransport } from "./transport.js";
 
 export interface MobileHostOptions {
@@ -331,7 +324,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
 
   const runLog = new RunLogStore(dataDir);
 
-  // 启动重放与恢复（见 bootReplay.ts）：读 journal → 重放 → 补半轮 → 建投影 → 落盘。
+  // 启动重放与恢复（见 bootReplay.ts）。
   const boot = replayJournals({
     runLog,
     now,
@@ -339,17 +332,14 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     ...(opts.eventCapacity !== undefined ? { eventCapacity: opts.eventCapacity } : {}),
   });
   const { kernel, journalViews, recovery, sessionIds, detachRunLog } = boot;
-  // 平台/工具/沙箱：与桌面壳层同一套装配，只是不注册浏览器工具（移动端没有 browser 域）
+  // 平台/工具/沙箱：与桌面同一套装配，只是不注册浏览器工具（移动端没有 browser 域）
   const platform = createNodePlatform();
   const registry = new ToolRegistry();
   const shellRegistry = opts.shellRegistry ?? createShellProfileRegistry({ baseEnv: { ...process.env } });
-  // 语言运行时只读探测：终端页展示 node/python3 可用性；不进工具注册表。
+  // 语言运行时只读探测：终端页展示 node/python3 可用性（不进工具注册表）。
   const languageRegistry = opts.languageRegistry ?? createLanguageRuntimeRegistry({ baseEnv: { ...process.env } });
   const spill = new HostSpillStore({ dataDir });
-  const execEngine = new ExecEngine({ rootDir: workspaceRoot, shellRegistry, spill: spill.handler });
-  registry.register(createOpsBashTool({ engine: execEngine }));
-  registry.register(createOpsRunCodeTool({ engine: execEngine }));
-
+  const execEngine = new ExecEngine({ rootDir: workspaceRoot, shellRegistry, spill: spill.handler }); // 与用户终端共用截断/落盘
   const memory = new HostMemory(dataDir);
   const skills = new SkillHost(dataDir, workspaceRoot);
   // 扩展宿主：与桌面同一份 worker 与协议（裁掉市场/信任/签名，见 extensionHost.ts）。
@@ -386,18 +376,22 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   });
   const soul = createSoulStore(dataDir);
   const sessionMeta = new SessionMetaStore(dataDir);
-  // 工作区：会话分组 + 工具执行根；execEngine/sandbox 仍以 workspaceRoot 为最外层边界，
-  // per-session 收窄在 resolveWorkspaceRoot 做（只会更小）。第二个参数是登记表目录。
+  // 工作区：会话分组 + 工具执行根；per-session 收窄在 resolveWorkspaceRoot 做（只会更小）。
   const workspaces = new WorkspaceStore(workspaceRoot, dataDir);
   const todos = new TodoStore();
   const askBus = new AskBus({
     ...(opts.askTimeoutMs !== undefined ? { timeoutMs: opts.askTimeoutMs } : {}),
     onRequest: (request) => broadcast({ type: "ask/request", request }),
     onResolved: (requestId) => broadcast({ type: "ask/resolved", requestId }),
-  });
+  }); // 提问走 WS 广播
 
-  registerMobileTools({
+  const llmFor = (sessionId?: string): LlmClient | undefined =>
+    injectedLlm ?? settings.buildClient(sessionId, sessionId ? sessionMeta.get(sessionId).modelOverride : undefined);
+  registerAllTools({ // 工具装配见 toolPack.ts（顺序在那里固定）
     registry,
+    execEngine,
+    backgroundJobs: new BackgroundJobs(),
+    getLlm: llmFor,
     workspaceRoot: () => workspaceRoot,
     memory,
     skills,
@@ -405,14 +399,13 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     ask: askBus,
     searchEngine: () => settings.read().searchEngine,
     platform,
+    checkpoints: new CheckpointStore(dataDir, (sessionId?: string) => rootOf(sessionId)),
+    ...(opts.tools ? { extraTools: opts.tools } : {}),
   });
-  for (const tool of opts.tools ?? []) registry.register(tool, { force: true });
 
   const sandbox = new SandboxManager({ workspaceRoot, paths: nodePathPort });
   sandbox.syncKnownTools(registry.list().map((tool) => tool.name));
-  // 终端后端：**内置 shell 优先**。Android 上没有 bash（只有 mksh/sh），
-  // 「有 bash 就用 bash」永远得到一排 ⛔；内置 shell 跑在已存在的 Node 里，
-  // 零外部二进制，从 Android 7 到 15 行为一致。系统终端仅在 LOOPSOAR_TERMINAL=system 时启用。
+  // 终端后端：内置 shell 优先（Android 没有 bash）；系统终端仅在 LOOPSOAR_TERMINAL=system 时启用。
   const useSystemTerminal = (opts.env ?? process.env).LOOPSOAR_TERMINAL === "system";
   const shellSessionFor = (cwd: string, env: Record<string, string>, onOutput: (text: string) => void) =>
     new ShellSession({
@@ -519,7 +512,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   }
 
   /** 规则文件（AGENTS.md）：每轮现读，改文件立即生效。 */
-  // 规则按「工作根」缓存：每个项目有自己的 AGENTS.md，切项目必须重读。
+  // 规则按「工作根」缓存（每个项目有自己的 AGENTS.md，切项目必须重读）。
   const rulesCache = new Map<string, { at: number; rules: RuleSet }>();
   function currentRules(root: string = workspaceRoot): RuleSet {
     const stamp = Date.now();
@@ -536,15 +529,14 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     return workspaces.pathOf(sessionMeta.get(sessionId).workspaceId);
   }
 
-  // 窗口与输出上限的判定规则见 modelLimits.ts（纯函数，可单测）。
+  // 窗口与输出上限的判定规则见 modelLimits.ts。
   const contextWindowOf = (): number => resolveContextWindow(settings.read());
   const maxOutputOf = (): number | undefined => resolveMaxOutput(settings.read());
 
   const chat = new ChatService({
     ...(injectedLlm ? { llm: injectedLlm } : {}),
-    // 惰性取客户端：设置页保存后下一轮就生效，不需要重启宿主。
-    // sessionId 会渲染进 {{sessionId}} 这类模板头（OpenCode 要求每会话一个）。
-    getLlm: (sessionId?: string) => injectedLlm ?? settings.buildClient(sessionId),
+    // 惰性取客户端：设置页保存后下一轮就生效。sessionId 会渲染进 {{sessionId}} 模板头。
+    getLlm: llmFor,
     platform,
     registry,
     sandbox,
@@ -1207,6 +1199,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
         todos.clear(sessionId);
       },
       renameSession: (sessionId: string, title: string) => sessionMeta.patch(sessionId, { title, updatedAt: Date.now() }),
+      setSessionModel: (sessionId, patch) => sessionMeta.patchModelOverride(sessionId, patch),
       listWorkspaces: () => workspaces.list(),
       createWorkspace: (name: string) => workspaces.create(name),
       addWorkspace: (dir: string) => workspaces.add(dir),

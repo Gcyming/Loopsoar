@@ -422,6 +422,17 @@ export function App() {
       void health.refresh();
     },
   });
+  /**
+   * 当前会话实际使用的模型 = 会话覆盖 ?? 全局设置。
+   *
+   * 为什么要这一层：全局只有一份 llm.model，换一个会话的模型会顺手把别的会话也换掉。
+   * 现在模型是**会话决策**，显示与发送都以这份为准。
+   */
+  const activeSummary = session.sessions.find((row) => row.sessionId === session.activeId);
+  const sessionOverride = activeSummary?.modelOverride;
+  const effectiveProviderId = sessionOverride?.providerId ?? settings.draft?.activeProviderId;
+  const effectiveModel = sessionOverride?.model ?? settings.draft?.model ?? "";
+  const effectiveEffort = sessionOverride?.effort ?? effort;
   const todos = useTodos({
     api: todosApi,
     sessionId: session.activeId,
@@ -448,6 +459,16 @@ export function App() {
   useEffect(() => {
     writeStored(EFFORT_KEY, effort);
   }, [effort]);
+  /**
+   * 切换会话时把档位同步成该会话的值（没有覆盖就回到"不思考"以外的全局记忆）。
+   *
+   * 为什么需要：effort 是 useState + localStorage（设备级）。不跟着会话走的话，
+   * A 会话设了"高"，切到 B 会话仍显示"高"，而 B 的模型可能根本不支持。
+   */
+  useEffect(() => {
+    const next = activeSummary?.modelOverride?.effort ?? readStored(EFFORT_KEY) ?? "";
+    setEffort((prev) => (prev === next ? prev : next));
+  }, [session.activeId, activeSummary?.modelOverride?.effort]);
   useEffect(() => {
     writeStored(BROWSER_URL_KEY, browserUrl);
   }, [browserUrl]);
@@ -763,7 +784,8 @@ export function App() {
           ...(targetSession ? { sessionId: targetSession } : {}),
           ...(workspaceId ? { workspaceId } : {}),
           // 空串 = 不思考：不传字段，让厂商用它自己的默认（多数端点等于关闭）。
-          ...(effort ? { reasoningEffort: effort } : {}),
+          // 用 effectiveEffort：会话有自己的档位时以会话为准（跨会话隔离）。
+          ...(effectiveEffort ? { reasoningEffort: effectiveEffort } : {}),
         });
         setLastUserTurn({ sessionId: result.sessionId, turn: result.turn, text: trimmed });
         if (session.activeId !== result.sessionId) {
@@ -779,7 +801,7 @@ export function App() {
         setSending(false);
       }
     },
-    [chatApi, refreshSessions, refreshWorkspaces, sending, session.activeId, effort],
+    [chatApi, refreshSessions, refreshWorkspaces, sending, session.activeId, effectiveEffort],
   );
 
   /**
@@ -922,7 +944,6 @@ export function App() {
     [pendingPage, selectSession, openTab],
   );
 
-  const activeSummary = session.sessions.find((row) => row.sessionId === session.activeId);
   const title = activeSummary ? toSessionView(activeSummary).title : session.activeId ? "会话" : "新会话";
   const sessionViews = useMemo(() => toSessionViews(session.sessions), [session.sessions]);
   const workspaceRoot = health.health?.workspace ?? settings.settings?.workspaceRoot ?? "";
@@ -1119,9 +1140,9 @@ export function App() {
               <button type="button" className="composer-model-chip" onClick={() => setModelSheetOpen(true)}>
                 <span className="model-chip-dot" />
                 <span className="composer-model-name">
-                  {health.health?.llm?.configured ? health.health.llm.model || "默认模型" : "未配置模型"}
+                  {health.health?.llm?.configured ? effectiveModel || "默认模型" : "未配置模型"}
                 </span>
-                {effort ? <span className="composer-model-effort">{effortLabel(effort)}</span> : null}
+                {effectiveEffort ? <span className="composer-model-effort">{effortLabel(effectiveEffort)}</span> : null}
               </button>
             }
             onSend={(text) => send(text, undefined, activeWorkspace === "default" ? undefined : activeWorkspace)}
@@ -1210,22 +1231,37 @@ export function App() {
       {modelSheetOpen ? (
         <ModelSheet
           providers={settings.draft?.providers ?? []}
-          {...(settings.draft?.activeProviderId ? { activeProviderId: settings.draft.activeProviderId } : {})}
-          model={settings.draft?.model ?? ""}
-          effort={effort}
+          {...(effectiveProviderId ? { activeProviderId: effectiveProviderId } : {})}
+          model={effectiveModel}
+          effort={effectiveEffort}
           busy={settings.saving}
           onSelectModel={(providerId, modelId) => {
             // 换模型后旧档位可能不再被支持（例如从"支持最高"换到只支持低/中）：
             // 就地回落成"默认"，而不是把一个无效值继续发给上游。
             const provider = (settings.draft?.providers ?? []).find((p) => p.id === providerId);
             const nextModel = provider?.models.find((m) => m.id === modelId);
-            setEffort((prev) => normalizeEffort(prev, nextModel));
-            settings.selectModel(providerId, modelId);
-            // 立刻落盘：用户在这里做的就是"从现在起用它"，不该等保存按钮。
-            void settings.saveNow({ activeProviderId: providerId, model: modelId });
+            const nextEffort = normalizeEffort(effectiveEffort, nextModel);
+            setEffort(nextEffort);
+            const activeId = session.activeId;
+            if (activeId) {
+              // 有会话 = 只改这一个会话，全局设置不动（跨会话隔离的关键）。
+              void sessionsApi
+                .setModel(activeId, { providerId, model: modelId, effort: nextEffort || null })
+                .then(() => refreshSessions());
+            } else {
+              // 还没建会话：写全局，当作"下一个会话的默认"。
+              settings.selectModel(providerId, modelId);
+              void settings.saveNow({ activeProviderId: providerId, model: modelId });
+            }
             // 但**不关闭弹窗**：换完模型往往还要调档位，一点就收会逼着再点开一次。
           }}
-          onEffortChange={(next) => setEffort(next)}
+          onEffortChange={(next) => {
+            setEffort(next);
+            const activeId = session.activeId;
+            if (activeId) {
+              void sessionsApi.setModel(activeId, { effort: next || null }).then(() => refreshSessions());
+            }
+          }}
           onManage={() => {
             setModelSheetOpen(false);
             openTab("model");

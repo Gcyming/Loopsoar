@@ -7,6 +7,15 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import {
+  builtinCurl,
+  builtinDate,
+  builtinDu,
+  builtinFind,
+  builtinNode,
+  builtinNpm,
+  builtinWget,
+} from "./netBuiltins.js";
 import type { ExecResult } from "./exec.js";
 
 export interface BuiltinContext {
@@ -25,6 +34,13 @@ export interface BuiltinContext {
   setCwd: (next: string) => void;
   /** 由 session 注入：请求退出。 */
   exit: (code: number) => void;
+  /**
+   * 执行一段 shell 文本（走同一条解释器）。
+   *
+   * 用途：`bash`/`sh` 内建——`curl ... | bash` 是安装脚本的标准形态，
+   * 不给它就等于"这个 shell 装不了任何东西"。
+   */
+  runScript?: (text: string) => string | Promise<string>;
 }
 
 export interface BuiltinResult extends ExecResult {
@@ -477,11 +493,29 @@ function builtinHistory(ctx: BuiltinContext): BuiltinResult {
   return ok(ctx.history.map((line, index) => String(index + 1).padStart(4) + "  " + line).join("\n") + "\n");
 }
 
+/**
+ * bash/sh：把脚本交给同一条解释器执行。
+ *
+ * 为什么必须有：`curl -fsSL https://… | bash` 是所有安装脚本的默认形态。
+ * 没有它，用户在这个 shell 里连"装个东西"都做不到——正是"啥也做不了"的观感来源。
+ * 参数里的 -c / -s 等在此无意义（没有独立的 bash 进程），直接忽略。
+ */
+async function builtinShell(ctx: BuiltinContext, args: string[]): Promise<BuiltinResult> {
+  const script = args.filter((arg) => !arg.startsWith("-")).join(" ").trim();
+  const text = script.length > 0 ? script : ctx.stdin;
+  if (!text.trim()) return fail("bash: 没有脚本内容（从参数或管道提供）", 2);
+  if (!ctx.runScript) return fail("bash: 当前会话不支持嵌套脚本执行", 3);
+  // 脚本执行是异步的（可能要跑多行、含管道），必须 await 后再取输出。
+  return ok(await ctx.runScript(text));
+}
+
 function builtinHelp(): BuiltinResult {
   const groups: [string, string][] = [
-    ["文件", "ls cat head tail wc grep cp mv rm mkdir touch"],
+    ["文件", "ls cat head tail wc grep cp mv rm mkdir touch find du"],
     ["目录/环境", "cd pwd env export unset which"],
     ["输出", "echo printf"],
+    ["网络", "curl wget"],
+    ["运行时", "node npm npx"],
     ["会话", "history clear help exit"],
     ["其它", "true false test"],
   ];
@@ -531,7 +565,11 @@ function builtinTest(args: string[]): BuiltinResult {
 export interface Builtin {
   /** 一个词的名字（管道/条件判断也按它决定要不要同进程执行）。 */
   name: string;
-  run: (ctx: BuiltinContext, args: string[]) => BuiltinResult;
+  /**
+   * 执行体。允许返回 Promise：curl 要发网络请求，必须异步。
+   * 执行器本来就 await 它（见 exec.ts runBuiltin），所以同步实现不受影响。
+   */
+  run: (ctx: BuiltinContext, args: string[]) => BuiltinResult | Promise<BuiltinResult>;
   /** 帮助里的一行说明。 */
   summary: string;
 }
@@ -559,6 +597,16 @@ export const BUILTINS: readonly Builtin[] = [
       return { code: 0, stdout: "", stderr: "", stateChanged: true };
     } },
   { name: "which", summary: "查命令位置（含内建）", run: (ctx, args) => builtinWhich(ctx, args) },
+  { name: "curl", summary: "HTTP 请求（内建，不依赖系统 curl）", run: (ctx, args) => builtinCurl(ctx, args) },
+  { name: "wget", summary: "下载文件（curl 的薄封装）", run: (ctx, args) => builtinWget(ctx, args) },
+  { name: "node", summary: "运行应用自带的 Node", run: (ctx, args) => builtinNode(ctx, args) },
+  { name: "npm", summary: "包管理（运行时含 npm 时可用）", run: (ctx, args) => builtinNpm(ctx, args) },
+  { name: "npx", summary: "同 npm", run: (ctx, args) => builtinNpm(ctx, args) },
+  { name: "find", summary: "按名字/类型遍历（-name -type -maxdepth）", run: (ctx, args) => builtinFind(ctx, args) },
+  { name: "du", summary: "目录占用（-h）", run: (ctx, args) => builtinDu(ctx, args) },
+  { name: "date", summary: "本机时间（-u 输出 UTC）", run: (ctx, args) => builtinDate(ctx, args) },
+  { name: "bash", summary: "执行脚本（从参数或管道读；install 脚本常用）", run: (ctx, args) => builtinShell(ctx, args) },
+  { name: "sh", summary: "同 bash", run: (ctx, args) => builtinShell(ctx, args) },
   { name: "type", summary: "同 which", run: (ctx, args) => builtinWhich(ctx, args) },
   { name: "history", summary: "命令历史", run: (ctx) => builtinHistory(ctx) },
   { name: "clear", summary: "清屏", run: () => ok("\u001b[2J\u001b[H") },

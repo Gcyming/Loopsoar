@@ -22,6 +22,11 @@ export interface SessionRouteDeps {
   isActive: (sessionId: string) => boolean;
   deleteSession: (sessionId: string) => void;
   renameSession: (sessionId: string, title: string) => void;
+  /** 设置/清除某会话的模型覆盖；null 各字段表示清除（跟随全局）。 */
+  setSessionModel: (
+    sessionId: string,
+    patch: { providerId?: string | null; model?: string | null; effort?: string | null },
+  ) => void;
   listWorkspaces: () => WorkspaceInfo[];
   /** 建目录/登记目录：同步实现也允许（宿主侧就是同步的）。 */
   createWorkspace: (name: string) => WorkspaceInfo | Promise<WorkspaceInfo>;
@@ -82,6 +87,40 @@ export async function handleSessionRoutes(deps: SessionRouteDeps): Promise<boole
     deps.renameSession(sessionId, title);
     deps.broadcast({ type: "session/updated", sessionId });
     sendJson(res, 200, { ok: true, sessionId, title });
+    return true;
+  }
+
+  /**
+   * 会话级模型覆盖。
+   *
+   * 模型是**会话决策**：同一个人在一个会话里做长任务、另一个里问快问题，
+   * 两者该用不同模型。曾经只有全局 llm.model，于是换一个会话的模型会把别的会话一起换掉。
+   */
+  if (pathname === "/api/session/model") {
+    if (method !== "POST") {
+      sendJson(res, 405, { error: "方法不允许" });
+      return true;
+    }
+    const body = await readBody();
+    const sessionId = deps.validSessionId(body.sessionId);
+    if (!sessionId) {
+      sendJson(res, 400, { error: "sessionId 缺失或不合法" });
+      return true;
+    }
+    const asField = (raw: unknown): string | null | undefined => {
+      if (raw === undefined) return undefined;
+      if (raw === null) return null;
+      if (typeof raw !== "string") return undefined;
+      const text = raw.trim();
+      return text.length > 0 ? text.slice(0, 200) : null;
+    };
+    deps.setSessionModel(sessionId, {
+      ...(asField(body.providerId) !== undefined ? { providerId: asField(body.providerId) as string | null } : {}),
+      ...(asField(body.model) !== undefined ? { model: asField(body.model) as string | null } : {}),
+      ...(asField(body.effort) !== undefined ? { effort: asField(body.effort) as string | null } : {}),
+    });
+    deps.broadcast({ type: "session/updated", sessionId });
+    sendJson(res, 200, { ok: true, sessionId });
     return true;
   }
 

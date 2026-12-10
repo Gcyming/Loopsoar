@@ -143,6 +143,8 @@ export interface SessionSummary {
   turn: number;
   status: string;
   lastSeq: number;
+  /** 本会话的模型覆盖（缺省 = 跟随全局设置）；旧宿主缺失。 */
+  modelOverride?: { providerId?: string; model?: string; effort?: string };
   /** v2：宿主给的用户可见标题（旧宿主缺失）。 */
   title?: string;
   /** v2：最后活动时间（ms）。 */
@@ -243,6 +245,13 @@ export interface ProviderConfig {
   name: string;
   baseUrl: string;
   apiFormat: "auto" | "openai" | "anthropic";
+  /**
+   * 手动限流：每分钟最多请求数。0/缺省 = 不限。
+   *
+   * 免费层与共享池的模型常有很小的 RPM（有的只有 3–5），客户端不知道就会连发到被 429 打断。
+   * 填上真实值后宿主本地排队，宁可慢一点也不中途失败。
+   */
+  rpm?: number | null;
   /** 是否已保存 Key（宿主不回传明文）。 */
   hasKey: boolean;
   /**

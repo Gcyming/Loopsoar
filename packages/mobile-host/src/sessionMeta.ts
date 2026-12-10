@@ -15,6 +15,22 @@ export interface SessionMeta {
   workspaceId?: string;
   /** 置顶时间（有值 = 置顶，值用于同组内排序）。置顶是呈现偏好，不进内核事件流。 */
   pinnedAt?: number;
+  /**
+   * 本会话的模型覆盖（providerId + model + 推理档位）。
+   *
+   * 为什么必须存在会话上而不是全局设置里：
+   * 全局只有一份 `llm.model`，于是「A 会话换成便宜模型」会顺手把 B 会话也换掉——
+   * 用户在一个会话里做长任务、另一个会话里问快问题，两者本来该用不同模型。
+   * 模型是**会话级**决策，供应商与 Key 才是设备级配置。
+   *
+   * 缺省（undefined）= 跟随全局设置，这样新会话仍然继承「上次用的模型」。
+   */
+  modelOverride?: {
+    providerId?: string;
+    model?: string;
+    /** 推理档位（空串 = 不思考）。 */
+    effort?: string;
+  };
 }
 
 export class SessionMetaStore {
@@ -44,6 +60,34 @@ export class SessionMetaStore {
     this.data[sessionId] = next;
     this.save();
     return next;
+  }
+
+  /**
+   * 合并会话级模型覆盖；null 表示清除该字段，全清后整个覆盖消失（回到跟随全局）。
+   *
+   * 放在这里而不是 server：这段"三项都可选、null 是清除、全空即删除"的合并规则
+   * 是元数据语义，跟 HTTP 路由无关，也值得单测。
+   */
+  patchModelOverride(
+    sessionId: string,
+    patch: { providerId?: string | null; model?: string | null; effort?: string | null },
+  ): void {
+    const current = this.data[sessionId]?.modelOverride ?? {};
+    const pick = (field: "providerId" | "model" | "effort"): string | undefined => {
+      const next = patch[field];
+      if (next === null) return undefined;
+      if (next !== undefined) return next;
+      return current[field];
+    };
+    const merged = {
+      ...(pick("providerId") ? { providerId: pick("providerId") as string } : {}),
+      ...(pick("model") ? { model: pick("model") as string } : {}),
+      ...(pick("effort") ? { effort: pick("effort") as string } : {}),
+    };
+    this.patch(sessionId, {
+      updatedAt: Date.now(),
+      modelOverride: Object.keys(merged).length > 0 ? merged : undefined,
+    });
   }
 
   /** 软删除：保留 meta 用于「已删除」判断，journal 由调用方清理。 */

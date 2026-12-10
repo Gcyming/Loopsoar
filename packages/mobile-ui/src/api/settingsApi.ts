@@ -129,6 +129,7 @@ function asProviders(value: unknown): ProviderConfig[] {
       baseUrl,
       apiFormat: asFormat(row?.apiFormat),
       hasKey: asBoolean(row?.hasKey) ?? false,
+      rpm: asNullableNumber(row?.rpm),
       models,
     });
   }

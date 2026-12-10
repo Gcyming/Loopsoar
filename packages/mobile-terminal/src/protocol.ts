@@ -48,7 +48,10 @@ const closeSessionSchema = z
   .object({ type: z.literal("terminal.close_session"), sessionId: sessionIdSchema })
   .strict();
 
+const pingSchema = z.object({ type: z.literal("ping"), ts: z.number().optional() });
+
 const clientMessageSchema = z.discriminatedUnion("type", [
+  pingSchema,
   profilesSchema,
   openSchema,
   inputSchema,
@@ -133,6 +136,9 @@ export class TerminalProtocolError extends Error {
 }
 
 const KNOWN_TYPES = new Set<string>([
+  // 心跳：客户端（useHostSocket）统一每 20s 发一条。终端 socket 与内核 socket 共用同一个
+  // 前端实现，若不认它就会把正常心跳当协议错误打到屏幕上（"未知终端消息类型：ping"）。
+  "ping",
   "terminal.profiles",
   "terminal.open",
   "terminal.input",

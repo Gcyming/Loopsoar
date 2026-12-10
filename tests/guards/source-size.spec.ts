@@ -38,14 +38,14 @@ interface CompositionRoot {
  */
 const COMPOSITION_ROOTS: Record<string, CompositionRoot> = {
   "packages/mobile-host/src/server.ts": {
-    ceiling: 1450,
+    ceiling: 1443,
     reason:
       "移动端宿主的 HTTP 路由总表与装配根：鉴权、会话、工作区、聊天、审批、设置、文件、浏览器在同一条请求管线里按顺序判定，拆成多个 handler 会让「哪条路由先于哪条判定」变成隐式的。已把浏览器三条路由（browseRoutes.ts）、WebSocket 握手与订阅协议（kernelSocket.ts）外移。",
     target:
-      "下一步把「会话/工作区」六条与「设置/工具/技能/记忆」六条分别抽成 sessionRoutes.ts 与 settingsRoutes.ts，压到 1400 以内后删除本条白名单。",
+      "下一步把「会话/工作区」六条与「设置/工具/技能/记忆」六条分别抽成 sessionRoutes.ts 与 settingsRoutes.ts，压到 1400 以内后删除本条白名单。运行中插话（steerRoutes）已外移，入口调用行留在路由表内。",
   },
   "packages/shell/src/main/index.ts": {
-    ceiling: 1353,
+    ceiling: 1344,
     reason:
       "Electron 主进程组合根：协议注册、核心服务装配、浏览器栈、IPC 域、窗口生命周期必须按顺序发生，拆开会让启动顺序隐式化。已把任务分支状态机（taskForks.ts）、崩溃取证（crashLog.ts）、退出守卫（quitGuard.ts）、指针几何（pointerScreenArea）、Chromium 启动开关（chromiumSwitches.ts）、进程树守护接线（jobGuardRuntime.ts）移出。",
     target:
@@ -65,14 +65,14 @@ const COMPOSITION_ROOTS: Record<string, CompositionRoot> = {
       "下一步把导航失败历史入栈/新标签归属辅助也抽到 browserNavigationSupport.ts（约 -30 行），再下调天花板。",
   },
   "packages/ui/src/Settings.tsx": {
-    ceiling: 1393,
+    ceiling: 1382,
     reason:
       "设置页组合根：供应商/模型/密钥编辑、通用偏好、记忆、扩展、技能、MCP、Loop 工作台与关于页共享同一套表单与保存状态；子分区已拆到独立 Section 文件。",
     target:
       "下一步把「供应商编辑弹窗 + 模型表/请求头/能力三态」抽成 ProviderSettingsSection（约 -250 行），再下调天花板。",
   },
   "packages/ui/src/App.tsx": {
-    ceiling: 1445,
+    ceiling: 1398,
     reason:
       "UI 组合根：一个交互式单组件，已把 20+ 个子面板拆到独立文件；剩余部分是同一份会话状态上的分布布局，跨文件会引入大量透传。",
     target: "下一步把 body JSX 抽成 AppBody 并显式声明 props（约 -400 行），届时本条目应下调到 ~1070。",

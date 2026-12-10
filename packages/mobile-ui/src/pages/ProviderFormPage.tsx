@@ -285,6 +285,25 @@ export function ProviderFormPage({ settings, modelsApi, headersApi, provider, on
         </div>
 
         <label className="settings-field">
+          <span className="settings-label">限流 RPM（每分钟请求数，留空不限）</span>
+          <input
+            className="settings-input"
+            inputMode="numeric"
+            value={form.rpm ?? ""}
+            placeholder="留空 = 不限"
+            onChange={(event) => {
+              const digits = event.target.value.replace(/[^0-9]/g, "");
+              patch({ rpm: digits ? Number(digits) : null });
+            }}
+          />
+          <span className="settings-hint">
+            免费层与共享池的模型常有很小的 RPM（有的只有 3–5）。填上真实值后，宿主会在本地排队
+            等额度，而不是连发到被 429 打断——宁可慢一点，也不让任务中途失败。
+            设成 0 或留空表示不限。
+          </span>
+        </label>
+
+        <label className="settings-field">
           <span className="settings-label">自定义请求头</span>
           <textarea
             className="settings-input provider-headers"

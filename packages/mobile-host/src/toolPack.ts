@@ -1,0 +1,57 @@
+/**
+ * 工具装配：把"注册哪些工具"从组合根挪出来。
+ *
+ * 为什么单独成文件：server.ts 是组合根，有体量天花板（tests/guards/source-size）。
+ * 而"注册哪些工具、按什么顺序、谁依赖谁"本身就是一段可读的策略，
+ * 塞在 1400 行的启动流程里既难看也难改。
+ */
+import type { ToolRegistry } from "loopsoar-core/tools/registry";
+import type { LlmClient } from "loopsoar-core/llm";
+import type { ToolDefinition } from "loopsoar-core/tools/registry";
+import { BackgroundJobs, registerBackgroundTools } from "./backgroundTools.js";
+import { createDelegateTool } from "./delegateTool.js";
+import { CheckpointStore, registerCheckpointTools } from "./checkpointTools.js";
+import { createOpsBashTool } from "loopsoar-mobile-terminal";
+import { createOpsRunCodeTool } from "loopsoar-mobile-terminal";
+import type { ExecEngine } from "loopsoar-mobile-terminal";
+import { registerMobileTools, type ToolPackDeps } from "./tools.js";
+
+export interface ToolPackOptions extends Omit<ToolPackDeps, "registry"> {
+  registry: ToolRegistry;
+  execEngine: ExecEngine;
+  backgroundJobs: BackgroundJobs;
+  /** 取某会话的客户端（会话级模型覆盖已由调用方解析）。 */
+  getLlm: (sessionId?: string) => LlmClient | undefined;
+  /** 宿主注入的额外工具（测试/扩展用）。 */
+  extraTools?: readonly ToolDefinition[];
+  /** 检查点存储（缺省不注册 checkpoint_* 工具）。 */
+  checkpoints?: CheckpointStore;
+}
+
+/**
+ * 注册全部工具。顺序有意义：
+ *   1. 平台/终端工具先注册（file_* 等基础能力依赖它们的产物）；
+ *   2. 再注册工具包（memory/skill/web/todo/ask）；
+ *   3. 最后是"元工具"（子代理、后台任务）——它们会读到已注册的工具面来裁剪自己。
+ */
+export function registerAllTools(opts: ToolPackOptions): BackgroundJobs {
+  const { registry, execEngine, backgroundJobs, getLlm } = opts;
+  registry.register(createOpsBashTool({ engine: execEngine }));
+  registry.register(createOpsRunCodeTool({ engine: execEngine }));
+  registerMobileTools({
+    registry,
+    workspaceRoot: opts.workspaceRoot,
+    memory: opts.memory,
+    skills: opts.skills,
+    todos: opts.todos,
+    ask: opts.ask,
+    searchEngine: opts.searchEngine,
+    platform: opts.platform,
+  });
+  // 元工具：子代理按"已注册的工具面"裁剪自己的可用集，所以必须最后注册。
+  if (opts.checkpoints) registerCheckpointTools(registry, { store: opts.checkpoints });
+  registry.register(createDelegateTool({ registry, getLlm }));
+  registerBackgroundTools(registry, { engine: () => execEngine, jobs: backgroundJobs });
+  for (const tool of opts.extraTools ?? []) registry.register(tool, { force: true });
+  return backgroundJobs;
+}

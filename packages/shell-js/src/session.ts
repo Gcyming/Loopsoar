@@ -103,6 +103,20 @@ export class ShellSession {
   }
 
   /**
+   * 执行一段脚本并把输出收集成字符串（bash/sh 内建用）。
+   *
+   * 为什么需要它：`curl -fsSL … | bash` 是所有安装脚本的默认形态。
+   * 没有这条路，用户在这个 shell 里连"装个东西"都做不到。
+   */
+  async runScriptText(text: string): Promise<string> {
+    let captured = "";
+    await this.runSource(text, (chunk: string) => {
+      captured += chunk;
+    });
+    return captured;
+  }
+
+  /**
    * 喂一行输入。
    *
    * 关键语义：语法错误（引号没闭合）不能抛给调用方——用户正在敲，还没写完。
@@ -227,6 +241,8 @@ export class ShellSession {
       },
       // 命令替换由 prepass 在解析前处理；这里留一个安全兜底（同步返回空串）
       runSubshell: () => "",
+      // bash/sh 内建要能真的跑脚本（curl … | bash 是安装脚本的标准形态）。
+      runScript: (text: string) => this.runScriptText(text),
       out: sink,
       err: sink,
     };

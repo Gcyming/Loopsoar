@@ -12,6 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { createRateLimiter } from "./rateLimit.js";
 import { createAnthropicClient, createOpenAiClient, inferApiFormat, type LlmClient } from "loopsoar-core/llm";
 import { DEFAULT_PERMISSIONS, mergePermissions, type Permissions } from "loopsoar-core/permissions";
 import {
@@ -88,6 +89,14 @@ export interface ProviderConfig {
   /** 该供应商自己的 Key（与全局 apiKey 分离，切供应商不用重填）。 */
   apiKey: string;
   models: ProviderModel[];
+  /**
+   * 手动限流（每分钟请求数）。0/缺省 = 不限。
+   *
+   * 为什么需要手动设：免费层与共享池的模型经常只给一个很小的 RPM（有的只有 3–5），
+   * 而客户端并不知道——任务连续发几轮就被 429 打断。用户在设置里填上真实值后，
+   * 宿主会在本地排队，宁可慢一点也不中途报错。
+   */
+  rpm?: number | null;
 }
 
 /** 模型能力覆盖：留空表示按名字自动推断。 */
@@ -132,10 +141,14 @@ export function normalizeProviders(raw: unknown): ProviderConfig[] {
         });
       }
     }
+    // rpm：正整数才算；0 / 缺省 / 非法都归成"不限"（undefined）。
+    const rpmRaw = typeof row.rpm === "number" ? row.rpm : Number(row.rpm);
+    const rpm = Number.isFinite(rpmRaw) && rpmRaw > 0 ? Math.min(6000, Math.floor(rpmRaw)) : undefined;
     out.push({
       id: typeof row.id === "string" && row.id ? row.id : newProviderId(),
       name,
       baseUrl,
+      ...(rpm !== undefined ? { rpm } : {}),
       apiFormat: normalizeFormat(row.apiFormat as ApiFormat | undefined),
       apiKey: typeof row.apiKey === "string" ? row.apiKey : "",
       models,
@@ -475,6 +488,7 @@ export class SettingsStore {
       baseUrl: p.baseUrl,
       apiFormat: p.apiFormat,
       hasKey: p.apiKey.length > 0,
+      ...(p.rpm !== undefined ? { rpm: p.rpm } : {}),
       models: p.models,
     }));
     return {
@@ -542,11 +556,33 @@ export class SettingsStore {
    * `sessionId` 用来渲染 `{{sessionId}}` 这类模板头——同一台设备上两个会话
    * 不能共用同一个 session 头，否则上游会把它们当成同一个连接而互相顶掉。
    */
-  buildClient(sessionId?: string): LlmClient | undefined {
+  buildClient(sessionId?: string, override?: { providerId?: string; model?: string }): LlmClient | undefined {
     const current = this.read();
+    /**
+     * 会话级模型覆盖优先于全局设置。
+     *
+     * 顺序：会话指定的 provider/model → 全局 activeProviderId/model。
+     * 只覆盖"用哪个模型"，Key 与 baseUrl 仍然来自供应商配置（那是设备级凭据）。
+     */
+    const model = override?.model || current.llm.model;
+    const activeProviderId = override?.providerId || current.llm.activeProviderId;
     // 优先走"当前供应商"：它的 baseUrl / Key / 协议是权威，
     // llm.baseUrl 只在没有供应商时（老配置）兜底。
-    const provider = (current.llm.providers ?? []).find((p) => p.id === current.llm.activeProviderId);
+    const provider = (current.llm.providers ?? []).find((p) => p.id === activeProviderId);
+    /**
+     * 本地限流：供应商配了 rpm 就把请求排队，而不是撞 429。
+     * 每次都按当前设置现建（用户在设置里改完立刻生效，不需要重启/重连）。
+     */
+    const wrap = (client: LlmClient, rpm: number | null | undefined): LlmClient => {
+      const limiter = createRateLimiter(rpm);
+      if (limiter.limit() === 0) return client;
+      return {
+        invoke: (req) => (async function* () {
+          await limiter.acquire(req.signal);
+          yield* client.invoke(req);
+        })(),
+      } as LlmClient;
+    };
     if (provider) {
       const headers = this.headersFor(provider.name, provider.baseUrl, sessionId);
       const format = provider.apiFormat === "auto" ? inferApiFormat(provider.baseUrl) : provider.apiFormat;
@@ -556,25 +592,31 @@ export class SettingsStore {
       const key = provider.apiKey || current.apiKey;
       if (format === "anthropic") {
         const baseUrl = /\/v1$/.test(root) ? root : root + "/v1";
-        return createAnthropicClient({
-          baseUrl,
-          apiKey: key,
-          model: current.llm.model,
+        return wrap(
+          createAnthropicClient({
+            baseUrl,
+            apiKey: key,
+            model,
+            maxRetries: resolveRetryLimit(current.retryLimit),
+            headers,
+          }),
+          provider.rpm,
+        );
+      }
+      return wrap(
+        createOpenAiClient({
+          baseUrl: root,
+          ...(key ? { apiKey: key } : {}),
+          model,
           maxRetries: resolveRetryLimit(current.retryLimit),
           headers,
-        });
-      }
-      return createOpenAiClient({
-        baseUrl: root,
-        ...(key ? { apiKey: key } : {}),
-        model: current.llm.model,
-        maxRetries: resolveRetryLimit(current.retryLimit),
-        headers,
-        // 手机网络与桌面不同：切基站/进电梯/5G 回落都会让流停顿几十秒，
-        // 120s 的空闲判死太紧（正常长思考被误杀就是"思考到一半突然不输出"）。
-        // 首包仍保持较短：那是"连不上"，早点告诉用户比干等有用。
-        ...MOBILE_LLM_TIMEOUTS,
-      });
+          // 手机网络与桌面不同：切基站/进电梯/5G 回落都会让流停顿几十秒，
+          // 120s 的空闲判死太紧（正常长思考被误杀就是"思考到一半突然不输出"）。
+          // 首包仍保持较短：那是"连不上"，早点告诉用户比干等有用。
+          ...MOBILE_LLM_TIMEOUTS,
+        }),
+        provider.rpm,
+      );
     }
     if (!current.llm.baseUrl || !current.llm.model) return undefined;
     const format =
@@ -584,22 +626,28 @@ export class SettingsStore {
     if (format === "anthropic") {
       const root = current.llm.baseUrl.replace(/\/+$/, "");
       const baseUrl = /\/v1$/.test(root) ? root : root + "/v1";
-      return createAnthropicClient({
-        baseUrl,
-        apiKey: current.apiKey,
-        model: current.llm.model,
+      return wrap(
+        createAnthropicClient({
+          baseUrl,
+          apiKey: current.apiKey,
+          model,
+          maxRetries: resolveRetryLimit(current.retryLimit),
+          headers,
+        }),
+        null,
+      );
+    }
+    return wrap(
+      createOpenAiClient({
+        baseUrl: current.llm.baseUrl.replace(/\/+$/, ""),
+        ...(current.apiKey ? { apiKey: current.apiKey } : {}),
+        model,
         maxRetries: resolveRetryLimit(current.retryLimit),
         headers,
-      });
-    }
-    return createOpenAiClient({
-      baseUrl: current.llm.baseUrl.replace(/\/+$/, ""),
-      ...(current.apiKey ? { apiKey: current.apiKey } : {}),
-      model: current.llm.model,
-      maxRetries: resolveRetryLimit(current.retryLimit),
-      headers,
-      ...MOBILE_LLM_TIMEOUTS,
-    });
+        ...MOBILE_LLM_TIMEOUTS,
+      }),
+      null,
+    );
   }
 
   /** 供 health 摘要：只给 mode/model/baseUrl。 */

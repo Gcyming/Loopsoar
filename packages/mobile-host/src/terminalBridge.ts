@@ -170,6 +170,12 @@ export function attachTerminalSocket(
     }
     try {
       switch (message.type) {
+        // 心跳：前端与内核 socket 共用同一套客户端，每 20s 发一次。
+        // 终端不需要它保活（PTY 自己有心跳），忽略即可——但**必须认识这个类型**，
+        // 否则会被当成协议错误打到用户屏上（"未知终端消息类型：ping"）。
+        case "ping": {
+          break;
+        }
         case "terminal.profiles": {
           const profiles = opts.profiles ? await opts.profiles.detectAll() : [];
           send({ type: "terminal.profiles", ...(message.requestId ? { requestId: message.requestId } : {}), profiles });

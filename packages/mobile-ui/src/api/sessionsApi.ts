@@ -12,6 +12,15 @@ export interface SessionsApi {
   list(): Promise<SessionSummary[]>;
   remove(sessionId: string): Promise<boolean>;
   rename(sessionId: string, title: string): Promise<boolean>;
+  /**
+   * 设置本会话的模型覆盖（null = 清除该字段，回到跟随全局）。
+   *
+   * 为什么模型要挂在会话上：全局只有一份 llm.model，换一个会话的模型会把别的会话一起换掉。
+   */
+  setModel(
+    sessionId: string,
+    patch: { providerId?: string | null; model?: string | null; effort?: string | null },
+  ): Promise<boolean>;
 }
 
 function asSummary(value: unknown): SessionSummary | null {
@@ -35,6 +44,17 @@ function asSummary(value: unknown): SessionSummary | null {
   if (workspaceId && workspaceId.length > 0) summary.workspaceId = workspaceId;
   const pinnedAt = asNumber(row.pinnedAt);
   if (pinnedAt !== undefined) summary.pinnedAt = pinnedAt;
+  const rawOverride = asRecord(row.modelOverride);
+  if (rawOverride) {
+    const override: { providerId?: string; model?: string; effort?: string } = {};
+    const providerId = asString(rawOverride.providerId);
+    const model = asString(rawOverride.model);
+    const effort = asString(rawOverride.effort);
+    if (providerId) override.providerId = providerId;
+    if (model) override.model = model;
+    if (effort) override.effort = effort;
+    if (Object.keys(override).length > 0) summary.modelOverride = override;
+  }
   return summary;
 }
 
@@ -59,6 +79,11 @@ export function createSessionsApi(http: HostHttp): SessionsApi {
 
     rename: async (sessionId, title) => {
       const data = await http.postJson<unknown>("/api/session/rename", { sessionId, title });
+      return asBoolean(asRecord(data)?.ok) ?? false;
+    },
+
+    setModel: async (sessionId, patch) => {
+      const data = await http.postJson<unknown>("/api/session/model", { sessionId, ...patch });
       return asBoolean(asRecord(data)?.ok) ?? false;
     },
   };
