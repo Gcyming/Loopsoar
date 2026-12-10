@@ -203,7 +203,7 @@ export function SchedulesPage(props: SchedulesPageProps) {
   return (
     <div className="schedules-page">
       <div className="settings-muted">
-        到点后宿主会在**新会话**里跑一轮，不打扰当前对话。手机息屏也在跑；错过窗口会在 2 小时内补跑一次。
+        到点后宿主会新开会话跑一轮，不打扰当前对话。手机息屏也在跑；错过窗口会在 2 小时内补跑一次。
       </div>
       <button type="button" className="btn btn-primary schedules-add" onClick={() => setDraft(emptyDraft())}>
         <Icon name="plus" /> 新建任务
