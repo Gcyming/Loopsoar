@@ -26,7 +26,12 @@ interface PageState {
 }
 
 /** 每个会话一份浏览历史：共用一份会让两个对话互相踩页面。 */
-type SessionState = { current: PageState | null; back: PageState[] };
+type SessionState = {
+  current: PageState | null;
+  back: PageState[];
+  /** 前进栈：back 弹出来的页面；新导航时清空（与浏览器语义一致）。 */
+  forward: PageState[];
+};
 
 const MAX_LINKS = 60;
 
@@ -67,12 +72,26 @@ export interface BrowserToolsOptions {
 }
 
 export function createBrowserTools(opts: BrowserToolsOptions): ToolDefinition[] {
+  /**
+   * 每会话一份浏览状态。必须封顶：会话会一直建，Map 不封顶就是慢性内存泄漏
+   * （缓存一页正文 + 链接表，几十个会话就是几 MB）。
+   * 超过上限时丢最早用过的那份——丢了只是"回到起点"，不会出错。
+   */
+  const MAX_SESSIONS = 16;
   const sessions = new Map<string, SessionState>();
   const stateOf = (sessionId: string): SessionState => {
-    let state = sessions.get(sessionId);
-    if (!state) {
-      state = { current: null, back: [] };
-      sessions.set(sessionId, state);
+    const existing = sessions.get(sessionId);
+    if (existing) {
+      // 重新插入让它在 Map 里"变新"，实现 LRU 淘汰
+      sessions.delete(sessionId);
+      sessions.set(sessionId, existing);
+      return existing;
+    }
+    const state: SessionState = { current: null, back: [], forward: [] };
+    sessions.set(sessionId, state);
+    if (sessions.size > MAX_SESSIONS) {
+      const oldest = sessions.keys().next().value;
+      if (oldest !== undefined) sessions.delete(oldest);
     }
     return state;
   };
@@ -112,6 +131,7 @@ export function createBrowserTools(opts: BrowserToolsOptions): ToolDefinition[] 
       const state = stateOf(ctx.sessionId ?? ctx.agentId);
       if (state.current) state.back.push(state.current);
       if (state.back.length > 20) state.back.shift();
+      state.forward = [];
       state.current = loaded.page;
       return { ok: true, content: renderPage(loaded.page, 6000) };
     },
@@ -143,6 +163,7 @@ export function createBrowserTools(opts: BrowserToolsOptions): ToolDefinition[] 
       if (!loaded.ok) return { ok: false, content: "[打开失败] " + loaded.error, error: "navigate_failed" };
       if (state.current) state.back.push(state.current);
       if (state.back.length > 20) state.back.shift();
+      state.forward = [];
       state.current = loaded.page;
       return { ok: true, content: renderPage(loaded.page, 6000) };
     },
@@ -169,8 +190,70 @@ export function createBrowserTools(opts: BrowserToolsOptions): ToolDefinition[] 
       const state = stateOf(ctx.sessionId ?? ctx.agentId);
       const previous = state.back.pop();
       if (!previous) return { ok: false, content: "没有上一页了。", error: "no_history" };
+      if (state.current) state.forward.push(state.current);
       state.current = previous;
       return { ok: true, content: renderPage(previous, 6000) };
+    },
+  };
+
+  const forwardTool: ToolDefinition = {
+    name: "browser_forward",
+    description: "前进到下一页（用 browser_back 回退之后可用）。",
+    permissions: { read: true },
+    schema: z.object({}).strict(),
+    async execute(ctx: ToolContext): Promise<ToolResult> {
+      const state = stateOf(ctx.sessionId ?? ctx.agentId);
+      const next = state.forward.pop();
+      if (!next) return { ok: false, content: "没有可前进的页面（新导航会清空前进栈）。", error: "no_forward" };
+      if (state.current) state.back.push(state.current);
+      state.current = next;
+      return { ok: true, content: renderPage(next, 6000) };
+    },
+  };
+
+  const reloadTool: ToolDefinition = {
+    name: "browser_reload",
+    description: "重新抓取当前页（内容可能已更新）。",
+    permissions: { network: true },
+    schema: z.object({}).strict(),
+    async execute(ctx: ToolContext): Promise<ToolResult> {
+      const state = stateOf(ctx.sessionId ?? ctx.agentId);
+      if (!state.current) return { ok: false, content: "还没有打开任何页面，先用 browser_navigate。", error: "no_page" };
+      const loaded = await load(state.current.url);
+      if (!loaded.ok) return { ok: false, content: "[刷新失败] " + loaded.error, error: "navigate_failed" };
+      state.current = loaded.page;
+      return { ok: true, content: renderPage(loaded.page, 6000) };
+    },
+  };
+
+  const scrollTool: ToolDefinition = {
+    name: "browser_scroll",
+    description:
+      "在文本浏览器里滚动：按字符偏移读后面的正文（没有像素视口，滚动即翻页）。" +
+      "返回新的一段正文与剩余量。",
+    permissions: { read: true },
+    schema: z
+      .object({ pages: z.number().int().min(1).max(20).optional(), chars: z.number().int().min(200).max(8000).optional() })
+      .strict(),
+    async execute(ctx: ToolContext): Promise<ToolResult> {
+      const parsed = z
+        .object({ pages: z.number().int().min(1).max(20).optional(), chars: z.number().int().min(200).max(8000).optional() })
+        .safeParse(ctx.params);
+      if (!parsed.success) return { ok: false, content: "参数错误", error: "invalid_params" };
+      const state = stateOf(ctx.sessionId ?? ctx.agentId);
+      if (!state.current) return { ok: false, content: "还没有打开任何页面，先用 browser_navigate。", error: "no_page" };
+      const step = (parsed.data.chars ?? 2000) * (parsed.data.pages ?? 1);
+      const text = state.current.text;
+      const offset = Math.min(text.length, step);
+      const slice = text.slice(offset, offset + (parsed.data.chars ?? 2000));
+      const rest = text.length - offset - slice.length;
+      return {
+        ok: true,
+        content:
+          "【" + (state.current.title || state.current.url) + "】" + offset + "–" + (offset + slice.length) + " / " + text.length + "\n" +
+          slice +
+          (rest > 0 ? "\n…（还有 " + rest + " 字符）" : "\n（已到末尾）"),
+      };
     },
   };
 
@@ -197,5 +280,5 @@ export function createBrowserTools(opts: BrowserToolsOptions): ToolDefinition[] 
     },
   };
 
-  return [openTool, clickTool, snapshotTool, backTool, readTool];
+  return [openTool, clickTool, snapshotTool, backTool, forwardTool, reloadTool, scrollTool, readTool];
 }

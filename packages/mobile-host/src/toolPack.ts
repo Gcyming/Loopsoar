@@ -10,10 +10,13 @@ import type { BrowseProxyOptions } from "./browseProxy.js";
 import type { LlmClient } from "loopsoar-core/llm";
 import type { ToolDefinition } from "loopsoar-core/tools/registry";
 import { BackgroundJobs, registerBackgroundTools } from "./backgroundTools.js";
-import { createDelegateTool } from "./delegateTool.js";
 import { CheckpointStore, registerCheckpointTools } from "./checkpointTools.js";
 import { createDocTools } from "./docTools.js";
 import { createBrowserTools } from "./browserTools.js";
+import { SubagentRuns, createSubagentTools } from "./subagentTools.js";
+import { createTraceTools } from "./traceTools.js";
+import { createSkillTools } from "./skillTools.js";
+import { createPraxisAndOfficeTools } from "./praxisTools.js";
 import { createOpsBashTool } from "loopsoar-mobile-terminal";
 import { createOpsRunCodeTool } from "loopsoar-mobile-terminal";
 import type { ExecEngine } from "loopsoar-mobile-terminal";
@@ -31,6 +34,12 @@ export interface ToolPackOptions extends Omit<ToolPackDeps, "registry"> {
   checkpoints?: CheckpointStore;
   /** 文本浏览器的抓取依赖（缺省不注册 browser_* 工具）。 */
   browse?: BrowseProxyOptions;
+  /** 子代理运行记录（缺省自建一份）。 */
+  runs?: SubagentRuns;
+  /** 某会话的 journal 路径（缺省不注册 trace_* 工具）。 */
+  journalOf?: (sessionId: string) => string | undefined;
+  /** 技能库目录（缺省不注册 skill_import / skill_candidate）。 */
+  skillsDir?: string;
 }
 
 /**
@@ -57,9 +66,18 @@ export function registerAllTools(opts: ToolPackOptions): BackgroundJobs {
   for (const tool of createDocTools()) registry.register(tool);
   // 文本浏览器：手机上碰不到 WebView 的 DOM，所以做成"抓页面 + 按编号跟链接"。
   if (opts.browse) for (const tool of createBrowserTools({ browse: opts.browse })) registry.register(tool);
+  // 规则验证与格式转换（praxis_check / office_convert）：都落文件，需要工作区根。
+  for (const tool of createPraxisAndOfficeTools({ workspaceRoot: opts.workspaceRoot })) registry.register(tool);
+  // 技能导入与沉淀（skill_import / skill_candidate）。
+  if (opts.skillsDir) {
+    for (const tool of createSkillTools({ skillsDir: opts.skillsDir, workspaceRoot: opts.workspaceRoot })) registry.register(tool);
+  }
+  // 轨迹统计（trace_summary / trace_read）：直接读 journal，不另建采集器。
+  if (opts.journalOf) for (const tool of createTraceTools({ journalOf: opts.journalOf })) registry.register(tool);
   // 元工具：子代理按"已注册的工具面"裁剪自己的可用集，所以必须最后注册。
   if (opts.checkpoints) registerCheckpointTools(registry, { store: opts.checkpoints });
-  registry.register(createDelegateTool({ registry, getLlm }));
+  const runs = opts.runs ?? new SubagentRuns();
+  for (const tool of createSubagentTools({ registry, getLlm, runs })) registry.register(tool);
   registerBackgroundTools(registry, { engine: () => execEngine, jobs: backgroundJobs });
   for (const tool of opts.extraTools ?? []) registry.register(tool, { force: true });
   return backgroundJobs;

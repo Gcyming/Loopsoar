@@ -325,7 +325,6 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
 
   const runLog = new RunLogStore(dataDir);
 
-  // 启动重放与恢复（见 bootReplay.ts）。
   const boot = replayJournals({
     runLog,
     now,
@@ -401,6 +400,8 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     searchEngine: () => settings.read().searchEngine,
     platform,
     checkpoints: new CheckpointStore(dataDir, (sessionId?: string) => rootOf(sessionId)),
+    skillsDir: path.join(dataDir, "skills"),
+    journalOf: (sessionId: string) => runLog.fileOf(sessionId),
     ...(opts.tools ? { extraTools: opts.tools } : {}),
   });
 
@@ -411,9 +412,9 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   const terminalHost = createTerminalHost({
     rootDir: workspaceRoot,
     shellRegistry,
+    useSystemTerminal,
     readHistory: () => readHistoryFile(dataDir, "shell-history.json"),
     writeHistory: (lines) => writeHistoryFile(dataDir, "shell-history.json", lines),
-    useSystemTerminal,
   });
   const { shellTerminal: shellTerminalManager, terminal: terminalManager } = terminalHost;
   const terminalBackend = asTerminalBackend(shellTerminalManager ?? terminalManager);
@@ -490,7 +491,6 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   }
 
   /** 规则文件（AGENTS.md）：每轮现读，改文件立即生效。 */
-  // 规则按「工作根」缓存（每个项目有自己的 AGENTS.md，切项目必须重读）。
   const rulesCache = new Map<string, { at: number; rules: RuleSet }>();
   function currentRules(root: string = workspaceRoot): RuleSet {
     const stamp = Date.now();

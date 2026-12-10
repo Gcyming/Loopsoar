@@ -132,7 +132,7 @@ export function registerCheckpointTools(
 
   registry.register({
     name: "checkpoint_list",
-    description: "列出本会话的检查点。",
+    description: "列出本会话保存过的文件检查点（id、标签、涉及文件数、保存时间），用于决定恢复到哪一个。",
     permissions: { read: true },
     schema: z.object({}).strict(),
     async execute(ctx: ToolContext): Promise<ToolResult> {

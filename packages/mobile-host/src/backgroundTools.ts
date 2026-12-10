@@ -139,7 +139,7 @@ export function registerBackgroundTools(registry: { register: (tool: ToolDefinit
 
   registry.register({
     name: "terminal_kill",
-    description: "终止一个后台任务。",
+    description: "终止一个正在运行的后台任务（terminal_background 启动的），杀进程树并标记为 killed。",
     permissions: { terminal: true },
     schema: z.object({ jobId: z.string().min(1).max(64) }).strict(),
     async execute(ctx: ToolContext): Promise<ToolResult> {
