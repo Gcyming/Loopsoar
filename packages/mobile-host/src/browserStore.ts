@@ -36,19 +36,31 @@ export interface BrowserDownload {
   path?: string;
 }
 
+/** 用户手动钉在起始页的快捷方式（与"按访问次数自动生成"并存）。 */
+export interface BrowserShortcut {
+  id: string;
+  url: string;
+  title: string;
+  createdAt: number;
+}
+
 export interface BrowserState {
   home: string;
   bookmarks: BrowserBookmark[];
   history: BrowserHistoryItem[];
   downloads: BrowserDownload[];
+  /** 手动添加的快捷方式（PC 的新标签页也能钉站点）。 */
+  shortcuts: BrowserShortcut[];
 }
+
+const MAX_SHORTCUTS = 12;
 
 const MAX_HISTORY = 500;
 const MAX_DOWNLOADS = 100;
 
 function emptyState(): BrowserState {
   // home 留空 = 用自带起始页（见 BrowserPage 的同名注释）
-  return { home: "", bookmarks: [], history: [], downloads: [] };
+  return { home: "", bookmarks: [], history: [], downloads: [], shortcuts: [] };
 }
 
 export class BrowserStore {
@@ -69,6 +81,7 @@ export class BrowserStore {
         bookmarks: Array.isArray(raw.bookmarks) ? raw.bookmarks.filter((item) => item && typeof item.url === "string") : [],
         history: Array.isArray(raw.history) ? raw.history.filter((item) => item && typeof item.url === "string") : [],
         downloads: Array.isArray(raw.downloads) ? raw.downloads.filter((item) => item && typeof item.url === "string") : [],
+        shortcuts: Array.isArray(raw.shortcuts) ? raw.shortcuts.filter((item) => item && typeof item.url === "string") : [],
       };
     } catch {
       // 首次启动或文件损坏：从空开始，不阻塞宿主
@@ -111,7 +124,32 @@ export class BrowserStore {
       bookmarks: [...this.state.bookmarks],
       history: [...this.state.history],
       downloads: [...this.state.downloads],
+      shortcuts: [...this.state.shortcuts],
     };
+  }
+
+  /** 钉一个快捷方式；重复 URL 返回 null（不重复钉）。 */
+  addShortcut(url: string, title: string): BrowserShortcut | null {
+    const clean = url.trim();
+    if (!/^https?:\/\//i.test(clean)) return null;
+    if (this.state.shortcuts.some((item) => item.url === clean)) return null;
+    const shortcut: BrowserShortcut = {
+      id: "sc-" + this.now().toString(36) + "-" + Math.random().toString(36).slice(2, 6),
+      url: clean,
+      title: title.trim() || clean,
+      createdAt: this.now(),
+    };
+    this.state.shortcuts = [...this.state.shortcuts, shortcut].slice(-MAX_SHORTCUTS);
+    this.save();
+    return shortcut;
+  }
+
+  removeShortcut(id: string): boolean {
+    const before = this.state.shortcuts.length;
+    this.state.shortcuts = this.state.shortcuts.filter((item) => item.id !== id);
+    if (this.state.shortcuts.length === before) return false;
+    this.save();
+    return true;
   }
 
   setHome(url: string): string {

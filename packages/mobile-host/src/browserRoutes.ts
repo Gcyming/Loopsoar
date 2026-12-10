@@ -57,6 +57,31 @@ export async function handleBrowserRoutes(deps: BrowserRouteDeps): Promise<boole
     return true;
   }
 
+  if (pathname === "/api/browser/shortcut") {
+    if (method !== "POST") {
+      sendJson(res, 405, { error: "方法不允许" });
+      return true;
+    }
+    const body = await readBody();
+    const url = typeof body.url === "string" ? body.url : "";
+    const title = typeof body.title === "string" ? body.title : "";
+    const created = deps.store.addShortcut(url, title);
+    sendJson(res, created ? 200 : 409, { ok: Boolean(created), state: deps.store.snapshot() });
+    return true;
+  }
+
+  if (pathname === "/api/browser/shortcut/remove") {
+    if (method !== "POST") {
+      sendJson(res, 405, { error: "方法不允许" });
+      return true;
+    }
+    const body = await readBody();
+    const id = typeof body.id === "string" ? body.id : "";
+    const removed = deps.store.removeShortcut(id);
+    sendJson(res, removed ? 200 : 404, { ok: removed, state: deps.store.snapshot() });
+    return true;
+  }
+
   if (pathname === "/api/browser/bookmark") {
     if (method !== "POST") {
       sendJson(res, 405, { error: "方法不允许" });

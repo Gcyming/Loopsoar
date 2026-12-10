@@ -32,11 +32,20 @@ export interface DownloadItem {
   path?: string;
 }
 
+/** 用户手动钉在起始页的快捷方式。 */
+export interface ShortcutItem {
+  id: string;
+  url: string;
+  title: string;
+  createdAt: number;
+}
+
 export interface BrowserState {
   home: string;
   bookmarks: BookmarkItem[];
   history: HistoryItem[];
   downloads: DownloadItem[];
+  shortcuts: ShortcutItem[];
 }
 
 export interface BrowserDataApi {
@@ -48,6 +57,9 @@ export interface BrowserDataApi {
   clearHistory: () => Promise<void>;
   removeHistory: (id: string) => Promise<HistoryItem[]>;
   clearDownloads: () => Promise<void>;
+  /** 钉一个快捷方式到起始页；已存在时返回原状态（不重复钉）。 */
+  addShortcut: (url: string, title: string) => Promise<BrowserState>;
+  removeShortcut: (id: string) => Promise<BrowserState>;
 }
 
 function asBookmark(value: unknown): BookmarkItem | null {
@@ -88,6 +100,14 @@ function asDownload(value: unknown): DownloadItem | null {
   };
 }
 
+function asShortcut(value: unknown): ShortcutItem | null {
+  const record = asRecord(value);
+  const id = asString(record?.id);
+  const url = asString(record?.url);
+  if (!id || !url) return null;
+  return { id, url, title: asString(record?.title) ?? url, createdAt: asNumber(record?.createdAt) ?? 0 };
+}
+
 export function createBrowserDataApi(http: HostHttp): BrowserDataApi {
   const listOf = <T,>(value: unknown, parse: (item: unknown) => T | null): T[] =>
     (Array.isArray(value) ? value : []).map(parse).filter((item): item is T => item !== null);
@@ -100,6 +120,7 @@ export function createBrowserDataApi(http: HostHttp): BrowserDataApi {
         bookmarks: listOf(data.bookmarks, asBookmark),
         history: listOf(data.history, asHistory),
         downloads: listOf(data.downloads, asDownload),
+        shortcuts: listOf(data.shortcuts, asShortcut),
       };
     },
     async setHome(url) {
@@ -125,6 +146,28 @@ export function createBrowserDataApi(http: HostHttp): BrowserDataApi {
     },
     async clearDownloads() {
       await http.postJson("/api/browser/downloads/clear", {});
+    },
+    async addShortcut(url, title) {
+      const data = await http.postJson<Record<string, unknown>>("/api/browser/shortcut", { url, title });
+      const state = asRecord(data.state);
+      return {
+        home: asString(state?.home) ?? "",
+        bookmarks: listOf(state?.bookmarks, asBookmark),
+        history: listOf(state?.history, asHistory),
+        downloads: listOf(state?.downloads, asDownload),
+        shortcuts: listOf(state?.shortcuts, asShortcut),
+      };
+    },
+    async removeShortcut(id) {
+      const data = await http.postJson<Record<string, unknown>>("/api/browser/shortcut/remove", { id });
+      const state = asRecord(data.state);
+      return {
+        home: asString(state?.home) ?? "",
+        bookmarks: listOf(state?.bookmarks, asBookmark),
+        history: listOf(state?.history, asHistory),
+        downloads: listOf(state?.downloads, asDownload),
+        shortcuts: listOf(state?.shortcuts, asShortcut),
+      };
     },
   };
 }

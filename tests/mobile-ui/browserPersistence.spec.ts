@@ -18,13 +18,19 @@ describe("浏览器数据持久化接入", () => {
     expect(page).not.toMatch(/const \[bookmarks, setBookmarks\] = useState<BrowserHistoryEntry\[\]>/);
   });
 
-  it("起始页有快捷方式网格 / 收藏夹 / 最近访问", () => {
-    // 起始页现在是「品牌 + 快捷方式网格 + 收藏夹 + 最近访问」（对齐 PC 的新标签页）。
-    // 主页卡片被快捷方式取代：常用站点比"打开主页"更符合手机上的点击习惯。
-    expect(page).toContain("browser-start-brand");
-    expect(page).toContain("browser-tile");
-    expect(page).toContain("最近访问");
-    expect(page).toContain("收藏夹");
+  it("起始页是专门的搜索界面（品牌 / 模式切换 / 搜索框 / 引擎选择 / 快捷方式 / 收藏夹 / 最近访问）", () => {
+    // 起始页抽成了独立组件 BrowserStart（对齐 PC 的新标签页）：
+    // 大搜索框 + 引擎徽标 + 搜索/问 AI 两种模式 + 可钉的快捷方式。
+    const start = fs.readFileSync("packages/mobile-ui/src/components/BrowserStart.tsx", "utf8");
+    expect(start).toContain("start-brand");
+    expect(start).toContain("start-search");
+    expect(start).toContain("start-engine");
+    expect(start).toContain("问 AI");
+    expect(start).toContain("添加快捷方式");
+    expect(start).toContain("收藏夹");
+    expect(start).toContain("最近访问");
+    // BrowserPage 用组件渲染，而不是自己再写一遍
+    expect(page).toContain("<BrowserStart");
   });
 
   it("三个面板都可打开且可清空", () => {

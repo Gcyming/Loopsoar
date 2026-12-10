@@ -50,7 +50,7 @@ export interface BrowseApi {
    * 在无 same-origin 的 sandbox iframe 里渲染出来是空白加巨大图标（实测）。
    * 宿主解析成 JSON，前端用原生列表渲染，稳定可读且不加载第三方脚本。
    */
-  results: (query: string) => Promise<BrowseResults>;
+  results: (query: string, engine?: string) => Promise<BrowseResults>;
   /** 搜索：返回落地页地址（宿主 302 到对应引擎，前端只需知道最终地址）。 */
   searchUrl: (query: string) => Promise<string>;
   /** 抽正文：iframe 是 sandbox 无 same-origin 的，读不到 contentDocument，只能问宿主。 */
@@ -87,8 +87,9 @@ export function createBrowseApi(http: HostHttp): BrowseApi {
       const html = await http.getText("/api/browse?url=" + encodeURIComponent(url));
       return { url, title: titleOf(html, hostOf(url)), html };
     },
-    async results(query: string) {
-      const data = await http.getJson<Record<string, unknown>>("/api/browse/results?q=" + encodeURIComponent(query));
+    async results(query: string, engine?: string) {
+      const suffix = engine ? "&engine=" + encodeURIComponent(engine) : "";
+      const data = await http.getJson<Record<string, unknown>>("/api/browse/results?q=" + encodeURIComponent(query) + suffix);
       const items = Array.isArray(data.items) ? data.items : [];
       return {
         ok: data.ok === true,

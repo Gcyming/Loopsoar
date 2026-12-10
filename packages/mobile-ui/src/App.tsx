@@ -1170,6 +1170,13 @@ export function App() {
               return "/api/browse?url=" + encodeURIComponent(url) + "&token=" + encodeURIComponent(current);
             }}
             onAskAboutPage={askAboutPage}
+            onAskAi={(text) => {
+              // 起始页「问 AI」：回到 Agent 引擎，把这句话当作普通消息发出去。
+              // 不挂网页上下文——用户就是在浏览器里顺手问一句，不该被迫选会话。
+              setEngine("agent");
+              openTab("chat");
+              void send(text);
+            }}
             onOpenBrowserSettings={() => {
               openTab("settings");
               setSettingsSection("browser");

@@ -61,8 +61,11 @@ export async function handleBrowseRoutes(deps: BrowseRouteDeps, res: ServerRespo
       sendJson(res, 400, { error: "缺少搜索词" });
       return true;
     }
-    // 与 web_search 工具同一套引擎链与解析器（core/searchResults），失败原因逐条回传
-    const preferred = getSearchEngine();
+    // 与 web_search 工具同一套引擎链与解析器（core/searchResults），失败原因逐条回传。
+    // engine= 显式指定时优先用它（起始页的引擎切换器就用这个），缺省仍跟随设置。
+    const asked = url.searchParams.get("engine");
+    const explicit = asked === "bing" || asked === "baidu" || asked === "duckduckgo" ? asked : null;
+    const preferred = explicit ?? getSearchEngine();
     const chain: BrowseSearchEngine[] = [preferred, ...(["bing", "baidu", "duckduckgo"] as const).filter((e) => e !== preferred)];
     const failures: string[] = [];
     for (const engine of chain) {

@@ -17,6 +17,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BrowserToolbar } from "../components/BrowserToolbar.js";
+import { BrowserStart, type SearchEngine } from "../components/BrowserStart.js";
 import { Icon } from "../icons/index.js";
 import type { BrowseApi, BrowsePage, BrowseResultItem } from "../api/browseApi.js";
 import type { BookmarkItem, BrowserDataApi, BrowserState, DownloadItem, HistoryItem } from "../api/browserDataApi.js";
@@ -47,6 +48,8 @@ export interface BrowserPageProps {
   frameSrc: (url: string) => string;
   /** 「就此页问 AI」：交给 App 切回 Agent 并发一条消息。 */
   onAskAboutPage: (payload: { url: string; title: string; text: string }) => void;
+  /** 起始页「问 AI」：把这句话直接发给 Agent（不挂网页）。 */
+  onAskAi: (text: string) => void;
   onOpenBrowserSettings: () => void;
 }
 
@@ -94,13 +97,17 @@ function formatWhen(at: number): string {
  * 把 home 默认设成搜索引擎首页，一打开浏览器就是 bing 的空白框，等于把我们的起始页废掉了。
  * 现在默认空，起始页即主页；用户主动「设为主页」才会换成某个站点。
  */
-const EMPTY_STATE: BrowserState = { home: "", bookmarks: [], history: [], downloads: [] };
+const EMPTY_STATE: BrowserState = { home: "", bookmarks: [], history: [], downloads: [], shortcuts: [] };
+
+/** 搜索引擎偏好存本地：它是"这一台设备的偏好"，不需要上行到宿主设置。 */
+const ENGINE_KEY = "loopsoar.browser.engine";
 
 /** 历史栈里的一项：一个网页或一份搜索结果。 */
 type NavEntry = { kind: "page"; url: string } | { kind: "results"; query: string };
 
 export function BrowserPage(props: BrowserPageProps) {
   const { api, data, initialUrl, mode, onModeChange, onUrlChange, frameSrc, onAskAboutPage, onOpenBrowserSettings } = props;
+  const onAskAi = props.onAskAi;
 
   const [view, setView] = useState<View>(initialUrl ? "page" : "start");
   const [address, setAddress] = useState(initialUrl ?? "");
@@ -111,6 +118,14 @@ export function BrowserPage(props: BrowserPageProps) {
   const [showMore, setShowMore] = useState(false);
   const [panel, setPanel] = useState<BrowserPanel>("none");
   const [browserData, setBrowserData] = useState<BrowserState>(EMPTY_STATE);
+  const [engine, setEngine] = useState<SearchEngine>(() => {
+    try {
+      const stored = window.localStorage.getItem(ENGINE_KEY);
+      return stored === "baidu" || stored === "duckduckgo" ? stored : "bing";
+    } catch {
+      return "bing";
+    }
+  });
   const [asking, setAsking] = useState(false);
   /**
    * 阅读模式：把宿主抽取的正文直接排版出来。
@@ -191,7 +206,7 @@ export function BrowserPage(props: BrowserPageProps) {
   );
 
   /** 搜索：把结果画成原生列表（见文件头注释）。 */
-  const runSearch = useCallback(async (query: string, options: { record?: boolean } = {}) => {
+  const runSearch = useCallback(async (query: string, options: { record?: boolean; engine?: SearchEngine } = {}) => {
     if (options.record !== false) pushNav({ kind: "results", query });
     setPanel("none");
     setLoading(true);
@@ -201,7 +216,7 @@ export function BrowserPage(props: BrowserPageProps) {
     setPage(null);
     setView("results");
     try {
-      const data2 = await api.results(query);
+      const data2 = await api.results(query, options.engine ?? engine);
       setResults(data2.items);
       setResultMeta({ query, engine: data2.engine, fellBack: data2.fellBack, failures: data2.failures });
     } catch (err) {
@@ -210,7 +225,7 @@ export function BrowserPage(props: BrowserPageProps) {
     } finally {
       setLoading(false);
     }
-  }, [api, pushNav]);
+  }, [api, pushNav, engine]);
 
   const submit = useCallback(
     (input: string) => {
@@ -447,74 +462,30 @@ export function BrowserPage(props: BrowserPageProps) {
           </div>
         ) : null}
 
-        {/* ── 起始页（对齐 PC 的新标签页） ─────────────────────────────── */}
+        {/* ── 起始页：专门的搜索界面（对齐 PC 的新标签页） ─────────────── */}
         {!error && view === "start" && panel === "none" ? (
-          <div className="browser-start">
-            <div className="browser-start-brand">
-              <Icon name="globe" size={26} />
-              <span>Loopsoar 浏览器</span>
-            </div>
-            <div className="browser-start-tip">在上方地址栏搜索或输入网址</div>
-            {/* 起始页不再放第二个输入框：工具条里的地址栏就是唯一的输入入口，
-                两个一模一样的框叠在一起只会让人不知道点哪个（截图里就是这样）。 */}
-
-            {shortcuts.length > 0 ? (
-              <div className="browser-tiles">
-                {shortcuts.map((item) => (
-                  <button key={item.id} type="button" className="browser-tile" onClick={() => void openPage(item.url)}>
-                    <span className="browser-tile-favicon">{shortHost(item.url).slice(0, 1).toUpperCase()}</span>
-                    <span className="browser-tile-name">{item.title || shortHost(item.url)}</span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
-
-            {browserData.bookmarks.length > 0 ? (
-              <section className="browser-start-section">
-                <div className="browser-start-head">
-                  <span>收藏夹</span>
-                  <button type="button" onClick={() => openPanel("bookmarks")}>全部 {browserData.bookmarks.length}</button>
-                </div>
-                <ul className="browser-rows">
-                  {browserData.bookmarks.slice(0, 5).map((item) => (
-                    <li key={item.id} className="browser-row">
-                      <button type="button" className="browser-row-main" onClick={() => void openPage(item.url)}>
-                        <span className="browser-row-title">{item.title || shortHost(item.url)}</span>
-                        <span className="browser-row-url">{shortHost(item.url)}</span>
-                      </button>
-                      <span className="browser-row-extra">{formatWhen(item.createdAt)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ) : null}
-
-            {browserData.history.length > 0 ? (
-              <section className="browser-start-section">
-                <div className="browser-start-head">
-                  <span>最近访问</span>
-                  <button type="button" onClick={() => openPanel("history")}>全部 {browserData.history.length}</button>
-                </div>
-                <ul className="browser-rows">
-                  {browserData.history.slice(0, 6).map((item) => (
-                    <li key={item.id} className="browser-row">
-                      <button type="button" className="browser-row-main" onClick={() => void openPage(item.url)}>
-                        <span className="browser-row-title">{item.title || shortHost(item.url)}</span>
-                        <span className="browser-row-url">{shortHost(item.url)}</span>
-                      </button>
-                      <span className="browser-row-extra">{formatWhen(item.visitedAt)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ) : null}
-
-            {shortcuts.length === 0 && browserData.bookmarks.length === 0 && browserData.history.length === 0 ? (
-              <div className="browser-start-empty">
-                还没有浏览记录。上面输入网址，或直接说想搜什么——结果会是可读的列表，点开才加载网页。
-              </div>
-            ) : null}
-          </div>
+          <BrowserStart
+            state={browserData}
+            engine={engine}
+            onEngineChange={(next) => {
+              setEngine(next);
+              try {
+                window.localStorage.setItem(ENGINE_KEY, next);
+              } catch {
+                // 本地存储不可用：本次会话内仍然生效
+              }
+            }}
+            onSearch={(query, next) => void runSearch(query, { engine: next })}
+            onAskAi={(text) => onAskAi(text)}
+            onOpenPage={(url) => void openPage(url)}
+            onAddShortcut={(url, title) => {
+              void data.addShortcut(url, title).then(setBrowserData);
+            }}
+            onRemoveShortcut={(id) => {
+              void data.removeShortcut(id).then(setBrowserData);
+            }}
+            onOpenPanel={(next) => openPanel(next)}
+          />
         ) : null}
 
         {/* ── 搜索结果（原生列表） ──────────────────────────────────── */}
