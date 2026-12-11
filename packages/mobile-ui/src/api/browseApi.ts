@@ -15,11 +15,17 @@ export interface BrowsePage {
   html: string;
 }
 
+export type ArticleQuality = "article" | "thin" | "poor";
+
 export interface BrowseText {
   url: string;
   title: string;
-  /** 已去标签的正文（服务端截断到 6000 字）。 */
+  /** 已按 readability-lite 抽好的正文（去导航行、压缩空行）。 */
   text: string;
+  /** 正文字符数（服务端给，避免前端重复算）。 */
+  chars?: number;
+  /** 抽取质量：poor 表示基本没抓到（纯脚本页/图片页），要在 UI 上明说。 */
+  quality?: ArticleQuality;
 }
 
 /** 一条搜索结果（宿主解析后的结构化数据，不是 HTML）。 */

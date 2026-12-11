@@ -18,6 +18,7 @@ import type {
   BrowseSearchEngine,
 } from "./browseProxy.js";
 import { looksLikeBlockPage, parseSearchResults } from "loopsoar-core/searchResults";
+import { extractArticle } from "./pageExtract.js";
 import { safeFetch } from "loopsoar-core/websearch";
 
 export interface BrowseRouteDeps {
@@ -141,10 +142,15 @@ export async function handleBrowseRoutes(deps: BrowseRouteDeps, res: ServerRespo
       sendJson(res, result.status, { error: result.error ?? "抓取失败", url: result.finalUrl });
       return true;
     }
+    // 正文抽取走 readability-lite（pageExtract）：直接 strip 整页拿到的是导航条，
+    // 模型读到的全是"番剧 国创 纪录片"这类噪音。
+    const article = extractArticle(result.html, { maxChars: 30_000 });
     sendJson(res, 200, {
       url: result.finalUrl,
       title: extractHtmlTitle(result.html) || result.finalUrl,
-      text: extractHtmlText(result.html),
+      text: article.text,
+      chars: article.chars,
+      quality: article.quality,
     });
     return true;
   }

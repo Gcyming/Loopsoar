@@ -916,11 +916,16 @@ export function App() {
    * 也没有"你在问哪一页"的线索 —— 模型只能说"我不知道你指哪个网页"（用户截图）。
    * 现在先弹目标选择（新会话 / 指定会话），选定后再进入 Agent 并把网页挂到输入框上。
    */
-  const [pendingPage, setPendingPage] = useState<{ url: string; title: string; text: string } | null>(null);
+  const [pendingPage, setPendingPage] = useState<{
+    url: string;
+    title: string;
+    text: string;
+    quality?: "article" | "thin" | "poor";
+  } | null>(null);
   /** 已挂载到输入框的网页（「就此页问 AI」完成后一直存在，直到发送或手动取消）。 */
   const [mountedPage, setMountedPage] = useState<{ url: string; title: string; text: string; question?: string } | null>(null);
 
-  const askAboutPage = useCallback((payload: { url: string; title: string; text: string }) => {
+  const askAboutPage = useCallback((payload: { url: string; title: string; text: string; quality?: "article" | "thin" | "poor" }) => {
     pendingPageRef.current = payload;
     setPendingPage(payload);
   }, []);
@@ -1184,7 +1189,12 @@ export function App() {
       */}
       {pendingPage ? (
         <PageAttachDialog
-          page={{ url: pendingPage.url, title: pendingPage.title, chars: pendingPage.text.length }}
+          page={{
+            url: pendingPage.url,
+            title: pendingPage.title,
+            chars: pendingPage.text.length,
+            ...(pendingPage.quality ? { quality: pendingPage.quality } : {}),
+          }}
           sessions={sessionViews.map((row) => ({
             sessionId: row.id,
             title: row.title,

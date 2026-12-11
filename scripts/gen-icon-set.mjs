@@ -127,6 +127,10 @@ const MAP = {
   home: 'home',
   history: 'history',
   layers: 'layers-linked',
+  // 设置分区（避免权限/规则/关于三处图标撞脸）
+  lock: 'lock',
+  fileText: 'file-text',
+  info: '帮助与说明',
   // 动作
   check: 'check',
   checkbox: 'checkbox',
@@ -170,14 +174,14 @@ const MAP = {
   shieldOff: 'shield-off',
   compact: 'minimize',
   help: 'bulb',
-  auto: 'sparkle',
+  auto: '自动模式',
   bolt: 'bolt',
   // 兼容别名：旧调用点仍在用这些名字，逐个改名成本高于留别名；
   // 它们指向同一套 PC 图标，视觉上不会再出现两种风格。
   folders: 'folders',
   bulb: 'bulb',
   devtools: 'devtools',
-  brain: 'bulb',
+  brain: 'shenjing',
   tool: 'lock',
   bookmark: 'star',
   bookmarks: 'star-filled',

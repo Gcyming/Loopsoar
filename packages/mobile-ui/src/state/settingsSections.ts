@@ -34,17 +34,17 @@ export const SETTINGS_SECTIONS: SettingsSection[] = [
   { id: "schedules", icon: "clock", title: "定时任务", hint: "到点自动跑一轮新会话" },
   // 循环紧跟模型：它决定"模型怎么做事"，是同一层级的策略选择（对齐 PC 的 Loop Studio 位置）。
   { id: "loop", icon: "auto", title: "执行循环", hint: "规划/检索/执行策略、阶段开关、完全自定义" },
-  { id: "permissions", icon: "check", title: "权限", hint: "文件、终端、网络的操作边界" },
+  { id: "permissions", icon: "lock", title: "权限", hint: "文件、终端、网络的操作边界" },
   { id: "general", icon: "settings", title: "通用", hint: "搜索引擎、上下文、小芽" },
   { id: "browser", icon: "globe", title: "浏览器", hint: "界面形态、脚本、第三方资源" },
   { id: "workspace", icon: "folders", title: "工作区与存储", hint: "目录、数据位置" },
   { id: "memory", icon: "brain", title: "记忆", hint: "查看、搜索、添加、删除" },
   { id: "skills", icon: "bulb", title: "技能", hint: "SKILL.md 清单与正文" },
-  { id: "rules", icon: "check", title: "规则", hint: "AGENTS.md 与生效的守卫" },
+  { id: "rules", icon: "fileText", title: "规则", hint: "AGENTS.md 与生效的守卫" },
   // MCP 放在工作区之后、关于之前：它是"接外部能力"，比"看版本"重要，但不属于日常操作。
   { id: "mcp", icon: "plug", title: "MCP 服务器", hint: "连接外部工具服务（stdio / HTTP）" },
   { id: "extensions", icon: "sparkle", title: "扩展", hint: "本机扩展的启停与日志" },
-  { id: "about", icon: "bulb", title: "关于", hint: "版本、工具清单" },
+  { id: "about", icon: "info", title: "关于", hint: "版本、工具清单" },
 ];
 
 export function sectionOf(id: SettingsSectionId): SettingsSection | undefined {

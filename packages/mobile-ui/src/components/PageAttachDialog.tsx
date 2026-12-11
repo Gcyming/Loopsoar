@@ -1,11 +1,14 @@
 /**
  * 「就此页问 AI」的目标选择弹层。
  *
- * 为什么需要它：上一版点了这个按钮直接跳进**当前**会话，
- * 而当前会话里既看不到网页、也没有任何"你在问哪一页"的线索——模型只能说"我不知道"。
- * 用户要求：先选去处（新会话 / 指定会话），再进入 Agent，并且把网页"挂"在输入框上。
+ * 为什么要它：点了"问这一页"直接跳进某个会话，模型看不到网页、也不知道你在问哪一页。
+ * 流程：确认要挂哪一页 → 写下想问什么（可留空）→ 选去处（新会话 / 已有会话）。
  *
- * 结构：标题说明要挂哪一页 → 「新会话」主按钮 → 已有会话列表（最近 20 条）。
+ * UI 上这一版做了减法：
+ *   · 顶部一行标题 + 关闭，不再用整条底部的"取消"占一屏；
+ *   · 页面信息压成一行（标题 + 域名），不再套两层框；
+ *   · 问题输入与快捷问法合成一块，视觉上跟"正文"是一组；
+ *   · 会话列表与搜索框合成一个带边框的区，避免"几个白框各自为政"。
  */
 import { useEffect, useMemo, useState } from "react";
 import { Icon } from "../icons/index.js";
@@ -14,22 +17,24 @@ import { Portal } from "./Portal.js";
 export interface AttachTargetSession {
   sessionId: string;
   title: string;
-  /** 最后活动时间（毫秒），用于排序与展示。 */
   updatedAt?: number;
 }
 
 export interface PageAttachDialogProps {
-  /** chars = 抽取到的正文字符数；0 表示没抓到正文（纯 JS 页面/图片），会明确提示。 */
-  page: { url: string; title: string; chars?: number };
+  /**
+   * chars = 抽到的正文字符数；quality 由宿主判定：
+   * article=可用、thin=偏短、poor=基本没抓到（纯脚本页/图片页）。
+   */
+  page: { url: string; title: string; chars?: number; quality?: "article" | "thin" | "poor" };
   sessions: AttachTargetSession[];
   activeSessionId: string | null;
-  /** question 是用户在弹层里填的问题（空串 = 不额外提问，只把正文交过去）。 */
+  /** question 是用户在弹层里填的问题（空串 = 只把正文交过去）。 */
   onPick: (sessionId: string | null, question: string) => void;
   onCancel: () => void;
 }
 
 /** 常用问法：点一下填进输入框，省得每次手打。 */
-const QUICK_QUESTIONS = ["总结这一页的要点", "提取关键数据与结论", "这篇讲的是什么？", "有哪些值得质疑的地方？"];
+const QUICK_QUESTIONS = ["总结这一页的要点", "提取关键数据", "这篇在讲什么", "哪些地方值得质疑"];
 
 function hostOf(url: string): string {
   try {
@@ -53,7 +58,6 @@ export function PageAttachDialog(props: PageAttachDialogProps) {
   const [query, setQuery] = useState("");
   const [question, setQuestion] = useState("");
 
-  // Esc 关闭：弹层里没有"确认"动作，用户按返回键也应该能退出。
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onCancel();
@@ -68,77 +72,98 @@ export function PageAttachDialog(props: PageAttachDialogProps) {
     return keyword ? rows.filter((row) => row.title.toLowerCase().includes(keyword)) : rows;
   }, [sessions, query]);
 
+  const chars = page.chars ?? 0;
+  const quality = page.quality ?? (chars >= 500 ? "article" : chars >= 120 ? "thin" : "poor");
+  const hint =
+    quality === "poor"
+      ? "这一页没抓到正文（可能是脚本渲染或图片页）。只能带上网址，模型读不到内容。"
+      : quality === "thin"
+        ? `只抓到 ${chars} 字正文，可能不完整。`
+        : `${chars} 字正文会随消息一起发过去。`;
+
   return (
     <Portal>
       <div className="sheet-backdrop" onClick={onCancel} role="presentation">
-        <div className="sheet page-attach-sheet" onClick={(event) => event.stopPropagation()} role="dialog" aria-label="就此页问 AI">
-          <div className="sheet-title">就此页问 AI</div>
+        <div
+          className="sheet page-attach-sheet"
+          onClick={(event) => event.stopPropagation()}
+          role="dialog"
+          aria-label="就此页问 AI"
+        >
+          <div className="page-attach-head">
+            <span className="page-attach-heading">就此页问 AI</span>
+            <button type="button" className="page-attach-close" onClick={onCancel} aria-label="关闭">
+              <Icon name="close" size={15} />
+            </button>
+          </div>
+
           <div className="page-attach-page">
-            <Icon name="globe" size={15} />
+            <span className="page-attach-favicon">
+              <Icon name="globe" size={13} />
+            </span>
             <span className="page-attach-title">{page.title || hostOf(page.url)}</span>
             <span className="page-attach-host">{hostOf(page.url)}</span>
           </div>
-          <div className="page-attach-hint">
-            {page.chars === 0 ? (
-              <span className="page-attach-warn">这一页没抓到正文（可能是纯脚本渲染或图片页）。只能带上网址，模型无法读到内容。</span>
-            ) : (
-              <>网页正文（约 {page.chars ?? 0} 字）会挂到输入框上，发送时一并交给模型。</>
-            )}
-          </div>
+          <div className={"page-attach-hint" + (quality === "poor" ? " is-warn" : "")}>{hint}</div>
 
-          <label className="page-attach-field">
-            <span className="page-attach-label">想问什么（可留空，只把正文交过去）</span>
+          <div className="page-attach-ask">
             <textarea
               className="page-attach-input"
               rows={2}
               value={question}
-              placeholder="例如：总结这一页的要点"
+              placeholder="想问什么（可留空，只把正文交过去）"
               onChange={(event) => setQuestion(event.target.value)}
+              aria-label="想问什么"
             />
-          </label>
-          <div className="page-attach-chips">
-            {QUICK_QUESTIONS.map((item) => (
-              <button key={item} type="button" className="chip" onClick={() => setQuestion(item)}>
-                {item}
-              </button>
-            ))}
+            <div className="page-attach-chips">
+              {QUICK_QUESTIONS.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  className={"page-attach-chip" + (question === item ? " is-on" : "")}
+                  onClick={() => setQuestion(question === item ? "" : item)}
+                >
+                  {item}
+                </button>
+              ))}
+            </div>
           </div>
 
           <button type="button" className="page-attach-new" onClick={() => onPick(null, question.trim())}>
             <Icon name="newChat" size={16} />
-            <span>新会话</span>
+            <span className="page-attach-new-label">新会话</span>
             <span className="page-attach-badge">推荐</span>
           </button>
 
-          <label className="page-attach-search">
-            <Icon name="search" size={14} />
-            <input
-              value={query}
-              placeholder="在已有会话里找"
-              onChange={(event) => setQuery(event.target.value)}
-            />
-          </label>
-
-          {list.length === 0 ? (
-            <div className="page-attach-empty">{query ? "没有匹配的会话" : "还没有别的会话"}</div>
-          ) : (
-            <ul className="page-attach-list">
-              {list.slice(0, 20).map((row) => (
-                <li key={row.sessionId}>
-                  <button type="button" className="page-attach-row" onClick={() => onPick(row.sessionId, question.trim())}>
-                    <span className="page-attach-row-title">{row.title || "未命名会话"}</span>
-                    <span className="page-attach-row-meta">
-                      {row.sessionId === activeSessionId ? "当前" : when(row.updatedAt)}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          <button type="button" className="sheet-cancel" onClick={onCancel}>
-            取消
-          </button>
+          <div className="page-attach-sessions">
+            <div className="page-attach-search">
+              <Icon name="search" size={13} />
+              <input
+                value={query}
+                placeholder="在已有会话里找"
+                onChange={(event) => setQuery(event.target.value)}
+                aria-label="搜索会话"
+              />
+            </div>
+            {list.length === 0 ? (
+              <div className="page-attach-empty">{query ? "没有匹配的会话" : "还没有别的会话"}</div>
+            ) : (
+              <ul className="page-attach-list">
+                {list.map((row) => (
+                  <li key={row.sessionId}>
+                    <button type="button" className="page-attach-row" onClick={() => onPick(row.sessionId, question.trim())}>
+                      <span className="page-attach-row-title">{row.title}</span>
+                      {row.sessionId === activeSessionId ? (
+                        <span className="page-attach-row-meta">当前</span>
+                      ) : (
+                        <span className="page-attach-row-meta">{when(row.updatedAt)}</span>
+                      )}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
       </div>
     </Portal>
