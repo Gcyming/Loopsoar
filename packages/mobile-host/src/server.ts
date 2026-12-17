@@ -13,7 +13,7 @@
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"; import { allowMobileUpgrade, createMobileDeviceAccess, guardMobileRequest } from "./deviceAccess.js"; import { handleDeviceRoutes } from "./deviceRoutes.js"; import { handleDesktopRoutes } from "./desktopRoutes.js";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
@@ -620,6 +620,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
 
   /* ────────────────────────── HTTP ────────────────────────── */
 
+  const deviceAccess = createMobileDeviceAccess(dataDir); // 档位状态：<dataDir>/device
   const httpServer = createServer((req, res) => {
     void handleHttp(req, res).catch((err: unknown) => {
       const statusCode = (err as { statusCode?: number })?.statusCode;
@@ -719,10 +720,8 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
         pathname === "/api/browse" || pathname === "/api/browse/search"
           ? url.searchParams.get("token")
           : null;
-      if (!requireToken(req) && !(queryToken !== null && auth.verify(queryToken))) {
-        sendJson(res, 401, { error: "未授权" });
-        return;
-      }
+      if (!requireToken(req) && !(queryToken !== null && auth.verify(queryToken))) { sendJson(res, 401, { error: "未授权" }); return; }
+      if (!guardMobileRequest(deviceAccess, pathname, method, sendJson, res)) return;
       await handleApi(req, res, url, method);
       return;
     }
@@ -1145,6 +1144,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
     // 模型探测（拉列表 / 预览请求头）。必须在 404 兜底之前：
     // 它曾被一次重构整段丢掉，结果「获取模型列表」永远 404、模型加不上。
     if (await handleModelProbeRoutes({ pathname, method, readBody: async () => (await readJsonBody(req)) as Record<string, unknown>, sendJson, res })) return;
+    if (await handleDeviceRoutes({ pathname, method, readBody: async () => (await readJsonBody(req)) as Record<string, unknown>, sendJson, res, access: deviceAccess })) return; if (await handleDesktopRoutes({ pathname, method, readBody: async () => (await readJsonBody(req)) as Record<string, unknown>, sendJson, res })) return; // 桌面源代理（同源，绕开 Access 的预检拦截）
 
     sendJson(res, 404, { error: "未找到该接口" });
   }
@@ -1198,7 +1198,7 @@ export function createMobileHost(opts: MobileHostOptions = {}): MobileHost {
   installKernelUpgrade(
     {
       wsServer,
-      auth,
+      auth, accessGate: (p: string) => allowMobileUpgrade(deviceAccess, p),
       kernelWsPath: KERNEL_WS_PATH,
       terminalWsPath: TERMINAL_WS_PATH,
       bearerFrom,

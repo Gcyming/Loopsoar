@@ -133,6 +133,16 @@ export interface ModelGroup {
   provider: string;
   baseUrl: string;
   active: boolean;
+  /**
+   * 分组来源：
+   *   · "provider" = 模型供应商（真正的 API 服务，Loopsoar 内置智能体可用）；
+   *   · "agent"    = 外部 CLI 智能体（Claude Code / Codex / OpenCode…）。
+   *
+   * 为什么把两者放进同一个列表：用户要的是「这一轮由谁来干」，而不是
+   * 「这是模型还是智能体」。T3 Code / Hermes 都是这么做的——选择器里一个列表，
+   * 里面既有模型也有 agent，选中即切换执行者。
+   */
+  kind?: "provider" | "agent";
   /** OpenCode 计划标记：go = Go 订阅额度（/inference/go），payg = 按量付费钱包；其他供应商为 null。 */
   plan: "go" | "payg" | null;
   models: ModelChoice[];
@@ -147,6 +157,20 @@ export interface ModelGroup {
 export function openCodePlanLabel(baseUrl: string): "go" | "payg" | null {
   if (!/opencode\.ai/i.test(baseUrl)) return null;
   return /\/inference\/go(\/|$)/i.test(baseUrl) ? "go" : "payg";
+}
+
+/**
+ * 模型名的展示短形式：去掉 `provider/` 前缀。
+ *
+ * 为什么要有：外部 CLI 的模型标识是 `opencode/hy4-flash-free` 这种「供应商/模型」格式，
+ * 胶囊那一格只该回答「用什么模型」，执行者是哪家已经由菜单与状态栏说清楚了。
+ * 用户明确要求「直接显示模型名字即可」。
+ */
+export function shortModelName(model: string | undefined | null): string {
+  const text = typeof model === "string" ? model.trim() : "";
+  if (!text) return "";
+  const slash = text.lastIndexOf("/");
+  return slash >= 0 && slash < text.length - 1 ? text.slice(slash + 1) : text;
 }
 
 /** 生成模型菜单分组；activeId 缺省时按列表顺序。 */

@@ -114,7 +114,7 @@ export default function AppearanceSettingsSection({
                     borderRadius: 8,
                     background: i % 2 === 0 ? BRAND.ochreSoft : BRAND.inkRaised,
                     border: `1px solid ${BRAND.border}`,
-                    fontSize: 11.5,
+                    fontSize: 12,
                     color: BRAND.linen,
                     lineHeight: 1.6,
                   }}

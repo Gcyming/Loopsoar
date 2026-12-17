@@ -9,6 +9,7 @@ import {
 } from "../../packages/core/src/preferences.ts";
 import { PreferencesSchema } from "../../packages/contracts/src/schemas.ts";
 import {
+  applyPermissionMode,
   DEFAULT_PERMISSIONS,
   mergePermissions,
 } from "../../packages/core/src/permissions.ts";
@@ -65,7 +66,35 @@ describe("权限策略", () => {
     // Slice G 之前的 permissions.json 只有四类，直接按旧文件内容合并必须成功
     const legacy = { read: "allow", write: "confirm", terminal: "confirm", network: "confirm", workspaceRoots: [], confirmDangerousAlways: true };
     expect(() => mergePermissions(legacy)).not.toThrow();
-    expect(mergePermissions(legacy)).toEqual({ ...legacy, browser: "allow" });
+    expect(mergePermissions(legacy)).toEqual({ ...legacy, browser: "allow", mode: "manual" });
+  });
+
+  it("权限模式：四档预设写回类别值，旧配置缺 mode 时按类别反推", () => {
+    expect(mergePermissions({}).mode).toBe("manual");
+    expect(
+      mergePermissions({ read: "allow", write: "allow", terminal: "allow", network: "allow", browser: "allow", confirmDangerousAlways: false }).mode,
+    ).toBe("full");
+    expect(
+      mergePermissions({ read: "allow", write: "allow", terminal: "allow", network: "allow", browser: "allow", confirmDangerousAlways: true }).mode,
+    ).toBe("auto");
+    expect(mergePermissions({ mode: "full", write: "confirm" }).write).toBe("confirm");
+    expect(applyPermissionMode(DEFAULT_PERMISSIONS, "full")).toMatchObject({
+      mode: "full",
+      write: "allow",
+      terminal: "allow",
+      network: "allow",
+      browser: "allow",
+      confirmDangerousAlways: false,
+    });
+    expect(applyPermissionMode(DEFAULT_PERMISSIONS, "auto")).toMatchObject({
+      mode: "auto",
+      write: "allow",
+      terminal: "allow",
+      network: "allow",
+      browser: "allow",
+      confirmDangerousAlways: true,
+    });
+    expect(() => mergePermissions({ mode: "wild" })).toThrow(/权限配置非法/);
   });
 
   it("非法决策值拒绝", () => {

@@ -24,6 +24,18 @@ export function decideFollow(metrics: ScrollMetrics): boolean {
   return metrics.following;
 }
 
+/**
+ * 跟随循环是否可以「空闲停表」。
+ *
+ * 为什么单独成判据：停表是最容易写错的一步 —— 用固定帧数（20 帧）当闲窗口时，
+ * 流式内容只要在窗口内保持高度不变（同一行内加字），循环就停了；
+ * 等下一次换行把高度顶上去，用户已经被甩开一屏。生成中**一律不许停表**。
+ */
+export function shouldIdleFollow(input: { busy: boolean; stableFrames: number; idleFrames: number }): boolean {
+  if (input.busy) return false;
+  return input.stableFrames >= input.idleFrames;
+}
+
 /** 布局尺寸变化后的补底容差：gaps 在该像素内视为已经贴底。 */
 export const RESTICK_TOLERANCE_PX = 1;
 

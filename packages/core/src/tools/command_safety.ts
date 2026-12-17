@@ -100,6 +100,17 @@ export function parseCommandSegments(input: string): CommandSegment[] {
   return segments;
 }
 
+/**
+ * 取出一段命令的「命令名」（argv 首项，跳过 sudo/env/赋值前缀等包装）。
+ *
+ * 给 hard_rules 的「命令位锚定」用：只有真正处于命令位的东西才算命令，
+ * `echo ... pip install` 里的 pip 只是参数。
+ */
+export function commandHead(argv: string[]): string {
+  const cmd = unwrap(argv);
+  return cmd.length > 0 ? basename(cmd[0]!) : "";
+}
+
 function unwrap(argv: string[]): string[] {
   let i = 0;
   while (i < argv.length) {

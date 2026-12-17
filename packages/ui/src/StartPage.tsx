@@ -18,7 +18,6 @@ import { Icon } from "./Icon.js";
 import { useT } from "./i18n.js";
 import { classifyLoadFailure, type BrowserFailureKind } from "./browserFailure.js";
 import { hostOf } from "./startPageModel.js";
-import { setStartMode, useStartMode } from "./startMode.js";
 import { styles } from "./startPageStyles.js";
 import NewTabPage from "./StartPageNewTab.js";
 import VibeChatView from "./StartPageChat.js";
@@ -42,54 +41,33 @@ export default function StartPage(props: StartPageProps): React.JSX.Element {
   const kind = failure ? classifyLoadFailure(failure) : null;
   const view = kind ? FAILURE_VIEW[kind] : null;
 
-  /** ntp = 新建标签页；chat = Vibecoding 会话页（发送后平滑切换）。 */
-  const [mode, setMode] = React.useState<"ntp" | "chat">("ntp");
-  /** 搜索 / Vibecoding：模块级 store，新建页拨片与侧栏开关共用同一份状态。 */
-  const tabMode = useStartMode();
-  const setTabMode = setStartMode;
+  /**
+   * 哪个标签刚在本页发起了 Vibecoding 首条消息。会话页不再用局部 mode 状态：
+   * 同一组件在标签间复用，局部状态会串到别的标签；按标签 id 记 + messages 派生即可。
+   */
+  const [chatStartedTabId, setChatStartedTabId] = React.useState<string | null>(null);
+  const tabMode = props.tabMode;
+  const setTabMode = props.onTabModeChange;
+  /** 回调随 activeTabId 变化；令牌 effect 只认 resetToken，避免切标签时误触发复位。 */
+  const setTabModeRef = React.useRef(setTabMode);
+  setTabModeRef.current = setTabMode;
   const [draft, setDraft] = React.useState("");
-
-  // 页面被真正导航走（有 URL）后回到新标签页状态：下次回到空白页仍是起始页，而不是旧会话。
-  React.useEffect(() => {
-    if (currentUrl) {
-      setMode("ntp");
-      setTabMode("search");
-      setDraft("");
-    }
-  }, [currentUrl]);
-
-  // Vibecoding 状态上报：侧栏据此把「会话 chip」平滑换成「会话列表」按钮。
-  // 必须用 useLayoutEffect：与侧栏「模式切换遮罩」同帧生效；用 useEffect 时 App 的 vibeModeActive
-  // 会在首帧 paint 后才更新，侧栏宽度变化晚一帧，某些调度下会看到一帧旧内容 + 新布局。
-  React.useLayoutEffect(() => {
-    // 不复用 currentUrl 判断：NTP 可能在「地址栏仍有 URL、原生网页视图暂时隐藏」的状态下显示（用户截图场景），
-    // 此时 tabMode=vibe 仍是用户看到的界面，侧栏必须同步切成会话列表；导航发生时下面的 effect 会把 tabMode 复位为 search。
-    props.onVibeModeChange?.(mode === "chat" || tabMode === "vibe");
-  }, [mode, tabMode, props.onVibeModeChange]);
-  // 侧栏/外部把模式切回搜索时，离开 Vibecoding 会话页（回到起始页）。
-  React.useLayoutEffect(() => {
-    if (tabMode === "search" && mode === "chat") setMode("ntp");
-  }, [tabMode, mode]);
-
-  // Vibecoding 页面：主页面显示会话正文（右栏只剩会话列表）。
-  // 切换拨片或从右栏列表选择已有会话时，只要该会话有消息，就把左页从「今天想聊点什么」切到会话页。
-  // 用 useLayoutEffect：与拨片切换同帧，避免先闪一帧初始页（用户 m07865）。
-  React.useLayoutEffect(() => {
-    if (tabMode === "vibe" && props.messages.length > 0) setMode("chat");
-  }, [tabMode, props.messages]);
+  const activeTabKey = props.activeTabId ?? "";
+  const showChat =
+    tabMode === "vibe" && (props.messages.length > 0 || chatStartedTabId === activeTabKey);
 
   // 新标签页：回到「搜索」初始页（用户 m07920：新建标签页 = 新会话 = 搜索页）。
   React.useLayoutEffect(() => {
     if (props.resetToken === undefined) return;
-    setMode("ntp");
-    setTabMode("search");
+    setChatStartedTabId(null);
+    setTabModeRef.current("search");
     setDraft("");
   }, [props.resetToken]);
 
   // 新建会话（不新建标签页）：只回初始页，保留当前搜索/Vibecoding 模式（用户 m08041：点新建会话不应跳搜索）。
   React.useLayoutEffect(() => {
     if (props.sessionResetToken === undefined) return;
-    setMode("ntp");
+    setChatStartedTabId(null);
     setDraft("");
   }, [props.sessionResetToken]);
 
@@ -115,13 +93,13 @@ export default function StartPage(props: StartPageProps): React.JSX.Element {
     const text = draft.trim();
     if (!text) return;
     setDraft("");
-    setMode("chat");
+    setChatStartedTabId(activeTabKey);
     props.onStartVibe(text);
   };
 
   return (
     <section style={{ ...styles.browserPane, ...(props.hidden ? { visibility: "hidden" as const } : {}) }}>
-      {failure && view ? (
+      {tabMode !== "vibe" && failure && view ? (
         <div style={styles.statePane} data-browser-state="error" data-browser-error={kind}>
           <div style={styles.errorIconWrap}>
             <Icon name={view.icon} size={46} style={styles.errorIcon} />
@@ -145,7 +123,7 @@ export default function StartPage(props: StartPageProps): React.JSX.Element {
           </div>
           <div style={styles.errorHint}>{tr("browser.error.hint")}</div>
         </div>
-      ) : loading ? (
+      ) : tabMode !== "vibe" && loading ? (
         <div style={styles.statePane} data-browser-state="loading">
           <div style={styles.loadingLogoWrap} aria-hidden="true">
             <span className="browser-loading-spinner" />
@@ -157,7 +135,7 @@ export default function StartPage(props: StartPageProps): React.JSX.Element {
           </div>
           <div style={styles.loadingHint}>{tr("browser.loading.hint")}</div>
         </div>
-      ) : mode === "chat" ? (
+      ) : showChat ? (
         <VibeChatView
           {...props}
           onAttach={attachFile}
@@ -165,7 +143,7 @@ export default function StartPage(props: StartPageProps): React.JSX.Element {
           onDraftChange={setDraft}
           onSend={(): void => {
             const text = draft.trim();
-            if (!text || props.busy) return;
+            if (!text) return;
             setDraft("");
             props.onSendMessage(text);
           }}

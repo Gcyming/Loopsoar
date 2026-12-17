@@ -57,6 +57,13 @@ export interface SessionDrawerProps {
   onAddWorkspace: () => void;
   addingWorkspace?: boolean;
   onOpenSettings: () => void;
+  /** 当前数据源展示名（"本机" / "我的电脑"）。 */
+  sourceLabel: string;
+  /** 该源当前是否连通（决定状态点颜色）。 */
+  sourceOk: boolean;
+  onOpenSource: () => void;
+  /** 当前是否远端核心（决定引擎图标与配色）。 */
+  sourceRemote: boolean;
   onClose: () => void;
 }
 
@@ -80,7 +87,11 @@ export function SessionDrawer(props: SessionDrawerProps) {
     open, sessions, workspaces, activeId, busy, deletingId,
     onSelect, onCreate, onDelete, onRename, onPin, onFork, onClear, onExport,
     onAddWorkspace, addingWorkspace, onOpenSettings, onClose,
+    sourceLabel, sourceOk, onOpenSource, sourceRemote,
   } = props;
+  /** 抽屉背景的点击判定：拖动过就不算点击（否则一滚就收起）。 */
+  const touchStartY = useRef(0);
+  const moved = useRef(false);
   const [menuId, setMenuId] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -258,7 +269,26 @@ export function SessionDrawer(props: SessionDrawerProps) {
   };
 
   return (
-    <div className="drawer-backdrop" onClick={onClose}>
+    <div
+      className="drawer-backdrop"
+      /* 抽屉里全是滚动列表：手指拖动后松开会补一个 click，直接 onClose 会「一滚就收起」。
+         所以只有"没移动过"的点击才算点背景。同时标记 no-swipe，别让全局滑动关闭手势抢走。 */
+      data-no-swipe=""
+      onTouchStart={(event) => {
+        touchStartY.current = event.touches[0]?.clientY ?? 0;
+        moved.current = false;
+      }}
+      onTouchMove={(event) => {
+        if (Math.abs((event.touches[0]?.clientY ?? 0) - touchStartY.current) > 8) moved.current = true;
+      }}
+      onClick={() => {
+        if (moved.current) {
+          moved.current = false;
+          return;
+        }
+        onClose();
+      }}
+    >
       <aside
         className={"drawer" + (dragStart.current ? " is-dragging" : "")}
         style={dragX === 0 ? undefined : { transform: `translateX(${dragX}px)` }}
@@ -366,14 +396,51 @@ export function SessionDrawer(props: SessionDrawerProps) {
             设置挪到这里而不是主界面常驻 FAB——它是列表的一部分，
             不是随时要按的动作；常驻会在阅读时压住内容。 */}
         <div className="drawer-foot">
+          {/* 数据源：低频动作，放底部与设置同行（顶部常驻会每屏占一行）。 */}
           <button
             type="button"
-            className="drawer-row drawer-foot-main"
+            className="drawer-row"
+            onClick={onOpenSource}
+            aria-label={"切换数据源（当前：" + sourceLabel + "）"}
+            /* 关键布局用内联样式：这个页面叠了几千行 CSS，靠类名很容易被后面的规则挤成 0 宽。 */
+            style={{
+              flex: "1 1 auto",
+              minWidth: 0,
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              padding: "7px 10px",
+              borderRadius: 999,
+              background: "rgba(255, 255, 255, 0.05)",
+              border: "1px solid rgba(255, 255, 255, 0.1)",
+            }}
+          >
+            {/* 引擎标识：本地引擎 / 远端核心（图标取自仓库 icon 包） */}
+            <Icon name={sourceRemote ? "globe" : "terminal"} size={15} />
+            <span
+              style={{
+                flex: "1 1 auto",
+                minWidth: 0,
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+                whiteSpace: "nowrap",
+                textAlign: "left",
+                fontSize: 13,
+              }}
+            >
+              {sourceLabel}
+            </span>
+            <span className={"source-dot" + (sourceOk ? " is-ok" : "")} />
+            <Icon name="down" size={14} />
+          </button>
+          <button
+            type="button"
+            className="drawer-gear"
             onClick={onAddWorkspace}
             disabled={addingWorkspace}
+            aria-label="增加工作区"
           >
-            <Icon name="workspaceAdd" size={16} />
-            <span>{addingWorkspace ? "正在打开文件管理器…" : "增加工作区"}</span>
+            <Icon name="workspaceAdd" size={18} />
           </button>
           <button type="button" className="drawer-gear" onClick={onOpenSettings} aria-label="设置">
             <Icon name="settings" size={19} />

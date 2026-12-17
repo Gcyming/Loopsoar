@@ -20,4 +20,11 @@ describe("program version", () => {
     expect(readVersion("package.json")).toBe(APP_VERSION);
     expect(readVersion("packages/shell/package.json")).toBe(APP_VERSION);
   });
+
+  it("外部 CLI（loopsoar-agent）报的版本与桌面端一致", () => {
+    // 它曾经独立写成 0.1.0，比桌面还新 —— 用户无法判断两者是否配对。
+    const text = fs.readFileSync(path.join(root, "packages/agent-cli/src/main.ts"), "utf8");
+    const match = /const VERSION = "([^"]+)"/.exec(text);
+    expect(match?.[1]).toBe(APP_VERSION);
+  });
 });

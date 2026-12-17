@@ -113,6 +113,76 @@
       "hasRequest": false
     },
     {
+      "channel": "agents:get",
+      "domain": "agents",
+      "method": "get",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "agents:save",
+      "domain": "agents",
+      "method": "save",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "agents:remove",
+      "domain": "agents",
+      "method": "remove",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "agents:setDefault",
+      "domain": "agents",
+      "method": "setDefault",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "agents:probeClis",
+      "domain": "agents",
+      "method": "probeClis",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "agents:connect",
+      "domain": "agents",
+      "method": "connect",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "agents:prewarm",
+      "domain": "agents",
+      "method": "prewarm",
+      "sensitive": false,
+      "hasRequest": true
+    },
+    {
+      "channel": "agents:cliEfforts",
+      "domain": "agents",
+      "method": "cliEfforts",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "agents:cliModels",
+      "domain": "agents",
+      "method": "cliModels",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "agents:cliConfig",
+      "domain": "agents",
+      "method": "cliConfig",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
       "channel": "boot:status",
       "domain": "runtime",
       "method": "status",
@@ -1427,6 +1497,83 @@
       "method": "branch",
       "sensitive": true,
       "hasRequest": true
+    },
+    {
+      "channel": "device:status",
+      "domain": "device",
+      "method": "status",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "device:request",
+      "domain": "device",
+      "method": "request",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "device:approve",
+      "domain": "device",
+      "method": "approve",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "device:deny",
+      "domain": "device",
+      "method": "deny",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "device:force",
+      "domain": "device",
+      "method": "force",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "device:openPairing",
+      "domain": "device",
+      "method": "openPairing",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "device:cancelPairing",
+      "domain": "device",
+      "method": "cancelPairing",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "device:list",
+      "domain": "device",
+      "method": "list",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "device:revoke",
+      "domain": "device",
+      "method": "revoke",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "device:lockout",
+      "domain": "device",
+      "method": "lockout",
+      "sensitive": true,
+      "hasRequest": false
+    },
+    {
+      "channel": "device:unlock",
+      "domain": "device",
+      "method": "unlock",
+      "sensitive": true,
+      "hasRequest": false
     }
   ],
   "events": [
@@ -1451,6 +1598,7 @@
     "extensions:updated",
     "extensions:viewMessage",
     "skills:updated",
+    "agents:updated",
     "mcp:updated",
     "terminal:data",
     "terminal:exit",

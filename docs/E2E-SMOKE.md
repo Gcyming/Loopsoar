@@ -3,6 +3,54 @@
 > 为什么需要：本轮改动（安全门、终端、Agent 核心、浏览器功能面）自动化测试 867+ 条全绿，
 > 但以下能力依赖真实 Electron/系统进程，只能在真机点一遍。每条给出「怎么点 + 预期 + 失败时看哪里」。
 
+## 收尾必跑：实地验收（每个项目最终收尾时执行一次）
+
+> **这不是每轮都跑的东西**，而是「宣布收尾/发版前的最后一道门」。
+> 起因：lsh 终端曾经因为多传一个 `--no-sandbox` 变成「打开就退出」，
+> 而当时单元测试全绿 —— 它们 spawn 的是 `node`，不是 `Electron`。
+> **结论：只要改动涉及「主进程 spawn 子进程 / 终端 / 工具链」，收尾必须跑真实应用。**
+
+### 1. 终端实地验收（一条命令）
+
+```bash
+LOOPSOAR_DATA_DIR="$PWD/.loopsoar-data-e2e" \
+LOOPSOAR_E2E_TERMINAL=lsh \
+LOOPSOAR_E2E_TERMINAL_CMD="echo live-ok && cd packages && pwd" \
+LOOPSOAR_E2E_SHOT="$PWD/.tmp/term-shot.png" \
+LOOPSOAR_E2E_HOLD_MS=7000 \
+node scripts/dev-gui.mjs 2>&1 | grep E2E_TERMINAL
+```
+
+预期（一条 JSON）：
+
+```json
+{"profile":"lsh","run":{"ok":true},"state":"ready","historyState":"ready","tail":"... live-ok ..."}
+```
+
+判读：`state` 必须是 `ready`（不是 `exited`/`error`），`tail` 里要有命令的真实输出。
+把 `lsh` 换成 `cmd` / `gitbash` / `python` 可逐个档位验收。
+
+### 2. Agent 工具链路验收
+
+同一套 `terminal_run` 默认走 lsh，所以上面的钩子通过即可认为 Agent 侧可用；
+另外补一条真机确认：在对话里让 Agent 执行 `ls`（不需要装 Git Bash）。
+
+### 2.5 打包产物校验（发版前必看，别只跑测试）
+
+```bash
+pnpm package:win
+ls release/app/dist            # 必须有 lshBoot.mjs / extensionWorker.mjs / scriptLoopWorker.mjs
+ls "$TEMP/loopsoar-build-<版本>/win-unpacked/resources/app.asar.unpacked/dist"   # 同上（真正可执行的那份）
+```
+
+判读：**暂存目录有、asar.unpacked 也有**，两个都要有。
+0.0.3 首包就是两处都漏（白名单 + asarUnpack），测试全绿但安装包里的终端起不来。
+
+### 3. 应用启动
+
+`LOOPSOAR_E2E_SHOT=... node scripts/dev-gui.mjs` 退出码 0，
+日志无 `PRELOAD_NOT_FOUND` / `DID_FAIL_LOAD` / `bad option`。
+
 ## 0. 启动
 
 ```bash

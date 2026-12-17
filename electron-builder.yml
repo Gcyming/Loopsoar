@@ -37,6 +37,8 @@ asar: true
 asarUnpack:
   - dist/extensionWorker.mjs
   - dist/scriptLoopWorker.mjs
+  # Loopsoar Shell：终端以 Electron-as-Node spawn 它，asar 内的文件子进程起不来
+  - dist/lshBoot.mjs
   # pdf.js 的 fake worker 用动态 import(file://) 加载；解包成真实文件最稳
   - dist/pdf.worker.mjs
 extraResources:

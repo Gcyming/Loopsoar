@@ -14,6 +14,8 @@ import { extensionsChannels } from "./extensions.js";
 import { scheduleChannels } from "./schedule.js";
 import { systemChannels } from "./system.js";
 import { shortcutsChannels } from "./shortcuts.js";
+import { agentsChannels } from "./agents.js";
+import { deviceChannels } from "./device.js";
 
 /** 域文件合并表（顺序不重要，最终按 CHANNEL_ORDER 重排）。 */
 const grouped: Record<string, ChannelBinding> = {
@@ -26,6 +28,8 @@ const grouped: Record<string, ChannelBinding> = {
   ...scheduleChannels,
   ...systemChannels,
   ...shortcutsChannels,
+  ...agentsChannels,
+  ...deviceChannels,
 };
 
 /** 原始通道顺序（与拆分前 CHANNEL_BINDINGS 的 Object.keys 一致）。 */
@@ -46,6 +50,16 @@ const CHANNEL_ORDER = [
   "perm:pending",
   "perm:respond",
   "agents:list",
+  "agents:get",
+  "agents:save",
+  "agents:remove",
+  "agents:setDefault",
+  "agents:probeClis",
+  "agents:connect",
+  "agents:prewarm",
+  "agents:cliEfforts",
+  "agents:cliModels",
+  "agents:cliConfig",
   "boot:status",
   "browser:navigate",
   "browser:screenshot",
@@ -234,6 +248,18 @@ const CHANNEL_ORDER = [
   "kernel:runLog",
   "kernel:tree",
   "kernel:branch",
+  // 远程设备访问（三档模式 / 配对 / 锁定）：全部进受信 IPC，远程侧无对应端点。
+  "device:status",
+  "device:request",
+  "device:approve",
+  "device:deny",
+  "device:force",
+  "device:openPairing",
+  "device:cancelPairing",
+  "device:list",
+  "device:revoke",
+  "device:lockout",
+  "device:unlock",
 ] as const;
 
 /** 全部通道绑定；缺失/重复会在模块加载时直接失败。 */

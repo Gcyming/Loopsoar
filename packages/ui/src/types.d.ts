@@ -5,6 +5,8 @@
 // 不再手写第二份 interface —— 契约新增字段而 UI 类型不更新时，设置页读不到该字段，
 // 而壳层 zod safeParse 会 strip 未知键、静默落回默认值，这类漂移必须由编译期消灭。
 import type { EventName, Permissions as PermissionsData, PreferencesData } from "loopsoar-contracts/schemas";
+import type { ExternalCliKind, ExternalCliProbe } from "./externalCliTypes.js";
+export type { ExternalCliKind, ExternalCliProbe };
 import type { ScheduleInput, ScheduleListResult, ScheduleRunResult, ScheduleSaveResult, ScheduledTask } from "./scheduleTypes.js";
 import type { KernelDomain } from "./kernelTypes.js";
 import type { BrowserGrantEntryView, BrowserGrantsView } from "./browserGrantTypes.js";
@@ -37,16 +39,9 @@ export interface TestProviderResult {
   message: string;
 }
 
-export interface AgentSummary {
-  id: string;
-  name: string;
-  role: string;
-  description: string | null;
-  builtin: boolean;
-  loopId: string | null;
-  toolCount: number | null;
-  isDefault: boolean;
-}
+export type { AgentSummary, AgentProfileInput } from "./agentTypes.js";
+export type { CliEffortsResult, ExternalCliKind, ExternalCliProbe, CliModelOption, PrewarmResult } from "./externalCliTypes.js";
+
 
 export interface BootStatus {
   status: string;
@@ -338,6 +333,8 @@ export interface TabState {
   pinned?: boolean;
   /** UI 侧管理页标签（历史/下载/收藏/设置）：该标签没有 URL，标签条按它显示页面名。 */
   pageKind?: ChromePageKind;
+  /** vibecoding 空白会话标签的显示名（UI 派生自 SessionMeta.title，仅展示、不入契约）。 */
+  sessionTitle?: string;
   /** 最近一次主框架加载失败（已过滤 ERR_ABORTED）。 */
   loadFailure?: {
     code: number;
@@ -853,6 +850,7 @@ export interface LoopsoarAPI {
     setBrowserControl(payload: { sessionId: string; enabled: boolean }): Promise<{ ok: boolean }>;
   };
   /** 内核引擎：事件续读 + 投影（渲染层据此复原/校正，不依赖瞬时的 chat:stream）。 */
+  device: { status(): Promise<unknown>; request(p: { mode: "view" | "chat" | "full" }): Promise<unknown>; approve(p: { code: string }): Promise<unknown>; deny(): Promise<unknown>; force(p: { mode: "view" | "chat" | "full" }): Promise<unknown>; openPairing(): Promise<unknown>; cancelPairing(): Promise<unknown>; list(): Promise<unknown>; revoke(p: { id: string }): Promise<unknown>; lockout(): Promise<unknown>; unlock(): Promise<unknown> };
   kernel: LoopsoarDomain & KernelDomain;
   /** 小芽的成长账（只读）。 */
   soul: LoopsoarDomain & { state(payload?: { limit?: number }): Promise<import("./SoulSection.js").SoulStateView> };
@@ -966,7 +964,31 @@ export interface LoopsoarAPI {
       error?: string;
     }>;
   };
-  agents: LoopsoarDomain & { list(): Promise<{ agents: AgentSummary[] }> };
+  /** 智能体档案（内部定制 + 外部 CLI 共用同一份 agents/*.json）。 */
+  agents: LoopsoarDomain & {
+    list(): Promise<{ agents: AgentSummary[]; defaultId?: string }>;
+    get(payload: { id: string }): Promise<{ ok: boolean; agent?: AgentSummary; error?: string }>;
+    save(payload: { profile: AgentProfileInput; setDefault?: boolean }): Promise<{ ok: boolean; agent?: AgentSummary; error?: string }>;
+    remove(payload: { id: string }): Promise<{ ok: boolean; error?: string }>;
+    setDefault(payload: { id: string }): Promise<{ ok: boolean; defaultId?: string; error?: string }>;
+    /** 探测本机装了哪些外部 CLI；并返回「档案目录 + CLI 可见智能体」（外部程序共用同一份配置）。 */
+    probeClis(): Promise<{ ok: boolean; clis: ExternalCliProbe[] }>;
+    /** 命令式接入：一条命令 → 一份智能体档案（可同时设为默认）。 */
+    connect(payload: { command: string; setDefault?: boolean }): Promise<{
+      ok: boolean;
+      agent?: AgentSummary;
+      transport?: "acp" | "cli";
+      resolvedBin?: string;
+      error?: string;
+    }>;
+    /** 预热已接入的外部 CLI + 按模型查档位（类型见 externalCliTypes）。 */
+    prewarm(payload?: { kinds?: ExternalCliKind[] }): Promise<PrewarmResult>;
+    cliEfforts(payload: { kind: ExternalCliKind; bin?: string; model?: string }): Promise<CliEffortsResult>;
+    /** 某个外部 CLI 自己能用的模型（菜单里作为该智能体的二级列表）。 */
+    cliModels(payload: { kind: ExternalCliKind; bin?: string }): Promise<{ ok: boolean; kind: ExternalCliKind; models: CliModelOption[]; note: string }>;
+    /** 探测本机装了哪些外部 CLI（Claude Code / Codex / OpenCode / Hermes / Gemini）。 */
+    cliConfig(): Promise<{ ok: boolean; defaultId: string; agents: { id: string; name: string; role: string; loopId?: string; workspaceRoot?: string }[]; channelPrefix: string; agentsDir: string }>;
+  };
   runtime: LoopsoarDomain & {
     status(): Promise<BootStatus>;
   };

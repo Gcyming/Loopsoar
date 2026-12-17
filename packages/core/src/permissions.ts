@@ -13,6 +13,17 @@
  * forceSensitiveConfirm），即使 browser=allow 也每次都问；用户也可随时在「设置 · 权限」把 browser 改成 confirm / deny。
  */
 import { z } from "zod";
+import {
+  PermissionModeSchema,
+  applyPermissionMode,
+  inferPermissionMode,
+  PERMISSION_MODE_META,
+  PERMISSION_MODES,
+  type PermissionMode,
+} from "loopsoar-contracts/schemas";
+
+export { applyPermissionMode, inferPermissionMode, PERMISSION_MODE_META, PERMISSION_MODES };
+export type { PermissionMode };
 
 export const PermissionDecisionSchema = z.enum(["allow", "confirm", "deny"]);
 export type PermissionDecision = z.infer<typeof PermissionDecisionSchema>;
@@ -29,12 +40,15 @@ export const PermissionsSchema = z.object({
   browser: PermissionDecisionSchema,
   workspaceRoots: z.array(z.string().max(1024)).max(20),
   confirmDangerousAlways: z.boolean(),
+  /** 权限模式：full / auto / manual / custom（缺省由 mergePermissions 按类别推断）。 */
+  mode: PermissionModeSchema.optional(),
 });
 
 export type Permissions = z.infer<typeof PermissionsSchema>;
 
 /** 默认策略：读放开、写/命令/网络每次确认、危险操作始终确认（fail-closed 基线）。 */
 export const DEFAULT_PERMISSIONS: Permissions = {
+  mode: "manual",
   read: "allow",
   write: "confirm",
   terminal: "confirm",
@@ -47,7 +61,10 @@ export const DEFAULT_PERMISSIONS: Permissions = {
 };
 
 export function mergePermissions(raw: unknown): Permissions {
-  const merged = { ...DEFAULT_PERMISSIONS, ...(typeof raw === "object" && raw !== null ? raw : {}) };
+  const rawObj = typeof raw === "object" && raw !== null ? (raw as Record<string, unknown>) : {};
+  // mode 缺省时不带默认值进 parse，否则旧配置会被强行标成 manual、无法按类别反推
+  const { mode: _defaultMode, ...defaultsWithoutMode } = DEFAULT_PERMISSIONS;
+  const merged = { ...defaultsWithoutMode, ...rawObj };
   const parsed = PermissionsSchema.safeParse(merged);
   if (!parsed.success) {
     const detail = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("；");
@@ -55,7 +72,8 @@ export function mergePermissions(raw: unknown): Permissions {
   }
   // 去重 + 去空 + 规范化（保持用户输入顺序，UI 展示更直观）
   const roots = [...new Set(parsed.data.workspaceRoots.map((r) => r.trim()).filter(Boolean))];
-  return { ...parsed.data, workspaceRoots: roots };
+  const mode = parsed.data.mode ?? inferPermissionMode(parsed.data);
+  return { ...parsed.data, mode, workspaceRoots: roots };
 }
 
 /** 供 UI 展示的类别元信息（名称/说明/影响面）。 */

@@ -16,6 +16,7 @@
 import {
   AD_BLOCK_HOST_SUFFIXES,
   AD_BLOCK_URL_PATTERNS,
+  PRIVATE_NET_RANGES,
 } from "loopsoar-contracts/security-policy";
 import {
   isBlockedHostname,
@@ -23,6 +24,7 @@ import {
   isLoopbackHostname,
   isLoopbackIp,
   isPrivateOrReservedIp,
+  type PrivateNetRange,
 } from "loopsoar-core/websearch";
 
 /** 守卫判定结果：允许或拦截（拦截必须带可读原因，用于日志/诊断）。 */
@@ -35,6 +37,32 @@ export interface BrowserRequestDecision {
 
 /** 浏览器允许的协议：页面/WebSocket 够用，且都能被 SSRF 判据覆盖。 */
 const BROWSER_SAFE_PROTOCOLS = new Set(["http:", "https:", "ws:", "wss:"]);
+
+/**
+ * 「局域网」网段：RFC1918（10/8、172.16/12、192.168/16）+ IPv6 ULA（fc00::/7）+ 链路本地 fe80::/10。
+ *
+ * 为什么不直接把 PRIVATE_NET_RANGES 整份放开：里面还有 169.254/16（云元数据 169.254.169.254）、
+ * 100.64/10、各类保留段——那些放给网页等于重新打开 SSRF。用户标签只需要访问普通局域网
+ * （如 172.19.200.2 这种内网教学站点），所以只放开真正属于 LAN 的三段 v4 + 两段 v6。
+ */
+const LAN_RANGES: readonly PrivateNetRange[] =
+  PRIVATE_NET_RANGES.filter((range) => {
+    if (range.v === 4) {
+      return (
+        range.base[0] === 10 ||
+        (range.base[0] === 172 && range.base[1] === 16) ||
+        (range.base[0] === 192 && range.base[1] === 168)
+      );
+    }
+    return range.prefix === 7 || range.prefix === 10;
+  });
+
+/** IP 是否属于可放开的局域网段（仅 RFC1918 / IPv6 ULA / 链路本地）。 */
+function isLanIp(ip: string): boolean {
+  // 回环与非法输入不算 LAN（回环单独由 allowLoopback 判定）
+  if (isLoopbackIp(ip)) return false;
+  return isPrivateOrReservedIp(ip, LAN_RANGES);
+}
 
 function allow(): BrowserRequestDecision {
   return { action: "allow" };
@@ -150,9 +178,27 @@ export function shouldBlockAgentLoopback(input: {
   return agentTab && isLoopbackTarget(input.url);
 }
 
+/** 该 webContentsId 是否已被装配层标记为 Agent 标签（无判定器时按用户标签处理）。 */
+export function isAgentTabWebContents(webContentsId: number): boolean {
+  if (!agentTabPredicate) return false;
+  try {
+    return agentTabPredicate(webContentsId);
+  } catch {
+    return false;
+  }
+}
+
 export interface BrowserRequestPolicyOptions {
   /** 是否放行回环（127.0.0.1/::1/localhost）；默认 true，`LOOPSOAR_STRICT_NET=1` 时强制关闭。 */
   allowLoopback?: boolean;
+  /**
+   * 是否放行局域网（RFC1918 私网 IP、IPv6 ULA / 链路本地、内部主机名）；默认 false。
+   *
+   * 面向**用户标签**（Electron 里用户自己输入的网址）：浏览器本来就该能打开内网站点/内网 IP；
+   * Agent 标签走严格策略（保持 false），避免 Agent 借浏览器绕开 web_fetch 的 SSRF 钉扎。
+   * 云元数据 169.254.169.254 等保留段始终拦截，不属于 LAN_RANGES。`LOOPSOAR_STRICT_NET=1` 时强制关闭。
+   */
+  allowPrivateNetwork?: boolean;
   /**
    * 广告/追踪拦截开关（缺省 true，遵循偏好 adBlockEnabled）。
    * 传函数以便装配层每次请求读取最新偏好（设置改完即时生效）；传 false 完全跳过广告判定。
@@ -171,6 +217,7 @@ export function createBrowserRequestPolicy(opts: BrowserRequestPolicyOptions = {
   // 严格模式通过环境变量全局收紧（发布版可默认开启，E2E/本地开发不设即可）
   const strictNet = process.env.LOOPSOAR_STRICT_NET === "1";
   const allowLoopback = (opts.allowLoopback ?? true) && !strictNet;
+  const allowPrivateNetwork = opts.allowPrivateNetwork === true && !strictNet;
   const adBlockEnabled = (): boolean =>
     typeof opts.adBlock === "function" ? opts.adBlock() : opts.adBlock ?? true;
 
@@ -200,14 +247,22 @@ export function createBrowserRequestPolicy(opts: BrowserRequestPolicyOptions = {
       if (isLoopbackIp(host)) {
         return allowLoopback ? allow() : block(`严格模式下拒绝回环地址 ${host}`);
       }
-      if (isPrivateOrReservedIp(host)) return block(`拒绝私网/保留地址 ${host}`);
+      if (isPrivateOrReservedIp(host)) {
+        if (allowPrivateNetwork && isLanIp(host)) return allow();
+        return block(`拒绝私网/保留地址 ${host}`);
+      }
       return allow();
     }
 
     if (isLoopbackHostname(host)) {
       return allowLoopback ? allow() : block(`严格模式下拒绝回环主机名 ${host}`);
     }
-    if (isBlockedHostname(host)) return block(`拒绝内部主机名 ${host}`);
+    if (isBlockedHostname(host)) {
+      // 用户标签放行内网主机名（如 http://intranet/、printer.local）：
+      // 同步层不拦截，交给异步 DNS 层判定解析结果是否仍属于 LAN（元数据域名解析到
+      // 169.254.169.254 会被 DNS 层拒绝，不会因为这里放行而泄漏）。
+      if (!allowPrivateNetwork) return block(`拒绝内部主机名 ${host}`);
+    }
 
     // 广告/追踪：放最后判——内网/危险地址的拦截原因优先展示（安全告警不被广告拦截掩盖）
     if (adBlockEnabled()) {
@@ -254,6 +309,8 @@ export function createBrowserRequestChecker(options: BrowserRequestCheckerOption
   // 保证 DNS 层与 URL 层对「回环」态度一致（严格模式下两处都拒绝）。
   const loopbackAllowed =
     policy("http://127.0.0.1/").action === "allow" || policy("http://[::1]/").action === "allow";
+  // 局域网是否被允许：同理由策略对规范 LAN 地址的判定反推。
+  const lanAllowed = policy("http://10.0.0.1/").action === "allow";
 
   const readCache = (host: string): BrowserRequestDecision | null => {
     const hit = cache.get(host);
@@ -316,12 +373,20 @@ export function createBrowserRequestChecker(options: BrowserRequestCheckerOption
       decision = block(`主机名 ${host} 解析出非法地址`);
     } else {
       const loopbacks = ips.filter((ip) => isLoopbackIp(ip));
-      const internal = ips.find((ip) => !isLoopbackIp(ip) && isPrivateOrReservedIp(ip));
-      if (internal) {
-        decision = block(`主机名 ${host} 解析到私网/保留地址 ${internal}`);
+      const internal = ips.filter((ip) => !isLoopbackIp(ip) && isPrivateOrReservedIp(ip));
+      const blockedInternal = internal.find((ip) => !(lanAllowed && isLanIp(ip)));
+      if (blockedInternal) {
+        const internalBlocked = blockedInternal;
+        decision = block(`主机名 ${host} 解析到私网/保留地址 ${internalBlocked}`);
       } else if (loopbacks.length > 0 && loopbacks.length !== ips.length) {
-        // 同时解析出回环与公网：典型 DNS rebinding 特征，fail-closed
-        decision = block(`主机名 ${host} 解析结果混有回环与非回环地址`);
+        // 同时解析出回环与非回环：典型 DNS rebinding 特征，fail-closed；
+        // 但用户标签允许 LAN 时，回环 + LAN 同属内网，放行。
+        const others = ips.filter((ip) => !isLoopbackIp(ip));
+        if (lanAllowed && others.every((ip) => isLanIp(ip))) {
+          decision = allow();
+        } else {
+          decision = block(`主机名 ${host} 解析结果混有回环与非回环地址`);
+        }
       } else if (loopbacks.length > 0 && !loopbackAllowed) {
         decision = block(`严格模式下拒绝解析到回环的主机名 ${host}`);
       } else {

@@ -12,6 +12,8 @@ import type { BrowserHost } from "./browserHost.js";
 import type { BrowserExtensionHost } from "./browserExtensions.js";
 
 export interface E2eHooksContext {
+  /** 终端管理器（LOOPSOAR_E2E_TERMINAL 验收用；未装配时返回 null）。 */
+  getTerminals?(): TerminalLike | null;
   getBrowserHost(): BrowserHost | null;
   getBrowserExtensionsHost(): BrowserExtensionHost | null;
   getAgentWindow(): AgentWindowManager | null;
@@ -19,7 +21,17 @@ export interface E2eHooksContext {
   pushToRenderer(event: string, payload: unknown): void;
 }
 
+/** 终端管理器的最小接口（避免 e2e 钩子反向依赖 terminalSession 实现细节）。 */
+export interface TerminalLike {
+  open(input: { profile: never }): Promise<{ terminalId: string }>;
+  run(terminalId: string, command: string): Promise<{ ok: boolean; error?: string }>;
+  history(terminalId: string): { data: string; state: string } | null;
+  list(): { terminalId: string; state: string; profile: string }[];
+}
+
 export interface E2eHooks {
+  /** 打开终端、跑一条命令、把状态与输出打到日志（真实链路验收，不是 mock）。 */
+  scheduleE2ETerminal(win: BrowserWindow): void;
   scheduleE2EScreenshot(win: BrowserWindow): void;
   scheduleE2EDemoChat(win: BrowserWindow): void;
   scheduleE2ESidebarRailHover(win: BrowserWindow): void;
@@ -31,8 +43,20 @@ export interface E2eHooks {
   scheduleE2EConfirmShot(win: BrowserWindow): void;
 }
 
+/**
+ * 终端管理器持有位：ctx 在 core 服务创建之前就构造好了，所以用 setter 后置注入。
+ * 生产态没人调用它，值一直是 null。
+ */
+let e2eTerminals: TerminalLike | null = null;
+
+/** 由 index.ts 在 core 服务就绪后注入（仅供 E2E 验收使用）。 */
+export function setE2eTerminals(manager: TerminalLike | null): void {
+  e2eTerminals = manager;
+}
+
 /** 打包态的空实现：安装包里不安装任何 E2E 钩子（环境变量不能成为执行入口）。 */
 const NOOP_E2E_HOOKS: E2eHooks = {
+  scheduleE2ETerminal: () => undefined,
   scheduleE2EScreenshot: () => undefined,
   scheduleE2EDemoChat: () => undefined,
   scheduleE2ESidebarRailHover: () => undefined,
@@ -48,6 +72,50 @@ export function createE2eHooks(ctx: E2eHooksContext): E2eHooks {
   // 安全门：E2E 钩子能执行任意 JS / 截图 / 改窗口，只允许在开发态启用。
   if (app.isPackaged) return NOOP_E2E_HOOKS;
 /** E2E/验收截图钩子：设置 LOOPSOAR_E2E_SHOT=<path> 时，加载完成后（可选先导航）截图并退出。 */
+/**
+ * 终端验收钩子：LOOPSOAR_E2E_TERMINAL=lsh 时，在真实主进程里开一个终端、跑一条命令，
+ * 把 state 与输出打到日志。
+ *
+ * 为什么必须有它：lsh 曾经因为多传一个 --no-sandbox 导致「打开就退出」，
+ * 而单元测试全绿 —— 它们 spawn 的是 node，不是 Electron。这个钩子跑的就是线上那条路径。
+ */
+function scheduleE2ETerminal(win: BrowserWindow): void {
+  const profile = process.env.LOOPSOAR_E2E_TERMINAL;
+  if (!profile) return;
+  win.webContents.once("did-finish-load", () => {
+    setTimeout(() => {
+      void (async () => {
+        const manager = ctx.getTerminals?.() ?? e2eTerminals;
+        if (!manager) {
+          console.log("E2E_TERMINAL", JSON.stringify({ error: "终端管理器未装配" }));
+          return;
+        }
+        try {
+          const info = await manager.open({ profile: profile as never });
+          await new Promise((resolve) => setTimeout(resolve, 600));
+          const command = process.env.LOOPSOAR_E2E_TERMINAL_CMD ?? "echo e2e-terminal-ok";
+          const ran = await manager.run(info.terminalId, command);
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+          const history = manager.history(info.terminalId);
+          const live = manager.list().find((item) => item.terminalId === info.terminalId);
+          console.log(
+            "E2E_TERMINAL",
+            JSON.stringify({
+              profile,
+              run: ran,
+              state: live ? live.state : null,
+              historyState: history ? history.state : null,
+              tail: (history ? history.data : "").slice(-400),
+            }),
+          );
+        } catch (error) {
+          console.log("E2E_TERMINAL", JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+        }
+      })();
+    }, 1200);
+  });
+}
+
 function scheduleE2EScreenshot(win: BrowserWindow): void {
   const shotPath = process.env.LOOPSOAR_E2E_SHOT;
   if (!shotPath) return;
@@ -1197,6 +1265,7 @@ function scheduleE2EConfirmShot(win: BrowserWindow): void {
 
 
   return {
+    scheduleE2ETerminal,
     scheduleE2EScreenshot,
     scheduleE2EDemoChat,
     scheduleE2ESidebarRailHover,

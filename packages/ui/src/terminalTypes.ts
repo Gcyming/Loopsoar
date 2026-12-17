@@ -6,7 +6,7 @@
 /* ── 终端（持久多环境终端；P0 应用内终端面板） ── */
 
 /** 终端配置档：不同解释器 / 工具链环境（与 contracts 的 TerminalProfileKeySchema 对齐）。 */
-export type TerminalProfileKey = "cmd" | "powershell" | "gitbash" | "python" | "node" | "cpp";
+export type TerminalProfileKey = "lsh" | "cmd" | "powershell" | "gitbash" | "python" | "node" | "cpp";
 
 /** 配置档种类（shell 环境 / 解释器 REPL / 编译器工具链）。 */
 export type TerminalProfileKind = "shell" | "interpreter" | "toolchain";

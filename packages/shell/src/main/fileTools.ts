@@ -16,7 +16,7 @@ const MAX_OLD_BYTES = 200_000;
 const DIFF_OPEN = "[__loops_diff__]";
 const DIFF_CLOSE = "[/__loops_diff__]";
 
-function encodeMarker(payload: { path: string; oldText: string; newText: string }): string {
+export function encodeMarker(payload: { path: string; oldText: string; newText: string }): string {
   return `${DIFF_OPEN}${Buffer.from(JSON.stringify(payload), "utf8").toString("base64")}${DIFF_CLOSE}`;
 }
 
@@ -34,6 +34,9 @@ function diffStat(oldText: string, newText: string): { add: number; del: number 
   const removed = [...oldSet.values()].reduce((sum, count) => sum + count, 0);
   return { add: added, del: removed };
 }
+
+/** 文件效率契约（批量读 / 版本校验写）与 fileTools 同属「文件域」，在这里再导出省一处 import。 */
+export { registerFileOpsTools } from "./fileOpsTools.js";
 
 function resolveInside(root: string, relative: string): { ok: true; target: string; rel: string } | { ok: false; reason: string } {
   const target = path.resolve(root, relative);

@@ -4,7 +4,9 @@
  *
  * 设计原则：
  *   · 按文件内容+扩展名分派，错误返回可读文案，绝不把解析异常抛给工具循环；
- *   · 所有格式只抽可见文本，不还原版面/样式/图片；旧版二进制（.doc/.xls/.ppt）明确提示另存；
+ *   · 所有格式只抽可见文本，不还原版面/样式/图片；
+ *   · 旧版二进制（.doc/.xls/.ppt）走 OLE 复合文档解析（officeCfb + officePpt/Doc/Xls）：
+ *     这类格式的课件/讲义大量存在，"请另存"等于把没装 Office 的成本转嫁给用户；
  *   · 复用 officeZip 的条目上限/加密/zip bomb 防护，不新增解析依赖。
  */
 import fs from "node:fs";
@@ -12,6 +14,11 @@ import path from "node:path";
 import { z } from "zod";
 import type { ToolRegistry, ToolResult } from "loopsoar-core/tools/registry";
 import { extractDocxText, extractXlsxText } from "./documentTools.js";
+import { CfbError, isCfb, openCfb } from "./officeCfb.js";
+import { extractDocText } from "./officeDoc.js";
+import { extractMetafileText, layoutMetafileText } from "./officeMetafile.js";
+import { extractPptText } from "./officePpt.js";
+import { extractXlsText } from "./officeXls.js";
 import { decodeXmlEntities, normalizeOfficeText } from "./officeXml.js";
 import { MAX_OFFICE_BYTES, OfficeZipError, hasZipMagic, readZipEntry } from "./officeZip.js";
 import { extractPdfText } from "./pdfTools.js";
@@ -29,7 +36,16 @@ export type OfficeKind =
   | "rtf"
   | "delimited"
   | "pdf"
+  /** 旧版二进制 Word（.doc） */
+  | "doc"
+  /** 旧版二进制 Excel（.xls） */
+  | "xls"
+  /** 旧版二进制 PowerPoint（.ppt） */
+  | "ppt"
+  /** 仍是无法处理的 OLE 文档（加密 OOXML 等） */
   | "legacy"
+  /** 矢量图元文件（.wmf/.emf）：可直接读出里面的文字（公式/框图标注） */
+  | "metafile"
   | "unknown";
 
 const WORD_EXT = new Set([".docx", ".docm", ".dotx", ".dotm"]);
@@ -365,8 +381,39 @@ export function detectOfficeKind(buffer: Buffer, file: string): OfficeKind {
   if (ext === ".csv" || ext === ".tsv") return "delimited";
   if (ext === ".rtf" || buffer.subarray(0, 5).toString("latin1").toLowerCase() === "{\\rtf") return "rtf";
   if (ext === ".fodt" || ext === ".fods" || ext === ".fodp") return "odf";
-  // OLE 复合文档：旧版 .doc/.xls/.ppt，或加密的 OOXML（扩展名仍是 .docx 等）。
-  if (buffer.length >= 8 && buffer.readUInt32BE(0) === 0xd0cf11e0) return "legacy";
+  /**
+   * 矢量图元文件：扩展名 + 头双重判据。
+   * WMF 头有两种（可放置标记 / 18 字节头），EMF 头是 " EMF"。
+   * 注意 PowerPoint 的嵌入 WMF 是「14 字节头 + zlib」，这里只按扩展名放行，
+   * 真正的变体判别交给 officeMetafile 的解析器（它会先试 inflate）。
+   */
+  if (ext === ".wmf" || ext === ".emf") return "metafile";
+  /**
+   * OLE 复合文档：旧版 .doc/.xls/.ppt，或加密的 OOXML（扩展名仍是 .docx 等）。
+   *
+   * 扩展名在这里只是**提示**：真实的 97-2003 文件经常被改名（`.ppt` 里装的是 doc），
+   * 所以按内容判定优先 —— 看流名（PowerPoint Document / WordDocument / Workbook）
+   * 比看后缀可靠。判不出来才回落到"提示另存"。
+   */
+  // 只看前 4 字节就判「像 OLE」：签名后半段在个别损坏/加密文件里会不匹配，
+  // 那种文件仍应给出"OLE 容器解析失败"的可读结论，而不是"无法识别的格式"。
+  const looksCfb = buffer.length >= 8 && buffer.readUInt32BE(0) === 0xd0cf11e0;
+  if (looksCfb) {
+    if (isCfb(buffer)) {
+      try {
+        const cfb = openCfb(buffer);
+        if (cfb.has("PowerPoint Document")) return "ppt";
+        if (cfb.has("WordDocument")) return "doc";
+        if (cfb.has("Workbook") || cfb.has("Book")) return "xls";
+      } catch {
+        // 容器损坏：交给 legacy 分支给出可读原因，不在这里吞掉
+      }
+    }
+    if (ext === ".ppt" || ext === ".pps" || ext === ".pot") return "ppt";
+    if (ext === ".doc" || ext === ".dot") return "doc";
+    if (ext === ".xls" || ext === ".xlt") return "xls";
+    return "legacy";
+  }
   if (!hasZipMagic(buffer)) return "unknown";
   if (readZipEntry(buffer, "word/document.xml")) return "docx";
   if (readZipEntry(buffer, "xl/workbook.xml") || readZipEntry(buffer, "xl/worksheets/sheet1.xml")) return "xlsx";
@@ -420,11 +467,100 @@ export async function extractOfficeText(file: string, options: OfficeReadOptions
       const note = result.parsedPages < result.pages ? `\n（已解析前 ${result.parsedPages}/${result.pages} 页）` : "";
       return { kind, text: result.text ? `${result.text}${note}` : `[空文本] PDF 共 ${result.pages} 页，未找到文本层（可能是扫描件，需要 OCR）${note}` };
     }
+    /**
+     * 独立图片文件（.wmf/.emf）：它们不是位图而是绘图命令流，
+     * 直接读文字就能拿到公式/框图标注 —— 这是「位图里读不到」之外的可解情形。
+     */
+    case "metafile": {
+      const parsed = extractMetafileText(buffer);
+      const laid = layoutMetafileText(parsed.texts);
+      if (!laid) {
+        const warn = parsed.warnings.length > 0 ? `（${parsed.warnings.join("；")}）` : "";
+        return { kind, text: `[空文本] 元文件里没有文字记录${warn}；若内容以位图嵌入，需要 OCR` };
+      }
+      return { kind, text: `[矢量图文字 · ${parsed.format}]\n${laid}` };
+    }
+    case "ppt":
+      return { kind, text: extractLegacyPpt(buffer, options) };
+    case "doc":
+      return { kind, text: extractLegacyDoc(buffer) };
+    case "xls":
+      return { kind, text: extractLegacyXls(buffer, options) };
     case "legacy":
-      throw new Error("检测到 OLE 复合文档（旧版 .doc/.xls/.ppt，或加密的 OOXML）；请先解密/另存为 .docx/.xlsx/.pptx 或 PDF 后再读取");
+      throw new Error("检测到 OLE 复合文档，但里面没有 PowerPoint/Word/Excel 的正文流（可能是加密文档或其它 OLE 应用）；请解密或另存后再读取");
     default:
-      throw new Error("无法识别的办公文档格式（支持 DOCX/XLSX/PPTX/ODT/ODS/ODP/RTF/CSV/TSV/PDF）");
+      throw new Error("无法识别的办公文档格式（支持 DOCX/DOC、XLSX/XLS、PPTX/PPT、ODT/ODS/ODP、RTF、CSV/TSV、PDF）");
   }
+}
+
+/* ── 旧版二进制格式（OLE）分派 ── */
+
+/** `.ppt`：按 Slide / Notes 容器归位，并尽量把嵌入图片里的公式文字一起带出来。 */
+function extractLegacyPpt(buffer: Buffer, options: OfficeReadOptions): string {
+  const cfb = openCfb(buffer);
+  const stream = cfb.stream("PowerPoint Document");
+  if (!stream) throw new Error("OLE 容器里没有 PowerPoint Document 流");
+  const parsed = extractPptText(stream);
+  const limit = options.maxSlides ?? MAX_SLIDES;
+  const blocks: string[] = [];
+  let used = 0;
+  for (const slide of parsed.slides) {
+    if (used >= limit) {
+      blocks.push(`…（已截断，共 ${parsed.slides.length} 页，只输出前 ${limit} 页）`);
+      break;
+    }
+    if (slide.lines.length === 0) continue;
+    const title = slide.notes ? `=== 第 ${slide.index} 页（备注） ===` : `=== 第 ${slide.index} 页 ===`;
+    blocks.push([title, ...slide.lines].join("\n"));
+    used += 1;
+  }
+  if (blocks.length === 0) {
+    const warn = parsed.warnings.length > 0 ? `（${parsed.warnings.join("；")}）` : "";
+    return `[空文本] 旧版 .ppt 里没有提取到文字${warn}；公式/图形若以位图嵌入，本机无 OCR 时读不到`;
+  }
+  const tail = parsed.warnings.length > 0 ? `\n\n[解析提示] ${parsed.warnings.join("；")}` : "";
+  return blocks.join("\n\n") + tail;
+}
+
+/** `.doc`：主文档正文（piece table）。 */
+function extractLegacyDoc(buffer: Buffer): string {
+  const cfb = openCfb(buffer);
+  const word = cfb.stream("WordDocument");
+  if (!word) throw new Error("OLE 容器里没有 WordDocument 流");
+  // 表流名由 FIB 的 fWhichTblStm 决定，两个都备着
+  const table = cfb.stream("1Table") ?? cfb.stream("0Table");
+  const parsed = extractDocText(word, table);
+  const tail = parsed.warnings.length > 0 ? `\n\n[解析提示] ${parsed.warnings.join("；")}` : "";
+  if (!parsed.text) {
+    return `[空文本] 旧版 .doc 里没有提取到正文${tail || "（该文档结构异常，建议另存为 .docx）"}`;
+  }
+  return parsed.text + tail;
+}
+
+/** `.xls`：按工作表输出，制表符分隔单元格（与 xlsx 分支口径一致）。 */
+function extractLegacyXls(buffer: Buffer, options: OfficeReadOptions): string {
+  const cfb = openCfb(buffer);
+  const stream = cfb.stream("Workbook") ?? cfb.stream("Book");
+  if (!stream) throw new Error("OLE 容器里没有 Workbook/Book 流");
+  const parsed = extractXlsText(stream);
+  const maxSheets = options.maxSheets ?? 20;
+  const blocks: string[] = [];
+  let used = 0;
+  for (const sheet of parsed.sheets) {
+    if (used >= maxSheets) {
+      blocks.push(`…（已截断，共 ${parsed.sheets.length} 张工作表）`);
+      break;
+    }
+    if (sheet.rows.length === 0) continue;
+    blocks.push([`=== ${sheet.name} ===`, ...sheet.rows.map((cells) => cells.join("\t"))].join("\n"));
+    used += 1;
+  }
+  if (blocks.length === 0) {
+    const warn = parsed.warnings.length > 0 ? `（${parsed.warnings.join("；")}）` : "";
+    return `[空文本] 旧版 .xls 里没有提取到单元格文本${warn}`;
+  }
+  const tail = parsed.warnings.length > 0 ? `\n\n[解析提示] ${parsed.warnings.join("；")}` : "";
+  return blocks.join("\n\n") + tail;
 }
 
 function clip(text: string, limit: number): string {
@@ -435,7 +571,7 @@ export function registerOfficeTools(registry: ToolRegistry): void {
   registry.register({
     name: "office_read",
     description:
-      "统一读取办公文档的纯文本：DOCX/DOCM、XLSX/XLSM、PPTX/PPTM、ODT/ODS/ODP、RTF、CSV/TSV、PDF 文本层。按内容自动识别；不还原版面/样式/图片，扫描 PDF 需 OCR；旧版 .doc/.xls/.ppt 需先另存。",
+      "统一读取办公文档的纯文本：DOCX/DOCM、**旧版 .doc**、XLSX/XLSM、**旧版 .xls**、PPTX/PPTM、**旧版 .ppt**、ODT/ODS/ODP、RTF、CSV/TSV、PDF 文本层。按内容自动识别（不看后缀也能认）；不还原版面/样式/图片，扫描件与位图里的文字需 OCR（WMF/EMF 矢量图的文字可直接读出）。",
     permissions: { read: true },
     schema: z.object({
       path: z.string().min(1).max(1000),
@@ -477,6 +613,10 @@ export function registerOfficeTools(registry: ToolRegistry): void {
       } catch (err) {
         if (err instanceof OfficeZipError) {
           return { ok: false, content: `[错误] ${err.message}（${err.code}）` };
+        }
+        if (err instanceof CfbError) {
+          // OLE 容器层失败：给出分类码，便于判断"文件损坏"还是"格式不支持"
+          return { ok: false, content: `[错误] 旧版 Office 容器解析失败：${err.message}（${err.code}）` };
         }
         return { ok: false, content: `[错误] ${err instanceof Error ? err.message : String(err)}` };
       }

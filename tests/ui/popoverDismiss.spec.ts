@@ -100,7 +100,12 @@ describe("dismissAllPopovers（全局收起入口）", () => {
     // 搜索主页/加载中/错误页时原生视图本来就是隐藏的，不能拿旧网页截图当底图。
     expect(hook).toContain("nativePageVisible");
     expect(app).toContain("nativePageVisible");
-    expect(app).toMatch(/popoverOverPage[\s\S]{0,200}setOverlay\(\{ open: overlay \}\)/);
+    // 让位改为共享原因登记表（原生浮层 / Vibecoding / 拖拽互不踩踏）：
+    // App 把 popoverOverPage 作为原因之一交给 useNativeAppOverlay，登记表再决定是否隐藏原生视图。
+    expect(app).toMatch(/useNativeAppOverlay\(api,\s*baseOverlay\s*\|\|\s*popoverOverPage/);
+    const reasons = read("packages/ui/src/nativeOverlayReasons.ts");
+    expect(reasons).toContain("api?.browser.setOverlay({ open: reasons.size > 0 })");
+    expect(reasons).toContain("setOverlayReason(");
     expect(app).not.toMatch(/anyPopoverOpen;\s*\n\s*void api\.browser\.setOverlay/);
     const popover = read("packages/ui/src/popover.ts");
     expect(popover).toContain("export function useAnyPopoverOpen");
@@ -159,6 +164,8 @@ describe("dismissAllPopovers（全局收起入口）", () => {
     // 新建会话/新标签统一走 createFreshSessionAndTab（内部先 dismissAllPopovers）
     expect(app).toMatch(/const createFreshSessionAndTab[\s\S]{0,400}dismissAllPopovers\(\)/);
     expect(actions).toMatch(/const newSession[\s\S]{0,200}createFreshSessionAndTab/);
-    expect(actions).toMatch(/const switchSession[\s\S]{0,200}dismissAllPopovers\(\)/);
+    // switchSession 拆出 applySessionSwitch（外层登记模式 carry，内部先收浮层）
+    expect(actions).toMatch(/const applySessionSwitch[\s\S]{0,200}dismissAllPopovers\(\)/);
+    expect(actions).toMatch(/const switchSession[\s\S]{0,400}applySessionSwitch\(/);
   });
 });

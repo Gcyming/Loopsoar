@@ -4,7 +4,8 @@
  * 为什么不做「一条命令 spawn 一次」：交互式环境（python/node REPL、vcvars 工具链环境、
  * 长驻服务、watch 模式）依赖进程内状态，一次性进程无法覆盖；但持久进程会放大风险面，因此：
  *   · 环境变量白名单（buildTerminalEnv）——绝不把宿主密钥 / LOOPSOAR_* 业务变量带进子进程；
- *   · input()/run() 的完整命令行先过 hardRuleCheck（fail-closed：命中只提示、绝不写入 stdin）；
+ *   · input()/run() 的完整命令行先过命令闸门（只拦不可逆/系统级操作，不拦「装依赖」这类
+ *     环境洁癖；见 lsh/commandGates.ts）；
  *   · cwd 必须落在会话工作根内（symlink 先解析真实路径再判，防链接逃逸）；
  *   · 空闲回收 + 并发上限 + 退出注销 + 进程树清理（Windows taskkill /T /F），防进程泄漏。
  *
@@ -17,21 +18,32 @@ import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { StringDecoder } from "node:string_decoder";
+import { OutputDecoder } from "./outputText.js";
 import {
   TERMINAL_BUFFER_BYTES,
   TERMINAL_IDLE_MS,
   TERMINAL_INPUT_MAX_BYTES,
   TERMINAL_MAX_SESSIONS,
 } from "loopsoar-contracts/security-policy";
-import { hardRuleCheck } from "loopsoar-core/tools/hard_rules";
+import { evaluateCommandGate } from "./lsh/commandGates.js";
+import { bashCwdExtras, isBashCommand } from "./lsh/realBash.js";
 import {
   buildTerminalEnv,
   detectTerminalProfiles,
   resolveProfile,
+  resolveLshRuntime,
   type TerminalProfileInfo,
   type TerminalProfileKey,
 } from "./terminalProfiles.js";
+
+/**
+ * 单次 stdin 写入上限：16KB → 1MB。
+ *
+ * 16_384 字节是契约里的旧值，实际效果是「往终端粘贴一段 300 行的脚本被拒绝」——
+ * 用户看到的是「输入超过上限」，而他要的只是跑一段脚本。真 bash 接管后多行粘贴是常态，
+ * 因此这里在契约值之上放宽（取两者较大值，契约变大时自动跟随）。
+ */
+const INPUT_MAX_BYTES = Math.max(TERMINAL_INPUT_MAX_BYTES, 1024 * 1024);
 
 /** 终端实例状态（UI 只认这四个值，不额外引入 running/closed）。 */
 export type TerminalState = "starting" | "ready" | "exited" | "error";
@@ -77,7 +89,7 @@ interface LiveSession {
   idleTimer: NodeJS.Timeout | null;
   /** 强杀兜底：taskkill 后 5s 仍无 exit 事件时强制收尾，避免僵尸会话占并发额度。 */
   killerTimer: NodeJS.Timeout | null;
-  decoder: StringDecoder;
+  decoder: OutputDecoder;
   /** cmd/powershell 的 stdin 需要 CRLF 行尾；posix 解释器用 LF。 */
   lineEnding: "\r\n" | "\n";
   exited: boolean;
@@ -152,7 +164,7 @@ export class TerminalSessionManager {
       flushTimer: null,
       idleTimer: null,
       killerTimer: null,
-      decoder: new StringDecoder("utf8"),
+      decoder: new OutputDecoder(),
       lineEnding: isCmdLike(persistent.command) ? "\r\n" : "\n",
       exited: false,
       closed: false,
@@ -162,10 +174,14 @@ export class TerminalSessionManager {
 
     let child: ChildProcess;
     try {
+      // cwd 由 spawn 的 cwd 选项传入（Node 侧是 Windows 路径，没问题）；
+      // 但如果把这条件路径也放进环境变量，bash 会把 `C:\a` 的反斜杠当转义 —— 所以先转成 /c/a。
+      const spawnEnv = { ...buildTerminalEnv(), ...(persistent.env ?? {}) };
+      if (isBashCommand(persistent.command)) Object.assign(spawnEnv, bashCwdExtras(cwd));
       child = spawn(persistent.command, persistent.args, {
         cwd,
         // 白名单环境 + 配置档专用追加（如 MinGW 的 PATH 前缀）
-        env: { ...buildTerminalEnv(), ...(persistent.env ?? {}) },
+        env: spawnEnv,
         stdio: ["pipe", "pipe", "pipe"],
         windowsHide: true,
         // C++/MSVC 需要保留 call "C:\Program Files\..." 里的引号（见 TerminalSpawnSpec.verbatim）
@@ -217,15 +233,15 @@ export class TerminalSessionManager {
     }
     if (typeof data !== "string" || data.length === 0) return { ok: false, error: "输入为空" };
     const bytes = Buffer.byteLength(data, "utf8");
-    if (bytes > TERMINAL_INPUT_MAX_BYTES) {
-      return { ok: false, error: `输入超过上限（${bytes} 字节 > ${TERMINAL_INPUT_MAX_BYTES} 字节）` };
+    if (bytes > INPUT_MAX_BYTES) {
+      return { ok: false, error: `输入超过上限（${bytes} 字节 > ${INPUT_MAX_BYTES} 字节）` };
     }
     try {
       if (/[\r\n]/.test(data)) {
-        // 逐行判断：多行输入里夹带危险命令同样拦截（只提示，不写入 stdin）
+        // 逐行判断：多行输入里夹带不可逆命令同样拦截（只提示，不写入 stdin）
         for (const line of data.split(/\r?\n/)) {
-          const verdict = hardRuleCheck(line);
-          if (verdict.blocked) return this.blockedInput(session, verdict.reason);
+          const gate = evaluateCommandGate(line);
+          if (gate.blocked) return this.blockedInput(session, gate.reason);
         }
       }
       session.child.stdin.write(data);
@@ -246,8 +262,8 @@ export class TerminalSessionManager {
     const line = typeof command === "string" ? command.trim() : "";
     if (!line) return { ok: false, error: "命令为空" };
     for (const candidate of line.split(/\r?\n/)) {
-      const verdict = hardRuleCheck(candidate);
-      if (verdict.blocked) return this.blockedInput(session, verdict.reason);
+      const gate = evaluateCommandGate(candidate);
+      if (gate.blocked) return this.blockedInput(session, gate.reason);
     }
     try {
       session.child.stdin.write(`${line}${session.lineEnding}`);
@@ -260,8 +276,14 @@ export class TerminalSessionManager {
 
   /**
    * 中断当前命令（UI 的 Ctrl+C）。
-   * Windows 下管道 stdin 的 ^C 不会触发控制台中断信号，只能补进程树终止（终端随之 exited）；
-   * POSIX 下向进程组发 SIGINT，保留终端本身。
+   *
+   * 两条路径必须分开（以前只有一条，于是真 bash 上「Ctrl+C 没反应」）：
+   *   · 内置解释器（lsh 兜底）：它自己监听 stdin 里的 `\x03`，写进去就能中止当前命令，
+   *     会话（cwd/env/历史）完整保留 —— 这是它唯一比真 bash 更强的地方；
+   *   · 真 bash：stdio 是管道、没有 PTY，`\x03` 只是普通字节，bash 不会把它当成中断。
+   *     所以 POSIX 上向进程组发 SIGINT（bash 自己回到提示符，状态保留）；
+   *     Windows 上没有可用的等价信号，只能 taskkill 整棵树（代价：这个终端的会话状态丢失，
+   *     面板会显示 exited —— 这是非 PTY 终端的物理限制，不是策略选择）。
    */
   interrupt(terminalId: string): boolean {
     const session = this.sessions.get(terminalId);
@@ -272,6 +294,11 @@ export class TerminalSessionManager {
       child.stdin?.write("\x03");
     } catch {
       // 进程可能刚好退出
+    }
+    // 只有「lsh 档且真的在跑内置解释器」才吃 \x03 这条轻路径
+    if (session.info.profile === "lsh" && resolveLshRuntime().kind === "lsh") {
+      this.touchIdle(session);
+      return true;
     }
     if (process.platform === "win32") {
       this.terminate(session);
@@ -340,11 +367,15 @@ export class TerminalSessionManager {
   history(terminalId: string): TerminalHistory | null {
     const session = this.sessions.get(terminalId);
     if (!session) return null;
+    // 回放缓冲按字节裁剪，可能截断在多字节字符中间；用宽容解码器重算，避免回放出现 U+FFFD
+    const raw = Buffer.concat(session.ring, session.ringBytes);
+    const decoder = new OutputDecoder();
+    const data = decoder.write(raw) + decoder.end();
     return {
       terminalId,
       profile: session.info.profile,
       state: session.info.state,
-      data: Buffer.concat(session.ring, session.ringBytes).toString("utf8"),
+      data,
     };
   }
 

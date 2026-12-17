@@ -10,10 +10,10 @@ import type { LoopsoarAPI, TraceReportView } from "./types.js";
 const S = {
   box: { border: `1px solid ${BRAND.border}`, borderRadius: 10, padding: 12, marginTop: 12, background: BRAND.inkPanel },
   title: { fontSize: 13, fontWeight: 700, color: BRAND.linen, marginBottom: 6 },
-  hint: { fontSize: 11.5, color: BRAND.linenFaint, lineHeight: 1.7, marginBottom: 8 },
+  hint: { fontSize: 12, color: BRAND.linenFaint, lineHeight: 1.7, marginBottom: 8 },
   chips: { display: "flex", flexWrap: "wrap" as const, gap: 8, marginBottom: 10 },
   chip: { border: `1px solid ${BRAND.border}`, borderRadius: 8, padding: "6px 9px", minWidth: 92 },
-  chipKey: { fontSize: 10.5, color: BRAND.linenFaint },
+  chipKey: { fontSize: 11, color: BRAND.linenFaint },
   chipVal: { fontSize: 14, fontWeight: 700, color: BRAND.linen, fontFamily: "ui-monospace, Consolas, monospace" },
   btn: {
     padding: "5px 11px",
@@ -24,16 +24,16 @@ const S = {
     fontSize: 12,
     cursor: "pointer",
   },
-  table: { width: "100%", borderCollapse: "collapse" as const, fontSize: 11.5 },
+  table: { width: "100%", borderCollapse: "collapse" as const, fontSize: 12 },
   th: { textAlign: "left" as const, color: BRAND.linenFaint, fontWeight: 600, padding: "3px 6px", borderBottom: `1px solid ${BRAND.border}` },
   td: { padding: "3px 6px", borderBottom: `1px solid ${BRAND.border}`, color: BRAND.linenMuted },
   mono: { fontFamily: "ui-monospace, Consolas, monospace", fontSize: 11 },
   event: { display: "flex", gap: 8, alignItems: "baseline", padding: "3px 0", borderBottom: `1px solid ${BRAND.border}` },
-  time: { width: 62, flexShrink: 0, color: BRAND.linenFaint, fontFamily: "ui-monospace, Consolas, monospace", fontSize: 10.5 },
-  kind: { width: 38, flexShrink: 0, fontSize: 10.5, color: BRAND.linenFaint },
+  time: { width: 62, flexShrink: 0, color: BRAND.linenFaint, fontFamily: "ui-monospace, Consolas, monospace", fontSize: 11 },
+  kind: { width: 38, flexShrink: 0, fontSize: 11, color: BRAND.linenFaint },
   bad: { color: BRAND.danger },
-  note: { fontSize: 10.5, color: BRAND.linenFaint, lineHeight: 1.6, marginTop: 8 },
-  err: { fontSize: 11.5, color: BRAND.danger, lineHeight: 1.6 },
+  note: { fontSize: 11, color: BRAND.linenFaint, lineHeight: 1.6, marginTop: 8 },
+  err: { fontSize: 12, color: BRAND.danger, lineHeight: 1.6 },
 };
 
 function money(value: number): string {

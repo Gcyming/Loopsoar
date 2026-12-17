@@ -105,12 +105,12 @@ export default function SplashScreen({
           />
         </div>
 
-        <div style={{ fontSize: 12.5, color: "var(--ls-text-muted, #a09b93)", minHeight: 18 }}>{status}</div>
+        <div style={{ fontSize: 13, color: "var(--ls-text-muted, #a09b93)", minHeight: 18 }}>{status}</div>
 
         {steps.length > 0 ? (
           <div style={{ marginTop: 14, display: "inline-block", textAlign: "left" }}>
             {steps.map((step) => (
-              <div key={step.label} style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 11.5, lineHeight: "18px", color: "var(--ls-text-muted, #a09b93)" }}>
+              <div key={step.label} style={{ display: "flex", alignItems: "center", gap: 7, fontSize: 12, lineHeight: "18px", color: "var(--ls-text-muted, #a09b93)" }}>
                 <span style={{ width: 12, flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", color: step.done ? "#4ade80" : "var(--ls-accent, #d98a4f)" }}>
                   {step.done ? <Icon name="check" size={11} /> : <span style={{ display: "inline-block", width: 5, height: 5, borderRadius: 999, background: "var(--ls-accent, #d98a4f)" }} />}
                 </span>

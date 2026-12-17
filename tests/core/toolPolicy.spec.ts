@@ -129,3 +129,38 @@ describe("toolTargetOf", () => {
     expect(toolTargetOf("read", { path: "" })).toBeUndefined();
   });
 });
+
+describe("decideToolCall：权限模式", () => {
+  it("完全放行：工作区越界、异常检测与敏感步骤全部放行", () => {
+    const permissions: Permissions = { ...DEFAULT_PERMISSIONS, mode: "full" };
+    const d = decideToolCall(
+      input({
+        toolPermissions: { write: true },
+        permissions,
+        sandbox: { action: "deny", reason: "目标越出工作目录且未授权", level: 5 },
+      }),
+    );
+    expect(d.action).toBe("allow");
+    expect(d.reason).toContain("完全放行");
+  });
+
+  it("自动放行：工作区内沙箱 confirm 直接放行；越界转请求确认", () => {
+    const permissions: Permissions = { ...DEFAULT_PERMISSIONS, mode: "auto" };
+    expect(decideToolCall(input({ toolPermissions: { write: true }, permissions, sandbox: CONFIRM })).action).toBe("allow");
+    const outside = decideToolCall(
+      input({
+        toolPermissions: { write: true },
+        permissions,
+        sandbox: { action: "deny", reason: "目标越出工作目录且未授权", level: 5 },
+      }),
+    );
+    expect(outside.action).toBe("confirm");
+    expect(outside.code).toBe("sandbox-confirm");
+  });
+
+  it("手动放行：类别为 confirm 时，即使沙箱放行也要确认", () => {
+    const d = decideToolCall(input({ toolPermissions: { write: true }, sandbox: ALLOW }));
+    expect(d.action).toBe("confirm");
+    expect(d.code).toBe("policy-confirm");
+  });
+});

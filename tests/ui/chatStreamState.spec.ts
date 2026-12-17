@@ -11,6 +11,7 @@ import {
   applyToolResult,
   applyToolStart,
   createSessionStreamMeta,
+  currentTurnUsesBrowser,
   parseDone,
   restoreMessages,
   type ChatMessage,
@@ -94,6 +95,58 @@ describe("会话流状态转换", () => {
     expect(messages[1].timeline).toEqual([{ kind: "think", text: "想想" }]);
     expect(messages[1]).toMatchObject({ provider: "opencode-go", model: "glm-5.3" });
     expect(messages[1].status).toBe("done");
+  });
+});
+
+describe("currentTurnUsesBrowser：运行控制条只在浏览器操作时显示", () => {
+  it("没有工具或只有非浏览器工具时为 false", () => {
+    expect(currentTurnUsesBrowser([])).toBe(false);
+    const messages: ChatMessage[] = [
+      { id: "u1", role: "user", text: "跑个命令" },
+      {
+        id: "a1",
+        role: "assistant",
+        text: "好",
+        status: "streaming",
+        timeline: [{ kind: "tool", id: "t1", name: "bash", label: "bash", state: "running" }],
+      },
+    ];
+    expect(currentTurnUsesBrowser(messages)).toBe(false);
+  });
+
+  it("本轮调用了 browser_* 工具则为 true", () => {
+    const messages: ChatMessage[] = [
+      { id: "u1", role: "user", text: "帮我打开页面" },
+      {
+        id: "a1",
+        role: "assistant",
+        text: "",
+        status: "streaming",
+        timeline: [{ kind: "tool", id: "t1", name: "browser_navigate", label: "打开页面", state: "running" }],
+      },
+    ];
+    expect(currentTurnUsesBrowser(messages)).toBe(true);
+  });
+
+  it("只看最后一条助手消息：上一轮用过浏览器、本轮没用则为 false", () => {
+    const messages: ChatMessage[] = [
+      {
+        id: "a1",
+        role: "assistant",
+        text: "上一轮",
+        status: "done",
+        timeline: [{ kind: "tool", id: "t1", name: "browser_click", label: "点击", state: "done" }],
+      },
+      { id: "u2", role: "user", text: "再写个文件" },
+      {
+        id: "a2",
+        role: "assistant",
+        text: "",
+        status: "streaming",
+        timeline: [{ kind: "tool", id: "t2", name: "write", label: "写文件", state: "running" }],
+      },
+    ];
+    expect(currentTurnUsesBrowser(messages)).toBe(false);
   });
 });
 

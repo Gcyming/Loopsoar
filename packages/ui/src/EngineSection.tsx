@@ -186,7 +186,7 @@ export function EngineSection({ api, onOpenSection }: {
                   {row.label}
                 </span>
                 <span
-                  style={{ fontSize: 12.5, fontVariantNumeric: "tabular-nums", ...levelStyle(row.level) }}
+                  style={{ fontSize: 13, fontVariantNumeric: "tabular-nums", ...levelStyle(row.level) }}
                   title={row.hint ?? ""}
                 >
                   {row.value}

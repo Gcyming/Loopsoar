@@ -50,7 +50,7 @@ export interface TimelineProps {
 /** 思考过程卡标题行的「用时」：小号数字、单行不换行（窄侧栏也不把标题挤到第二行）。 */
 const DURATION_STYLE: React.CSSProperties = {
   color: BRAND.linenFaint,
-  fontSize: 10.5,
+  fontSize: 11,
   fontVariantNumeric: "tabular-nums",
   whiteSpace: "nowrap",
   flexShrink: 0,

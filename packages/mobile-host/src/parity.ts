@@ -23,6 +23,10 @@ export const TOOL_PARITY: readonly ParityRow[] = [
   // ── 已对齐（移动端有同名或替身工具）
   { tool: "file_read", status: "shipped" },
   { tool: "file_write", status: "shipped" },
+  // 借鉴 dsh-ops 的效率契约：批量读 + 版本校验写。手机端暂无对应实现（见 CAPABILITY_GAPS）。
+  { tool: "file_read_many", status: "intentionally-absent", reason: "PC 新增的批量读工具；手机端仍用单文件读" },
+  { tool: "file_edit", status: "intentionally-absent", reason: "PC 新增的版本校验编辑；手机端用 ops_edit_file 语义等价" },
+  { tool: "chart_render", status: "intentionally-absent", reason: "PC 新增的 SVG 图表渲染工具；手机端界面暂不展示图表产物" },
   { tool: "web_search", status: "shipped" },
   { tool: "web_fetch", status: "shipped" },
   { tool: "memory_add", status: "shipped" },

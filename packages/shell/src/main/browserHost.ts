@@ -32,6 +32,7 @@ import { sanitizeBrowserState, type PersistedBrowserState, type PersistedBrowser
 import type { BrowserHostDeps, BrowserVisit, HostView, TabState } from "./browserHostTypes.js";
 import { AgentInputDriver } from "./agentInput.js";
 import { BrowserViewLayout, type LayoutGroup } from "./browserViewLayout.js";
+import { SidebarWidthAnimator } from "./sidebarWidthAnimation.js";
 import { mergeRecent, toTabStates } from "./browserTabView.js";
 import { ClosedTabStack, type ClosedTabView } from "./closedTabStack.js";
 import { downloadCompatibleReferer, refererForNavigation } from "./browserNavigationSupport.js";
@@ -107,6 +108,8 @@ export class BrowserHost {
   private visibleSession: string;
   /** 几何单一产地：侧栏/上下让位/覆盖层开关 → 唯一矩形（见 browserViewLayout）。 */
   private layout: BrowserViewLayout;
+  /** 侧栏宽度过渡：主进程独立计时（同 CSS 曲线），只接一次 IPC。 */
+  private sidebarAnimator = new SidebarWidthAnimator((width) => { this.layout.setSidebarWidth(width); this.applyLayout(); });
   /** 真实输入驱动（存活检查/可见等待/驱动令牌见 agentInput）。 */
   private input: AgentInputDriver;
   private seq = 0;
@@ -174,8 +177,8 @@ export class BrowserHost {
   private tryAttach(view: HostView): boolean {
     return this.deps.attachView(view) !== false;
   }
-  private createTab(sessionId: string): TabEntry {
-    const view = this.deps.createView(sessionId);
+  private createTab(sessionId: string, options?: { preview?: boolean }): TabEntry {
+    const view = this.deps.createView(sessionId, options);
     const attached = this.tryAttach(view);
     const id = this.nextId();
     /** 事件回调可能早于 entry 创建（loadURL 前的同步事件），用闭包引用兜底。 */
@@ -313,17 +316,14 @@ export class BrowserHost {
   /**
    * 侧栏宽度：原生视图必须跟手，直接设置并立即重算 bounds。
    *
-   * 动画由 UI 侧栏的 CSS 过渡负责；主进程不再用 setInterval 逐帧重排 WebContentsView
-   * （实测会同时触发全部标签的 setBounds，是侧栏收起时的卡顿来源）。`animate` 参数
-   * 仅为兼容旧 IPC 保留，不再产生任何延迟。
+   * animate=true 时主进程按与 UI 相同的缓动曲线逐帧推进宽度并重算 bounds，
+   * 保证原生网页视图和侧栏边缘同步；拖拽/启动仍立即落位（animate=false）。
+   * 曲线与时长见 sidebarWidthAnimation（与 UI 的 cubic-bezier(0.2,0,0.2,1) 一致）。
    *
    * 收起态宽度可以是 48（甚至 0）：不能沿用拖拽最小值 240，否则收起后原生网页视图
    * 仍让出 240px，用户看到的就是「左侧没有铺满」。
    */
-  setSidebarWidth(width: number, _animate = false): void {
-    this.layout.setSidebarWidth(width);
-    this.applyLayout();
-  }
+  setSidebarWidth(width: number, animate = false): void { this.sidebarAnimator.set(this.layout.getSidebarWidth(), width, animate); }
 
   /** 当前侧栏宽度（debugBounds 之外的显式读取；诊断/测试断言用）。 */
   getSidebarWidth(): number {
@@ -771,7 +771,7 @@ export class BrowserHost {
       if (entry.localPreview) this.deps.onLocalPreview?.(Number(entry.view.webContents.id ?? -1), entry.url, false);
       activateTab(group, id);
     } else {
-      entry = this.createTab(sid);
+      entry = this.createTab(sid, { preview: true });
       id = group.activeId!;
     }
     // 文档转换期间先给一个 data: 加载页（同一标签随后替换为 PDF），避免用户以为应用卡死。

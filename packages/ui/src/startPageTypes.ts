@@ -5,9 +5,15 @@ import type { SearchEngine } from "loopsoar-contracts/omnibox";
 import type { BrowserLoadFailureInfo } from "./browserFailure.js";
 import type { ChatMessage } from "./chatStreamState.js";
 import type { ModelGroup } from "./modelGroups.js";
-import type { WorkspaceRecord } from "./types.js";
+import type { PendingSteer } from "./steerQueue.js";
+import type { AgentSummary, PermissionsState, WorkspaceRecord } from "./types.js";
 
 export interface StartPageProps {
+  /** 当前活动标签 id：会话页的「刚发送」局部态只对发起它的标签有效。 */
+  activeTabId?: string | null;
+  /** 当前标签的 搜索/Vibecoding 模式（按标签页隔离，由 App 持有）。 */
+  tabMode: "search" | "vibe";
+  onTabModeChange: (mode: "search" | "vibe") => void;
   /** 当前活动标签的 URL；空串 = 新建标签页。 */
   currentUrl: string;
   /** 侧栏宽度动画期间隐藏 DOM（原生网页视图尚未对齐时，防止初始页内容从缝隙漏出）。 */
@@ -31,6 +37,10 @@ export interface StartPageProps {
   /** 跨供应商模型清单（模型胶囊下拉；null = 加载中）。 */
   modelGroups: ModelGroup[] | null;
   onChooseModel: (modelId: string, providerId: string) => void;
+  /** 智能体目录（内置 + 外部 CLI）：Vibecoding 也能选外部执行者。 */
+  agents?: AgentSummary[];
+  onChooseAgent?: (agentId: string) => void;
+  onChooseAgentModel?: (agentId: string, modelId: string) => void;
   /** 当前会话消息（Vibecoding 会话页复用 MessageList 渲染）。 */
   messages: ChatMessage[];
   chatMode: "build" | "plan";
@@ -52,8 +62,6 @@ export interface StartPageProps {
   resetToken?: number;
   /** 新建会话令牌（不新建标签页）：只把主页面切回初始页，保留当前搜索/Vibecoding 模式。 */
   sessionResetToken?: number;
-  /** Vibecoding 模式变化（侧栏据此把会话按钮平滑换成「会话列表」按钮）。 */
-  onVibeModeChange?: (vibe: boolean) => void;
   /** 推理等级候选 / 当前值 / 文案 / 修改回调（模型声明支持时显示推理 chip）。 */
   effortOptions: string[];
   reasoningEffort: string;
@@ -73,6 +81,22 @@ export interface StartPageProps {
   browserControl: boolean;
   /** 切换「浏览器控制」（App 落库到会话；草稿态先记待落库标志）。 */
   onToggleBrowserControl: () => void;
+  /** 当前权限快照（Vibecoding 控制条的权限胶囊，与 Composer 共用同一份数据）。 */
+  permSummary: PermissionsState | null;
+  /** 切换四档权限模式（App 负责落库并刷新快照）。 */
+  onPermissionChange: (next: PermissionsState) => void;
+  /** 权限摘要文案（如「完全放行」）。 */
+  permissionLabel: (state: PermissionsState) => string;
+  /** 打开设置页（权限菜单里的「完整权限设置」）。 */
+  onOpenSettings: (section?: string) => void;
+  /** 当前会话的待发指令队列（Vibecoding 会话页渲染 PendingSteers + 插话/排队操作）。 */
+  pendingSteers: PendingSteer[];
+  /** 修改待发指令：sink 用于把原文回填到 StartPage 持有的草稿。 */
+  onEditPendingSteer: (id: string, sink?: (text: string) => void) => void;
+  /** 引导：把待发指令并入当前轮（不打断输出）。 */
+  onInsertPendingSteer: (id: string) => void;
+  /** 撤销删除一条待发指令。 */
+  onRemovePendingSteer: (id: string) => void;
   /** 工作区「更多」：打开详细工作区面板（App 的 WorkspacePanel）。 */
   onOpenWorkspacePanel?: () => void;
 }

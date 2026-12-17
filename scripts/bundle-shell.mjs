@@ -76,3 +76,18 @@ mkdirSync("packages/shell/dist", { recursive: true });
 copyFileSync("packages/shell/src/main/extensionWorker.mjs", "packages/shell/dist/extensionWorker.mjs");
 copyFileSync("packages/shell/src/main/scriptLoopWorker.mjs", "packages/shell/dist/scriptLoopWorker.mjs");
 console.log("worker 完成：packages/shell/dist/extensionWorker.mjs");
+
+// Loopsoar Shell（lsh）：终端档位的运行时，必须独立成文件（由 Electron 以 Node 身份 spawn）。
+// 单独 bundle 而不是从主包 import：子进程只该带走解析器/内建/引擎这几十 KB，
+// 不该把整个主进程 bundle（3.8MB）拖进每个终端会话。
+await build({
+  entryPoints: ["packages/shell/src/main/lsh/boot.ts"],
+  bundle: true,
+  platform: "node",
+  format: "esm",
+  target: "node22",
+  outfile: "packages/shell/dist/lshBoot.mjs",
+  sourcemap: false,
+  logLevel: "warning",
+});
+console.log("lsh 完成：packages/shell/dist/lshBoot.mjs");

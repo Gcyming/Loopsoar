@@ -42,13 +42,15 @@ describe("应用图标路径探测（dist/src/打包三种目录深度）", () =
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it("主进程接线：Windows 设置品牌 AUMID，主窗口/会话窗口都传图标", () => {
+  it("主进程接线：Windows 仅在打包态设品牌 AUMID，主窗口/会话窗口都传图标", () => {
     const src = fs.readFileSync(path.join(ROOT, "packages/shell/src/main/index.ts"), "utf8");
     const paths = fs.readFileSync(path.join(ROOT, "packages/shell/src/main/mainPaths.ts"), "utf8");
     const mainWindow = fs.readFileSync(path.join(ROOT, "packages/shell/src/main/mainWindowFactory.ts"), "utf8");
     const brand = fs.readFileSync(path.join(ROOT, "packages/shell/src/shared/brand.ts"), "utf8");
     expect(brand).toContain('APP_ID = "com.loopsoar.app"');
-    expect(src).toContain('if (process.platform === "win32") app.setAppUserModelId(APP_ID)');
+    // 只在打包态设 AUMID：未打包运行时 Windows 找不到与该 AUMID 关联的开始菜单快捷方式，
+    // 会把任务栏图标回退成通用白纸页（用户报障）。开发态不设，任务栏就用窗口自己的 icon。
+    expect(src).toContain('if (process.platform === "win32" && app.isPackaged) app.setAppUserModelId(APP_ID)');
     expect(paths).toContain("resolveAppIconPath(");
     expect(mainWindow).toContain("icon: appIcon,");
     // 会进任务栏的会话栏独立窗口也要图标（否则显示 Electron 默认）

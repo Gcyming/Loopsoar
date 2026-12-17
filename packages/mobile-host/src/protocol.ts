@@ -22,7 +22,7 @@ export const MOBILE_HOST_BODY_LIMIT_BYTES = 1024 * 1024;
 export const MOBILE_HOST_PAIRING_CODE_LENGTH = 6;
 export const MOBILE_HOST_TOKEN_BYTES = 32;
 export const MOBILE_HOST_TERMINAL_INPUT_CHUNK_BYTES = 16 * 1024;
-export const MOBILE_HOST_APP_VERSION = "0.0.2";
+export const MOBILE_HOST_APP_VERSION = "0.0.3";
 export const KERNEL_WS_PATH = "/ws";
 export const TERMINAL_WS_PATH = "/ws/terminal";
 
@@ -62,6 +62,7 @@ export interface HealthResponse {
 /* ────────────────────────────── 设置 ────────────────────────────── */
 
 export type PermissionDecision = "allow" | "confirm" | "deny";
+export type PermissionMode = "full" | "auto" | "manual" | "custom";
 
 export interface PublicPermissions {
   read: PermissionDecision;
@@ -69,6 +70,7 @@ export interface PublicPermissions {
   terminal: PermissionDecision;
   network: PermissionDecision;
   confirmDangerousAlways: boolean;
+  mode?: PermissionMode;
 }
 
 export interface PublicModelProfile {

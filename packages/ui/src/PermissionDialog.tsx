@@ -74,7 +74,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   permTitle: { fontSize: 13, fontWeight: 700, marginBottom: 10 },
   permTool: { display: "flex", alignItems: "center", fontSize: 13, color: BRAND.linen },
-  permTarget: { color: BRAND.linenMuted, fontSize: 11.5, marginLeft: 4, wordBreak: "break-all" },
+  permTarget: { color: BRAND.linenMuted, fontSize: 12, marginLeft: 4, wordBreak: "break-all" },
   // 敏感步骤原因（登录/支付/不可撤销）：比普通提示更显眼，避免用户顺手批准
   permSensitive: {
     marginTop: 8,
@@ -95,7 +95,7 @@ const styles: Record<string, React.CSSProperties> = {
     border: `1px solid ${BRAND.borderStrong}`,
     background: "transparent",
     color: BRAND.linenMuted,
-    fontSize: 12.5,
+    fontSize: 13,
     cursor: "pointer",
     display: "inline-flex",
     alignItems: "center",
@@ -108,7 +108,7 @@ const styles: Record<string, React.CSSProperties> = {
     background: BRAND.ochre,
     color: BRAND.ink,
     fontWeight: 700,
-    fontSize: 12.5,
+    fontSize: 13,
     cursor: "pointer",
     display: "inline-flex",
     alignItems: "center",

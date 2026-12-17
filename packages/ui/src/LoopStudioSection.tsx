@@ -426,7 +426,7 @@ export function LoopStudioSection({
     <div>
       <div style={{ marginBottom: 12 }}>
         <div style={{ fontSize: 15, fontWeight: 700 }}>{tr("settings.loop.title")}</div>
-        <div style={{ marginTop: 4, fontSize: 11.5, color: BRAND.linenMuted, lineHeight: 1.6 }}>
+        <div style={{ marginTop: 4, fontSize: 12, color: BRAND.linenMuted, lineHeight: 1.6 }}>
           {tr("settings.loop.hint")}
         </div>
       </div>
@@ -502,10 +502,10 @@ export function LoopStudioSection({
           {!loading && selectedReadonly ? (
             <div>
               <div style={S.rowBetween}>
-                <div style={{ fontSize: 13.5, fontWeight: 700 }}>{selectedReadonly.name}</div>
+                <div style={{ fontSize: 14, fontWeight: 700 }}>{selectedReadonly.name}</div>
                 <span style={BADGE.neutral}>{selectedReadonly.kind ?? "builtin"}</span>
               </div>
-              <div style={{ marginTop: 8, fontSize: 11.5, color: BRAND.linenMuted, lineHeight: 1.7 }}>
+              <div style={{ marginTop: 8, fontSize: 12, color: BRAND.linenMuted, lineHeight: 1.7 }}>
                 {selectedReadonly.error ?? selectedReadonly.description ?? tr("settings.loop.readonlyHint")}
               </div>
               <div style={{ ...S.rowEnd, marginTop: 14 }}>
@@ -517,7 +517,7 @@ export function LoopStudioSection({
           {!loading && draft ? (
             <div>
               <div style={S.rowBetween}>
-                <div style={{ fontSize: 13.5, fontWeight: 700 }}>
+                <div style={{ fontSize: 14, fontWeight: 700 }}>
                   {selectedId ? tr("settings.loop.editTitle", { id: selectedId }) : tr("settings.loop.newTitle")}
                 </div>
                 <span style={S.tag}>{stageSummary(draft, customMode, customText)}</span>
@@ -674,7 +674,7 @@ const compressCard: React.CSSProperties = {
   marginBottom: 12,
   background: "rgba(var(--ls-accent-rgb), 0.04)",
 };
-const compressTitle: React.CSSProperties = { fontSize: 12.5, fontWeight: 700 };
+const compressTitle: React.CSSProperties = { fontSize: 13, fontWeight: 700 };
 const compressPill: React.CSSProperties = {
   fontSize: 11,
   padding: "1px 7px",
@@ -684,7 +684,7 @@ const compressPill: React.CSSProperties = {
 };
 const compressText: React.CSSProperties = {
   marginTop: 4,
-  fontSize: 11.5,
+  fontSize: 12,
   color: BRAND.linenMuted,
   lineHeight: 1.65,
 };
@@ -694,7 +694,7 @@ const compressFoot: React.CSSProperties = {
   alignItems: "center",
   justifyContent: "space-between",
   gap: 10,
-  fontSize: 11.5,
+  fontSize: 12,
   color: BRAND.linenMuted,
 };
 
@@ -745,7 +745,7 @@ const loopDot: React.CSSProperties = {
 const loopDotOn: React.CSSProperties = { background: BRAND.ochre, boxShadow: `0 0 8px ${BRAND.ochre}` };
 const loopName: React.CSSProperties = {
   display: "block",
-  fontSize: 12.5,
+  fontSize: 13,
   fontWeight: 600,
   overflow: "hidden",
   textOverflow: "ellipsis",
@@ -764,7 +764,7 @@ const emptyBox: React.CSSProperties = {
   border: `1px dashed ${BRAND.border}`,
   borderRadius: 8,
   padding: "18px 12px",
-  fontSize: 11.5,
+  fontSize: 12,
   color: BRAND.linenFaint,
   textAlign: "center",
   lineHeight: 1.6,
@@ -775,7 +775,7 @@ const errBox: React.CSSProperties = {
   color: BRAND.linen,
   borderRadius: 8,
   padding: "8px 10px",
-  fontSize: 11.5,
+  fontSize: 12,
   marginBottom: 10,
   lineHeight: 1.6,
 };
@@ -785,7 +785,7 @@ const okBox: React.CSSProperties = {
   color: BRAND.linen,
   borderRadius: 8,
   padding: "8px 10px",
-  fontSize: 11.5,
+  fontSize: 12,
   marginBottom: 10,
 };
 const formGrid: React.CSSProperties = {
@@ -808,12 +808,12 @@ const customBox: React.CSSProperties = {
   padding: "2px 0 12px",
 };
 const customExample: React.CSSProperties = {
-  fontSize: 11.5,
+  fontSize: 12,
   lineHeight: 1.6,
   color: BRAND.linenMuted,
 };
-const stageTitle: React.CSSProperties = { fontSize: 12.5, fontWeight: 700 };
-const stageHint: React.CSSProperties = { marginTop: 3, fontSize: 10.5, color: BRAND.linenFaint };
+const stageTitle: React.CSSProperties = { fontSize: 13, fontWeight: 700 };
+const stageHint: React.CSSProperties = { marginTop: 3, fontSize: 11, color: BRAND.linenFaint };
 const stageGrid: React.CSSProperties = {
   display: "grid",
   gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
@@ -829,10 +829,10 @@ const stageCard: React.CSSProperties = {
 };
 const stageCardOff: React.CSSProperties = { opacity: 0.5 };
 const stageLabel: React.CSSProperties = { fontSize: 12, fontWeight: 700 };
-const stageDesc: React.CSSProperties = { marginTop: 4, fontSize: 10.5, color: BRAND.linenMuted, lineHeight: 1.5 };
+const stageDesc: React.CSSProperties = { marginTop: 4, fontSize: 11, color: BRAND.linenMuted, lineHeight: 1.5 };
 const stageTools: React.CSSProperties = {
   marginTop: 5,
-  fontSize: 9.5,
+  fontSize: 10,
   color: BRAND.linenFaint,
   fontFamily: "ui-monospace, Consolas, monospace",
   lineHeight: 1.5,
@@ -851,7 +851,7 @@ const checkRow: React.CSSProperties = {
   display: "inline-flex",
   alignItems: "center",
   gap: 7,
-  fontSize: 11.5,
+  fontSize: 12,
   color: BRAND.linenMuted,
   cursor: "pointer",
 };

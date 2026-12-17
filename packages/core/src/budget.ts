@@ -60,11 +60,11 @@ export function budgetReason(
   const clamped = clampLimits(limits);
 
   if (usage.rounds >= clamped.maxRounds) {
-    return `预算收束（轮次闸）：已用 ${usage.rounds} 轮，达上限 ${clamped.maxRounds}。已收集信息，建议基于现有结果继续或结束。`;
+    return `预算收束（轮次闸）：已用 ${usage.rounds} 轮，达上限 ${clamped.maxRounds}。已收集信息，建议基于现有结果继续或结束。若这是长任务、确实需要更多轮次，可在「设置 → 通用 → 轮次上限」调大（硬上限 ${BUDGET_HARD.maxRounds}），或把批量操作合并成一次工具调用来减少往返。`;
   }
 
   if (usage.toolCalls >= clamped.maxToolCalls) {
-    return `预算收束（工具调用闸）：已用 ${usage.toolCalls} 次工具调用，达上限 ${clamped.maxToolCalls}。已收集信息，建议基于现有结果继续或结束。`;
+    return `预算收束（工具调用闸）：已用 ${usage.toolCalls} 次工具调用，达上限 ${clamped.maxToolCalls}。已收集信息，建议基于现有结果继续或结束。若确实需要更多调用，可在「设置 → 通用 → 工具调用上限」调大（硬上限 ${BUDGET_HARD.maxToolCalls}）。`;
   }
 
   if (usage.totalTokens >= clamped.maxTotalTokens) {

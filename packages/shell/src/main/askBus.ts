@@ -186,6 +186,8 @@ export class AskBus {
     {
       resolve: (answer: AskUserAnswer) => void;
       timer: NodeJS.Timeout;
+      /** 待答问题快照：供**外部端**（手机 / 第二窗口）转发，不依赖渲染层是否在场。 */
+      payload?: AskUserEventPayload;
     }
   >();
 
@@ -254,12 +256,41 @@ export class AskBus {
           expiresAt,
         };
         this.opts.push("ask:user", payload);
+        // 把快照挂在挂起项上：渲染层没开（比如只有手机连着）时，外部端也能拉到这个问题。
+        const entry = this.pending.get(requestId);
+        if (entry) entry.payload = payload;
       } catch {
         clearTimeout(timer);
         this.pending.delete(requestId);
         resolve({ cancelled: true, answer: "无法把问题推送到界面，按取消处理" });
       }
     });
+  }
+
+  /**
+   * 待答询问快照（按请求顺序）。
+   * 为什么需要它：这个总线原本只服务"本机弹窗"，而远程侧（手机）要能看到同一个问题；
+   * 没有快照就只能靠事件推送，窗口一关问题就"消失"在无人应答里。
+   */
+  list(): { requestId: string; question: string; options: { value: string; label: string; description?: string }[]; allowFreeText: boolean; multiSelect: boolean; expiresAt: number }[] {
+    const out: ReturnType<AskBus["list"]> = [];
+    for (const [requestId, entry] of this.pending) {
+      const payload = entry.payload;
+      if (!payload) continue;
+      out.push({
+        requestId,
+        question: payload.question,
+        options: (payload.options ?? []).map((option) => ({
+          value: option.value,
+          label: option.label,
+          ...(option.description ? { description: option.description } : {}),
+        })),
+        allowFreeText: payload.allowFreeText !== false,
+        multiSelect: payload.multiSelect === true,
+        expiresAt: payload.expiresAt ?? 0,
+      });
+    }
+    return out;
   }
 
   /** 渲染层回填（ask:respond）。返回是否命中挂起请求（重复/过期返回 false）。 */

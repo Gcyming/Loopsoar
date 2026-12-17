@@ -100,7 +100,7 @@ export function ExtensionViewFrame({
             border: "none",
             background: "transparent",
             color: BRAND.linenFaint,
-            fontSize: 11.5,
+            fontSize: 12,
             cursor: "pointer",
           }}
         >
@@ -108,7 +108,7 @@ export function ExtensionViewFrame({
         </button>
       </div>
       {error ? (
-        <div style={{ padding: "8px 10px", fontSize: 11.5, color: BRAND.danger }}>{error}</div>
+        <div style={{ padding: "8px 10px", fontSize: 12, color: BRAND.danger }}>{error}</div>
       ) : null}
       <iframe
         ref={frameRef}

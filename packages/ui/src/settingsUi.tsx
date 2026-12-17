@@ -6,11 +6,29 @@ import * as React from "react";
 import { LAYOUT } from "loopsoar-contracts/layout";
 import { BADGE, BRAND } from "./theme.js";
 import { useT } from "./i18n.js";
+import { Icon } from "./Icon.js";
 import { type DraftRule } from "./settingsModel.js";
+
+/** 设置页底部浮动的 provider 操作提示条（由 Settings.tsx 抽出以压缩主文件行数）。 */
+export function ProviderToast({ toast }: {
+  toast: { key: number; kind: "ok" | "error"; text: string };
+}) {
+  return (
+    <div
+      key={toast.key}
+      role="status"
+      aria-live="polite"
+      style={{ ...S.providerToast, ...(toast.kind === "ok" ? S.providerToastOk : S.providerToastErr) }}
+    >
+      <Icon name={toast.kind === "ok" ? "check" : "warning"} size={13} style={{ marginTop: 2, flex: "none" }} />
+      <span>{toast.text}</span>
+    </div>
+  );
+}
 
 /* ── 小控件 ── */
 export function Head({ t, h }: { t: string; h: string }) {
-  return <div style={{ marginBottom: 14 }}><div style={{ fontSize: 15, fontWeight: 700 }}>{t}</div><div style={{ marginTop: 4, fontSize: 11.5, color: BRAND.linenMuted, lineHeight: 1.6 }}>{h}</div></div>;
+  return <div style={{ marginBottom: 14 }}><div style={{ fontSize: 15, fontWeight: 700 }}>{t}</div><div style={{ marginTop: 4, fontSize: 12, color: BRAND.linenMuted, lineHeight: 1.6 }}>{h}</div></div>;
 }
 
 export function Field({ l, h, children, anchor }: { l: string; h?: string; children: React.ReactNode; anchor?: string }) {
@@ -328,8 +346,8 @@ export const S: Record<string, React.CSSProperties> = {
   navItemActive: { background: BRAND.ochreSoft, color: BRAND.linen },
   navGroup: { fontSize: 10, color: BRAND.linenFaint, letterSpacing: 0.6, padding: "10px 10px 4px", textTransform: "uppercase" },
   navText: { display: "flex", flexDirection: "column", gap: 2, minWidth: 0 },
-  navLabel: { fontSize: 12.5, fontWeight: 600 },
-  navHint: { fontSize: 10.5, color: BRAND.linenFaint, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
+  navLabel: { fontSize: 13, fontWeight: 600 },
+  navHint: { fontSize: 11, color: BRAND.linenFaint, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
   searchWrap: { position: "relative", padding: "2px 2px 8px" },
   searchBox: { display: "flex", alignItems: "center", gap: 6, padding: "6px 8px", borderRadius: 8, border: `1px solid ${BRAND.border}`, background: BRAND.inkRaised },
   searchInput: { flex: 1, minWidth: 0, border: "none", outline: "none", background: "transparent", color: BRAND.linen, fontSize: 12 },
@@ -340,13 +358,13 @@ export const S: Record<string, React.CSSProperties> = {
   searchText: { display: "flex", flexDirection: "column", gap: 1, minWidth: 0 },
   searchLabel: { fontSize: 12, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
   searchCrumb: { fontSize: 10, color: BRAND.linenFaint, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
-  searchEmpty: { padding: "10px 8px", fontSize: 11.5, color: BRAND.linenFaint },
+  searchEmpty: { padding: "10px 8px", fontSize: 12, color: BRAND.linenFaint },
   content: { flex: 1, minWidth: 0, overflowY: "auto", padding: "16px 20px" },
   field: { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, padding: "10px 0", borderBottom: `1px solid ${BRAND.border}` },
-  fieldLabel: { display: "flex", flexDirection: "column", gap: 3, fontSize: 12.5, color: BRAND.linen, minWidth: 140, maxWidth: 400 },
-  fieldHint: { fontSize: 10.5, color: BRAND.linenFaint, lineHeight: 1.5, overflowWrap: "anywhere" },
+  fieldLabel: { display: "flex", flexDirection: "column", gap: 3, fontSize: 13, color: BRAND.linen, minWidth: 140, maxWidth: 400 },
+  fieldHint: { fontSize: 11, color: BRAND.linenFaint, lineHeight: 1.5, overflowWrap: "anywhere" },
   fieldCtl: { flex: 1, display: "flex", justifyContent: "flex-end", alignItems: "center", minWidth: 0 },
-  input: { width: "100%", maxWidth: 380, height: 30, padding: "0 10px", borderRadius: 7, border: `1px solid ${BRAND.border}`, background: BRAND.ink, color: BRAND.linen, fontSize: 12.5, outline: "none", boxSizing: "border-box" },
+  input: { width: "100%", maxWidth: 380, height: 30, padding: "0 10px", borderRadius: 7, border: `1px solid ${BRAND.border}`, background: BRAND.ink, color: BRAND.linen, fontSize: 13, outline: "none", boxSizing: "border-box" },
   area: { width: "100%", maxWidth: 380, borderRadius: 7, border: `1px solid ${BRAND.border}`, background: BRAND.ink, color: BRAND.linen, fontSize: 12, padding: 8, resize: "vertical", outline: "none", boxSizing: "border-box" },
   col: { display: "flex", flexDirection: "column", gap: 6, width: "100%", alignItems: "flex-end" },
   rowEnd: { display: "flex", gap: 6, width: "100%", justifyContent: "flex-end" },
@@ -359,22 +377,22 @@ export const S: Record<string, React.CSSProperties> = {
   toggleOn: { background: BRAND.ochre, borderColor: BRAND.ochre },
   knob: { width: 16, height: 16, borderRadius: "50%", background: BRAND.linenMuted, transition: "transform 140ms ease, background 140ms" },
   knobOn: { transform: "translateX(18px)", background: BRAND.ink },
-  primary: { padding: "6px 14px", borderRadius: 7, border: "none", background: BRAND.ochre, color: BRAND.ink, fontWeight: 700, fontSize: 12.5, cursor: "pointer" },
-  ghost: { padding: "6px 12px", borderRadius: 7, border: `1px solid ${BRAND.borderStrong}`, background: "transparent", color: BRAND.linenMuted, fontSize: 12.5, cursor: "pointer" },
+  primary: { padding: "6px 14px", borderRadius: 7, border: "none", background: BRAND.ochre, color: BRAND.ink, fontWeight: 700, fontSize: 13, cursor: "pointer" },
+  ghost: { padding: "6px 12px", borderRadius: 7, border: `1px solid ${BRAND.borderStrong}`, background: "transparent", color: BRAND.linenMuted, fontSize: 13, cursor: "pointer" },
   small: { padding: "3px 8px", fontSize: 11 },
   btns: { display: "flex", alignItems: "center", gap: 10, paddingTop: 12, flexWrap: "wrap" },
   card: { border: `1px solid ${BRAND.border}`, borderRadius: 10, padding: 12, marginBottom: 10, background: BRAND.inkPanel },
   grid: { display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 10, marginBottom: 10 },
   sliderRow: { display: "flex", alignItems: "center", gap: 10, marginBottom: 8 },
-  sliderLabel: { width: 76, fontSize: 11.5, color: BRAND.linenMuted, flexShrink: 0 },
+  sliderLabel: { width: 76, fontSize: 12, color: BRAND.linenMuted, flexShrink: 0 },
   sliderValue: { width: 62, textAlign: "right", fontSize: 11, color: BRAND.linenFaint, fontVariantNumeric: "tabular-nums" },
-  checkRow: { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 11.5, color: BRAND.linenMuted, marginTop: 4 },
+  checkRow: { display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, color: BRAND.linenMuted, marginTop: 4 },
   modelSection: { borderTop: `1px solid ${BRAND.border}`, paddingTop: 10, marginTop: 6 },
-  modelSectionHead: { fontSize: 12.5, fontWeight: 700, marginBottom: 8 },
+  modelSectionHead: { fontSize: 13, fontWeight: 700, marginBottom: 8 },
   /** 模型工具条：全选拨片 + 计数摘要（借鉴 slime：主开关独立一行，不再挤在表头里）。 */
   modelToolbar: { display: "flex", alignItems: "center", gap: 10, marginBottom: 8, flexWrap: "wrap" },
   modelToolLabel: { display: "inline-flex", alignItems: "center", gap: 7, fontSize: 12, color: BRAND.linenMuted },
-  modelToolHint: { fontSize: 11.5, color: BRAND.linenFaint },
+  modelToolHint: { fontSize: 12, color: BRAND.linenFaint },
   /** 模型 ID 搜索框：占满剩余宽度，贴左；草稿输入与「添加」仍靠右。 */
   modelSearch: {
     flex: 1,
@@ -385,12 +403,12 @@ export const S: Record<string, React.CSSProperties> = {
     border: `1px solid ${BRAND.border}`,
     background: BRAND.ink,
     color: BRAND.linen,
-    fontSize: 12.5,
+    fontSize: 13,
     outline: "none",
   },
   modelAddRow: { display: "flex", gap: 6, alignItems: "center", marginBottom: 8, justifyContent: "space-between" },
   tableWrap: { maxHeight: 380, overflow: "auto", border: `1px solid ${BRAND.border}`, borderRadius: 8 },
-  table: { width: "100%", minWidth: 1080, borderCollapse: "collapse", fontSize: 11.5 },
+  table: { width: "100%", minWidth: 1080, borderCollapse: "collapse", fontSize: 12 },
   th: { textAlign: "left", padding: "6px 6px", color: BRAND.linenFaint, fontWeight: 600, borderBottom: `1px solid ${BRAND.border}`, whiteSpace: "nowrap" },
   thNarrow: { textAlign: "left", padding: "6px 4px", color: BRAND.linenFaint, fontWeight: 600, borderBottom: `1px solid ${BRAND.border}`, width: 62, whiteSpace: "nowrap" },
   thTiny: { textAlign: "center", padding: "6px 3px", color: BRAND.linenFaint, fontWeight: 600, borderBottom: `1px solid ${BRAND.border}`, width: 38 },
@@ -410,7 +428,7 @@ export const S: Record<string, React.CSSProperties> = {
     borderRadius: 10,
     background: "transparent",
     color: BRAND.linenMuted,
-    fontSize: 12.5,
+    fontSize: 13,
     cursor: "pointer",
   },
   modelChips: { display: "flex", flexWrap: "wrap", gap: 6, marginTop: 6, maxHeight: 120, overflowY: "auto" },
@@ -421,7 +439,7 @@ export const S: Record<string, React.CSSProperties> = {
     border: `1px solid ${BRAND.border}`,
     background: "transparent",
     color: BRAND.linenMuted,
-    fontSize: 10.5,
+    fontSize: 11,
     cursor: "pointer",
     maxWidth: 220,
     overflow: "hidden",
@@ -429,7 +447,7 @@ export const S: Record<string, React.CSSProperties> = {
     whiteSpace: "nowrap",
   },
   chipOn: { borderColor: BRAND.ochre, color: BRAND.ochreHover, background: BRAND.ochreSoft },
-  metaTitle: { fontSize: 13.5, fontWeight: 700, color: BRAND.linen },
+  metaTitle: { fontSize: 14, fontWeight: 700, color: BRAND.linen },
   providerIcon: {
     width: 26,
     height: 26,
@@ -440,7 +458,7 @@ export const S: Record<string, React.CSSProperties> = {
     color: BRAND.ochreHover,
   },
   providerRows: { display: "grid", gap: 4, margin: "10px 0 4px" },
-  providerRow: { display: "flex", gap: 10, alignItems: "baseline", fontSize: 11.5 },
+  providerRow: { display: "flex", gap: 10, alignItems: "baseline", fontSize: 12 },
   providerKey: { width: 54, flexShrink: 0, color: BRAND.linenFaint },
   providerVal: { color: BRAND.linen, fontFamily: "ui-monospace, Consolas, monospace", fontSize: 11, wordBreak: "break-all" },
   formHead: { fontSize: 13, fontWeight: 700, marginBottom: 10 },
@@ -474,10 +492,10 @@ export const S: Record<string, React.CSSProperties> = {
   modalHead: { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, padding: "14px 20px", borderBottom: `1px solid ${BRAND.border}`, background: BRAND.inkPanel },
   modalHeadText: { minWidth: 0 },
   modalTitle: { fontSize: 15, fontWeight: 700, color: BRAND.linen },
-  modalSub: { marginTop: 4, fontSize: 11.5, color: BRAND.linenFaint, wordBreak: "break-all" },
+  modalSub: { marginTop: 4, fontSize: 12, color: BRAND.linenFaint, wordBreak: "break-all" },
   modalBody: { flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden", padding: "4px 20px 14px" },
   modalFoot: { display: "flex", alignItems: "center", gap: 14, padding: "10px 20px", borderTop: `1px solid ${BRAND.border}`, background: BRAND.inkPanel, flexWrap: "wrap" },
-  modalStatus: { flex: 1, minWidth: 240, fontSize: 11.5, color: BRAND.linenMuted, lineHeight: 1.6, wordBreak: "break-word" },
+  modalStatus: { flex: 1, minWidth: 240, fontSize: 12, color: BRAND.linenMuted, lineHeight: 1.6, wordBreak: "break-word" },
   /** 供应商操作浮动反馈：固定右上角，成功自动消失、错误常驻，避免"提示在最下面找不到"。 */
   providerToast: {
     position: "fixed",
@@ -500,8 +518,8 @@ export const S: Record<string, React.CSSProperties> = {
   presetRow: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 10 },
   meta: { display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" },
   icons: { display: "inline-flex", gap: 4, flexShrink: 0 },
-  tag: { fontSize: 10.5, color: BRAND.linenFaint },
-  ruleName: { width: "100%", height: 26, margin: "8px 0 6px", padding: "0 8px", borderRadius: 6, border: `1px solid ${BRAND.border}`, background: BRAND.ink, color: BRAND.linen, fontSize: 11.5, fontFamily: "ui-monospace, Consolas, monospace", outline: "none", boxSizing: "border-box" },
+  tag: { fontSize: 11, color: BRAND.linenFaint },
+  ruleName: { width: "100%", height: 26, margin: "8px 0 6px", padding: "0 8px", borderRadius: 6, border: `1px solid ${BRAND.border}`, background: BRAND.ink, color: BRAND.linen, fontSize: 12, fontFamily: "ui-monospace, Consolas, monospace", outline: "none", boxSizing: "border-box" },
   rulesArea: { width: "100%", borderRadius: 7, border: `1px solid ${BRAND.border}`, background: BRAND.ink, color: BRAND.linen, fontSize: 12, lineHeight: 1.6, padding: 10, resize: "vertical", outline: "none", boxSizing: "border-box", fontFamily: "ui-monospace, Consolas, monospace" },
   box: { border: `1px solid ${BRAND.border}`, borderRadius: 10, padding: 12, marginTop: 12, background: BRAND.inkPanel },
   boxTitle: { fontSize: 12, fontWeight: 700, marginBottom: 6 },
@@ -547,14 +565,14 @@ export const S: Record<string, React.CSSProperties> = {
     color: BRAND.ink,
   },
   engineRadioActive: { background: BRAND.ochre, borderColor: BRAND.ochre, color: BRAND.ink },
-  code: { fontFamily: "ui-monospace, Consolas, monospace", fontSize: 10.5, background: BRAND.ink, padding: "1px 5px", borderRadius: 4, color: BRAND.linenMuted, wordBreak: "break-all" },
-  okText: { fontSize: 11.5, color: "#5eead4" },
-  errText: { fontSize: 11.5, color: "#f87171" },
+  code: { fontFamily: "ui-monospace, Consolas, monospace", fontSize: 11, background: BRAND.ink, padding: "1px 5px", borderRadius: 4, color: BRAND.linenMuted, wordBreak: "break-all" },
+  okText: { fontSize: 12, color: "#5eead4" },
+  errText: { fontSize: 12, color: "#f87171" },
   kv: { display: "grid", gap: 6 },
-  kvRow: { display: "flex", gap: 12, fontSize: 11.5, alignItems: "baseline" },
+  kvRow: { display: "flex", gap: 12, fontSize: 12, alignItems: "baseline" },
   kvKey: { width: 110, flexShrink: 0, color: BRAND.linenFaint },
   kvVal: { color: BRAND.linen, wordBreak: "break-all", fontFamily: "ui-monospace, Consolas, monospace" },
   about: { display: "flex", alignItems: "center", gap: 14, marginBottom: 16 },
-  noticeOk: { marginTop: 14, padding: "8px 12px", borderRadius: 8, background: "rgba(94,234,212,0.12)", color: "#5eead4", fontSize: 11.5 },
-  noticeErr: { marginTop: 14, padding: "8px 12px", borderRadius: 8, background: "rgba(248,113,113,0.12)", color: "#f87171", fontSize: 11.5 },
+  noticeOk: { marginTop: 14, padding: "8px 12px", borderRadius: 8, background: "rgba(94,234,212,0.12)", color: "#5eead4", fontSize: 12 },
+  noticeErr: { marginTop: 14, padding: "8px 12px", borderRadius: 8, background: "rgba(248,113,113,0.12)", color: "#f87171", fontSize: 12 },
 };

@@ -11,7 +11,7 @@ import { BudgetUsage, budgetReason, clampLimits } from "./budget.js";
 import { ADVICE_MAX_ITEMS, dedupeAdvice, renderAdvice, type AdviceItem } from "./soul/advice.js";
 import { compressForLoop, estimateMessagesTokens, estimateToolsTokens } from "./contextCompress.js";
 import { LoopEvent, EventSink } from "./events.js";
-import { LOOP_HEALTH, HEARTBEAT_MS } from "loopsoar-contracts/security-policy";
+import { BUDGET_HARD, LOOP_HEALTH, HEARTBEAT_MS } from "loopsoar-contracts/security-policy";
 import { LlmClient, LlmRequest, type LlmMessage } from "./llm/index.js";
 import { SteerBus } from "./steerBus.js";
 import { NoProgressTracker, RepeatGuard } from "./engine/policy.js";
@@ -862,7 +862,12 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
         }
 
         if (usage.toolCalls >= maxToolCalls) {
-          return { status: "budget", reason: `工具调用已达上限 ${maxToolCalls}。已收集信息。`, finalText, usage };
+          return {
+            status: "budget",
+            reason: `工具调用已达上限 ${maxToolCalls}。已收集信息。若确实需要更多调用，可在「设置 → 通用 → 工具调用上限」调大（硬上限 ${BUDGET_HARD.maxToolCalls}）。`,
+            finalText,
+            usage,
+          };
         }
       }
 
@@ -1151,7 +1156,8 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
     // 轮次用尽：所有轮次用完但未触发任何收束条件，按 budget 状态返回
     return {
       status: "budget",
-      reason: `轮次已达上限 ${maxRounds}。已收集信息。`,
+      // 可操作文案：用户看到这句才知道该去调设置，而不是以为任务失败
+      reason: `轮次已达上限 ${maxRounds}。已收集信息。若这是长任务、确实需要更多轮次，可在「设置 → 通用 → 轮次上限」调大（硬上限 ${BUDGET_HARD.maxRounds}），或把批量操作合并成一次工具调用以减少往返。`,
       finalText,
       usage,
     };

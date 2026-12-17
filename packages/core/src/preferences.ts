@@ -19,7 +19,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   language: "zh-CN",
   animations: "full",
   restoreSession: true,
-  closeBehavior: "quit" as const,
+  // 桌面端默认「关闭 = 最小化到托盘」：定时任务/后台回合继续跑，托盘菜单里才真正退出。
+  closeBehavior: "tray" as const,
   searchEngine: "bing",
   downloadDir: "",
   workspaceRoot: "",
@@ -32,11 +33,20 @@ export const DEFAULT_PREFERENCES: Preferences = {
   sidebarMode: "docked",
   browserOpenLayout: "docked",
   agentMaxRounds: 80,
-  agentMaxToolCalls: 100,
+  /**
+   * 工具调用上限默认值。
+   *
+   * 为什么从 100 提高：一次真实的文档/调研任务（逐页读、逐张解析、批量 grep）
+   * 很容易在一两轮里用掉上百次调用，于是「轮次才用了几轮就被工具闸掐断」——
+   * 用户看到的是「任务未完成」，实际是闸门太浅。硬上限仍是 BUDGET_HARD（10000），
+   * 这里只把默认值调到跟实际任务规模相称的水平。
+   */
+  agentMaxToolCalls: 400,
   agentRepeatToolWarn: 5,
   agentRepeatToolStop: 30,
   reasoningEffort: "",
   loopId: "",
+  agentId: "",
   adBlockEnabled: true,
   notificationsEnabled: true,
   notificationSoundEnabled: true,
@@ -44,6 +54,13 @@ export const DEFAULT_PREFERENCES: Preferences = {
   soulEnabled: true,
   contextCompressRatio: 0.75,
   sensitiveAlwaysConfirm: true,
+  // 远程网关默认关：装好不等于要对外。打开后才在 127.0.0.1 上起一扇门。
+  gatewayEnabled: false,
+  gatewayPort: 8471,
+  // 远程执行默认关：能看见和能动手是两个量级的授权，必须分别打开。
+  gatewayExecEnabled: false,
+  // 开机自启默认关：不替用户决定侵入性动作。
+  launchAtLogin: false,
 };
 
 /** 合并：未知字段丢弃、缺字段补默认、非法值抛可读错误。 */
@@ -74,11 +91,17 @@ export function mergePreferences(raw: unknown): Preferences {
     memoryVectorBackend: parsed.data.memoryVectorBackend ?? "flat",
     // 旧默认 40 在长任务里频繁触发轮次闸；未显式改过的用户迁移到 80。
     agentMaxRounds: parsed.data.agentMaxRounds === undefined || parsed.data.agentMaxRounds === 40 ? 80 : parsed.data.agentMaxRounds,
-    agentMaxToolCalls: parsed.data.agentMaxToolCalls ?? 100,
+    // 旧默认 100 是「一轮读几个文件就没了」的量级；未显式改过的用户迁移到 400。
+    // 仍只迁移旧默认值：用户自己填的数字一律尊重。
+    agentMaxToolCalls:
+      parsed.data.agentMaxToolCalls === undefined || parsed.data.agentMaxToolCalls === 100
+        ? 400
+        : parsed.data.agentMaxToolCalls,
     agentRepeatToolWarn: parsed.data.agentRepeatToolWarn ?? 5,
     agentRepeatToolStop: parsed.data.agentRepeatToolStop ?? 30,
     reasoningEffort: parsed.data.reasoningEffort ?? "",
     loopId: parsed.data.loopId ?? "",
+    agentId: parsed.data.agentId ?? "",
     adBlockEnabled: parsed.data.adBlockEnabled ?? true,
     notificationsEnabled: parsed.data.notificationsEnabled ?? true,
     notificationSoundEnabled: parsed.data.notificationSoundEnabled ?? true,
@@ -86,7 +109,7 @@ export function mergePreferences(raw: unknown): Preferences {
     theme: parsed.data.theme ?? "soft",
     sidebarMode: parsed.data.sidebarMode ?? "docked",
     browserOpenLayout: parsed.data.browserOpenLayout ?? "docked",
-    closeBehavior: parsed.data.closeBehavior ?? "quit",
+    closeBehavior: parsed.data.closeBehavior ?? "tray",
   };
 }
 

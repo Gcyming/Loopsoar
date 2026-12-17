@@ -77,6 +77,9 @@ export function asPublicSettings(value: unknown): PublicSettings {
       terminal: asDecision(permissions?.terminal, "confirm"),
       network: asDecision(permissions?.network, "confirm"),
       confirmDangerousAlways: asBoolean(permissions?.confirmDangerousAlways) ?? true,
+      ...(permissions?.mode === "full" || permissions?.mode === "auto" || permissions?.mode === "manual" || permissions?.mode === "custom"
+        ? { mode: permissions.mode }
+        : {}),
     },
     contextWindow: asNullableNumber(record?.contextWindow),
     maxOutputTokens: asNullableNumber(record?.maxOutputTokens),
@@ -232,6 +235,7 @@ export function emptySettings(): PublicSettings {
     terminal: "confirm",
     network: "confirm",
     confirmDangerousAlways: true,
+    mode: "manual",
   };
   return {
     llm: { mode: "demo", baseUrl: "", model: "", apiFormat: "auto" },

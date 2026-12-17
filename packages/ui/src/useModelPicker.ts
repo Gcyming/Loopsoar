@@ -6,17 +6,23 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildModelGroups, type ModelGroup } from "./modelGroups.js";
-import type { LoopsoarAPI, ProviderStatus } from "./types.js";
+import { cliEffortOptions } from "loopsoar-contracts/cliEffort";
+import type { AgentSummary, LoopsoarAPI, ProviderStatus } from "./types.js";
 
 export interface UseModelPickerOptions {
   api: LoopsoarAPI | null;
+  /** 当前档位与它的写入器：执行者变了要收敛掉不成立的旧值。 */
+  reasoningEffort?: string;
+  setReasoningEffort?: (value: string) => void;
   provider: ProviderStatus | null;
+  /** 智能体列表：档位选项跟执行者走（CLI 用该家白名单）。 */
+  agents?: AgentSummary[];
   setProvider: (provider: ProviderStatus) => void;
   setNotice: (notice: string) => void;
   openSettings: (tab?: string) => void;
 }
 
-export function useModelPicker({ api, provider, setProvider, setNotice, openSettings }: UseModelPickerOptions) {
+export function useModelPicker({ api, provider, setProvider, setNotice, openSettings, agents = [], reasoningEffort = "", setReasoningEffort }: UseModelPickerOptions) {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [modelGroups, setModelGroups] = useState<ModelGroup[] | null>(null);
   const loadingRef = useRef(false);
@@ -104,11 +110,65 @@ export function useModelPicker({ api, provider, setProvider, setNotice, openSett
     [api, modelGroups, setNotice, setProvider],
   );
 
-  // 当前模型声明的推理等级；未声明时给默认三档（关=不发参数，安全）。
+  /**
+   * 推理档位**跟着执行者走**（这是用户要的「切换供应方要自动跟进上游的档位」）：
+   *   · 外部 CLI：用该家自己的白名单（claude: low..max；hermes: none..ultra；opencode 不支持 → 空）；
+   *   · 内置：用当前模型在供应商里声明的 thinkingEfforts；没声明时给三档兜底。
+   * 返回空数组 = 这家不支持档位，UI 应当**隐藏**选择器而不是给一个点了没用的按钮。
+   */
+  const externalAgent = agents.find((a) => a.isDefault && a.cliKind) ?? null;
+
+  /**
+   * 外部 CLI 的档位来自**它自己的 ACP configOptions**（按当前模型问一次）。
+   *
+   * 之前用一张全局白名单，于是 opencode 永远显示空（它的档位随模型变）——
+   * 用户看到的就是「无论选什么都全是 off」。实测：同一个会话切成 deepseek-v4.1-flash-free
+   * 才有 effort(low/high/max/default)，big-pickle 则没有。
+   */
+  const [cliEffortState, setCliEffortState] = useState<{ key: string; options: string[] }>({ key: "", options: [] });
+  useEffect(() => {
+    if (!api || !externalAgent?.cliKind) {
+      setCliEffortState({ key: "", options: [] });
+      return;
+    }
+    const key = `${externalAgent.cliKind}::${externalAgent.cliModel ?? ""}`;
+    let alive = true;
+    void api.agents
+      .cliEfforts({
+        kind: externalAgent.cliKind,
+        ...(externalAgent.cliBin ? { bin: externalAgent.cliBin } : {}),
+        ...(externalAgent.cliModel ? { model: externalAgent.cliModel } : {}),
+      })
+      .then((result) => {
+        if (!alive || !result.ok) return;
+        setCliEffortState({ key, options: result.options ?? [] });
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [api, externalAgent?.cliKind, externalAgent?.cliBin, externalAgent?.cliModel]);
+
   const effortOptions = useMemo(() => {
+    if (externalAgent?.cliKind) {
+      // 问回来之前先按「该家白名单」兜底（claude/hermes 有静态档位）；
+      // 问到之后一律以它自己声明的为准（opencode 这类随模型变的就靠这个）。
+      const probed = cliEffortState.key === `${externalAgent.cliKind}::${externalAgent.cliModel ?? ""}` ? cliEffortState.options : null;
+      return probed && probed.length > 0 ? probed : [...cliEffortOptions(externalAgent.cliKind)];
+    }
     const spec = provider?.models?.find((m) => m.id === provider.model);
     return spec?.thinkingEfforts && spec.thinkingEfforts.length > 0 ? spec.thinkingEfforts : ["low", "medium", "high"];
-  }, [provider]);
+  }, [agents, cliEffortState, externalAgent, provider]);
+
+  /**
+   * 推理档位取值收敛在「生效值」上，不再直接清空用户的选择：
+   *  · 搜索 / Vibecoding 两个模式共用同一份选择（用户 m06280 ⑤ 要求互通继承）；
+   *  · 执行者/模型的探测是异步的，瞬时选项列表可能为空——直接清零会把合法档位丢掉，
+   *    切回原模型/原模式就继承不回来；
+   *  · 不支持的档位不进入请求参数（发给 useChatActions 的是 effectiveReasoningEffort）。
+   */
+  const effectiveReasoningEffort =
+    reasoningEffort && effortOptions.includes(reasoningEffort) ? reasoningEffort : "";
 
   // 档位名直接用模型声明的值（low / medium / high / max …），关闭态显示 off。
   const effortLabel = useCallback((value: string): string => (value ? value : "off"), []);
@@ -121,5 +181,6 @@ export function useModelPicker({ api, provider, setProvider, setNotice, openSett
     chooseModel,
     effortOptions,
     effortLabel,
+    effectiveReasoningEffort,
   };
 }

@@ -1,5 +1,1203 @@
 # Loopsoar 开发进度（2026-10-31 存档）
 
+## 2026-12-12 发布 v0.0.3（含一次打包缺陷的返工）
+
+### 发布结果
+
+- 发布地址：https://github.com/Gcyming/Loopsoar/releases/tag/v0.0.3-final（**正式发布 / latest**，不是 prerelease）
+  · `scripts/github-release.mjs` 默认 `prerelease:false` + `make_latest:true`；要标预发布设 `LOOPSOAR_RELEASE_PRERELEASE=1`。
+- **tag 用 `v0.0.3-final` 而不是 `v0.0.3`**：仓库规则集禁止重建「曾经用过的 tag」。
+  首包发布后因缺陷需要返工，我删了 tag 重发就撞上 `Cannot create ref due to creations being restricted` ——
+  与 0.0.2 那次（`v0.0.2-final`）是同一原因。`scripts/github-release.mjs` 已加自动回落：命中该错误就改用 `<tag>-final`。
+- 远端 `SHA256SUMS.txt` 与本地逐字节一致（`9cf0a5e9…` / `853f0ac1…`），确认上传的是**修复后**的产物。
+
+- 产物：`Loopsoar-Setup-0.0.3.exe`（124.9MB）/ `Loopsoar-0.0.3-win-x64.zip`（157.4MB）/ blockmap / latest.yml / SHA256SUMS.txt。
+- 通道：GitHub Releases（`Gcyming/Loopsoar`，tag `v0.0.3`，draft → 全资产上传成功后才 publish）。
+- 发版前实测：typecheck 0；**510 文件 / 3856 用例全绿**；契约逐字节一致；真实 Electron 启动 + 终端验收 `state=ready`。
+
+### 返工：首包漏了 lshBoot.mjs（两处都漏）
+
+**发现方式**：打包完去核对 `release/app/dist` 的内容，发现 `lshBoot.mjs` 不在里面 ——
+不是猜的，是看了产物。如果只跑测试，这一版会带着「终端一开就找不到引导脚本」发出去。
+
+两处都必须改，任一处漏掉都会失败：
+
+1. `scripts/package.mjs` 的暂存白名单（`extensionWorker / scriptLoopWorker / lshBoot`）—— 漏了 → 文件根本没进包；
+2. `electron-builder.yml` 的 `asarUnpack` —— 漏了 → 文件进了 asar，但**子进程无法执行 asar 内的脚本**。
+
+修复后核对：`release/app/dist/lshBoot.mjs` 存在；构建产物 `resources/app.asar.unpacked/dist/lshBoot.mjs` 存在（真正可执行的那份）。
+
+已把「发布」这件事本身补上守卫（`tests/guards/packageRuntimeFiles.spec.ts`，3 条）：
+package.mjs 必须提 lshBoot、electron-builder 必须解包它、bundle-shell 必须产出它。
+
+**教训**：这类缺陷单元测试永远抓不到 —— 它只验源码逻辑，不验打包产物。
+发布流程里必须有一条「打开产物目录看一遍关键运行时文件」的检查，已写进 `docs/E2E-SMOKE.md`。
+
+## 2026-12-12 修复：代理 401（两个令牌混了）+ 跨端版本统一
+
+### 401 的真因
+
+手机报 `手机宿主缺少桌面代理（HTTP 401）`——请求其实**到达了**宿主，被宿主的令牌闸拦下：
+我的代理调用没带**宿主自己的** Bearer 令牌。
+
+两个令牌职责不同，不能混：
+
+| 令牌 | 证明什么 |
+|---|---|
+| 宿主令牌（mobile-host 配对码换的）| 我是这台手机上的这个应用 |
+| 桌面令牌（PC 配对码换的）| 我配对过那台 PC |
+
+修法：`remoteFetch` 走代理时读 `createBrowserTokenStore(localStorage)` 拿宿主令牌并带上。
+
+### 版本统一（用户要求）
+
+问题：一路只加 `versionCode`，`versionName` 恒为 0.0.2，而系统「应用信息」显示的是 versionName，
+导致「明明装了最新包，界面看不出区别」。
+
+现在两端统一 **0.0.3**：`APP_VERSION` / 根 package.json / shell package.json / agent-cli VERSION /
+`MOBILE_HOST_APP_VERSION` / APK versionName；APK versionCode 47，`ASSET_VERSION` 36。
+
+**新增守卫** `tests/guards/versionUnity.spec.ts`：`MOBILE_HOST_APP_VERSION === APP_VERSION`，
+两端版本再漂直接测试红。
+
+产物：arm64 `6475e0f8…`、x86_64 `89f82f6f…`；509 个测试文件全绿。
+
+
+## 2026-12-12 修正确认：手机端「装了不生效」= ASSET_VERSION 没加
+
+现象：v44 装完仍报 `配对失败：HTTP 0`，底栏也还是旧样式（无文字）。
+
+**根因（两个现象同一个原因）**：原生壳 `MainActivity.java` 用
+`stamp = versionCode + "-" + ASSET_VERSION` 判断是否需要重新解压 assets。
+我每次重打 `assets/runtime`（新 cli.js / 新 web）**都只靠 versionCode 变化兜底，没加 ASSET_VERSION**，
+于是手机继续跑旧的 `cli.js`（没有 `/api/desktop/proxy`）和旧 `web/`（底栏还是没有文字那版）。
+
+`HTTP 0` 的来源：客户端拿到了「不是约定信封」的响应（旧宿主 404），
+`envelope.status` 取不到 → 0 → 文案退化成 `HTTP 0`，对用户毫无信息量。
+
+**修复**：
+1. `ASSET_VERSION` 33 → **34**（重打 runtime 就必须加，别再赌 versionCode）；
+2. 客户端在信封不匹配时给出可执行提示：「手机宿主缺少桌面代理（HTTP xxx）：请安装最新 APK（versionCode ≥ 45）」。
+
+产物：versionCode **45**，arm64 66.27 MiB `8cd72831…`，x86_64 65.96 MiB `9810ff3b…`。
+**规矩**：改动 `assets/runtime` 内容（cli.js / web / extensionWorker）→ 每次都要 +1 ASSET_VERSION。
+
+
+## 2026-12-12 报障修复：手机连不上 PC（`Failed to fetch`）
+
+现象：手机端点「测试连接」直接报 `Failed to fetch`（不是 401/403）。
+
+**实测定性**：
+
+    OPTIONS https://gateway.loopsoar.com/api/pair          → 403
+    OPTIONS（带 CF-Access Service Token）                  → 403
+
+浏览器对「跨域 + 自定义头」必发 OPTIONS 预检，而**预检按规范不带凭证** →
+Cloudflare Access 直接 403 → 浏览器抛 `Failed to fetch`。**网关那层 CORS 根本收不到请求。**
+
+### 两层修复
+
+1. **网关加 CORS**（`server.ts`）：OPTIONS → 204 + `access-control-allow-*`，
+   普通响应与截图二进制响应都带头。允许 `*` 来源是安全的——鉴权走 Bearer/Access 头，不用 Cookie。
+2. **手机改走本机宿主代理**（`mobile-host/src/desktopRoutes.ts` + `/api/desktop/proxy`）：
+   WebView 只请求同源的 `127.0.0.1:8787`（无预检），宿主用 Node 去调 PC（可自由带 CF 头）。
+   **这样 Access 可以继续开着**，不必为了能用而拆掉外层锁。
+   代理带**路径白名单**（不做任意 URL 转发，避免给宿主开 SSRF 入口）。
+
+### 复盘
+
+「Failed to fetch」这类错误要先分清是**浏览器拦**还是**服务端拒**：
+状态码缺失 + 无响应体 = 大概率预检或混合内容，而不是业务 4xx。
+
+
+## 2026-12-12 修正确认：真凶是**跨 ABI 共用的增量资产缓存**
+
+上一轮我以为只是 jni `lib/` 混了 ABI，清了 `lib/arm64-v8a` 仍复现。真正的证据是这行：
+
+    CANNOT LINK EXECUTABLE "dirname": ".../runtime/lib/libcrypto.so" is for EM_X86_64
+
+挂的是 **`dirname`**——包装脚本第 5 行 `$(dirname "$0")`。说明环境给**所有子进程**设了
+`LD_LIBRARY_PATH=.../runtime/lib`，而那个目录（打包进 APK 的 `assets/runtime/lib`）里躺着 x86_64 的裸 `.so`。
+`dirname` 加载失败 → `d` 变空 → `node.real` 路径错 → 报「inaccessible or not found」→ exit 127。
+
+**污染源**：`build-apk.mjs` 的增量资产缓存 `Parent file/.build/apk/assets`。
+两个 ABI 的 runtime 库文件名不同（arm64 是 `libcrypto.so.3` 这类带版本号，x86_64 是裸 `libcrypto.so`），
+**共用同一个缓存目录**时，先打 x86_64 就会把裸名的 x86_64 库留在缓存里，随后 arm64 包把它一起带上。
+
+**正确做法**：
+1. 每次打另一个 ABI 前必须 `--clean`（清 `.build/apk/assets`）；
+2. 打完校验包内 `assets/runtime/lib/` 的文件数与 ABI；
+3. 我上一轮建议「先卸载再装」**放大了问题**：旧安装的干净 `files/runtime` 被丢弃，重新解压出坏库。
+
+修复后：arm64 包 66.27 MiB（比坏的 85 MiB 小 20MB，就是去掉的重复坏库），
+`assets/runtime/lib` 10 个带版本号 arm64 库，`lib/arm64-v8a` 27 个；versionCode **41**。
+
+
+## 2026-12-12 报障修复：手机 APK 启动失败（EM_X86_64 vs EM_AARCH64）
+
+用户装 v39 后手机报「内核启动失败」，日志两处报错：
+
+    lib/libcrypto.so is for EM_X86_64 (62) instead of EM_AARCH64 (183)
+    /runtime/bin/node[18]: /runtime/bin/node.real: inaccessible or not found
+
+**两个报错同一个根因**：我手拼了 `_mobile-build/jni/arm64-v8a`，从 `runtime-0.6.0/lib` 里 `cp *.so*`，
+而那个 `lib` 目录**混了 ABI**（未带版本号的 .so 是 x86_64 遗留，带 `.so.79/.so.3` 的才是 arm64）。
+结果 `lib/arm64-v8a` 里塞进了 x86_64 库 → 动态链接器拒绝加载 → `execve` 返回 ENOENT →
+包装脚本 `exec "$d/node.real"`（第 18 行）被 shell 报成「inaccessible or not found」。
+
+**正确做法**：用仓库里既有的 `_mobile-build/jni-libs`（含 `arm64-v8a/` 与 `jni-libs-x86_64/x86_64/`），
+它才是原来那套 27 个 arm64 库；别再手拼 jni 目录。
+
+教训：**「文件找不到」有时是加载器缺依赖的 ENOENT**，不要只盯着文件是否存在。
+验证方法：`od -An -tx1 -j18 -N2 lib.so` → `b700`=arm64、`3e00`=x86_64。
+
+产物：versionCode **40**、85.04 MiB、sha256 `da0d6927…`、`native-code: arm64-v8a`、27 个库全 `b700`。
+**升级时先卸载旧版**：原生壳按「已存在则跳过」提取 assets，旧的坏 `runtime/lib` 会残留。
+
+
+## 2026-12-12 第八轮：手机端完整接入 + 打包
+
+### 后端（已在第七轮后完成，此处收口）
+
+| 接口 | 档位 | 作用 |
+|---|---|---|
+| `GET /api/timeline?sessionId=` | view | 消息 + 工具调用合成一条按时间排的流 |
+| `GET /api/approvals` / `POST /api/approvals/respond` | chat | 待确认清单 + 回答（一次性，重复返回 false） |
+| `GET /api/asks` / `POST /api/asks/respond` | chat | ask_user 清单 + 回答 |
+
+审批与询问都走**桌面端同一条结算链路**（`chatService.resolvePermission` / `AskBus`），不是旁路。
+`AskBus` 新增待答快照：窗口关着时外部端也能拉到问题，否则会"消失"在无人应答里。
+
+### 手机端 UI
+
+`DesktopChatSheet` 从「最近一轮」升级为完整会话：
+- 时间线渲染（user/assistant 气泡 + 工具卡片：状态点、参数摘要、结果、错误）；
+- **审批卡**：允许一次 / 本会话允许 / 拒绝；
+- **询问卡**：选项按钮 + 自由文本输入；
+- 1.5 秒轮询（无推送通道，WS 在 Access 后面加不了头）；面板关闭立刻停。
+
+### 打包
+
+`node scripts/build-mobile.mjs --out _mobile-build/runtime-0.6.0` → `node scripts/build-apk.mjs ...`
+（纯 Windows 流水线：javac → aapt2 → d8 → zipalign → apksigner）。
+产物：`_mobile-build/out/Loopsoar-0.0.2-arm64-remote.apk`，64.66 MiB，versionCode 39，
+v1+v2 签名、证书不变，`native-code: arm64-v8a`。可直接覆盖安装。
+
+坑：`dist/mobile-runtime`（build-mobile 默认输出）**不含 Android node 运行时**；
+必须输出到带 `bin/node` + `lib/*.so` 的 ABI 运行时目录（本轮用 `runtime-0.6.0`=arm64），
+并用 `--jni-libs <dir>`（要求 `<dir>/<abi>/*.so` 布局）把 `.so*`（含版本号后缀的那些）打进 `lib/arm64-v8a/`。
+
+### 验证
+
+`tests/mobile-ui/desktopTimeline.spec.ts` 6 项 + `tests/gateway/gateway.spec.ts` 48 项（含时间线/审批/询问）+
+`tests/shell/gatewayTimeline.spec.ts` 8 项；全仓 **3839 用例全绿**，build 通过。
+
+
+## 2026-12-12 第七轮：手机连上电脑（对话打通）
+
+在上一轮的「桌面源会话列表」之上，把**发消息**接上：`POST /api/chat` + `GET /api/view` 轮询。
+
+三个决定：
+- **轮询不是 WS**：浏览器给不了 WS 握手自定义头，而 Access 要 `CF-Access-Client-Id/Secret`；
+  fetch 能带头，所以走 HTTPS 轮询（前 2s 500ms、之后 1.5s）。
+- **独立面板**：主 ChatPage 绑死在本机内核事件流（seq/cursor/工具卡），桌面源只有「一轮的投影」；
+  点桌面会话打开 `DesktopChatSheet`，语义明确（看到的是最近一轮）。
+- **失败说人话**：没配对 / 连不上 / 档位不允许 / 形状不对，四种文案。
+
+新增 `mobile-ui/src/desktop/chat.ts`、`components/DesktopChatSheet.tsx`，
+`App.tsx` 的 `selectSession` 按源分支。测试 +8（desktopChat）+ 2（路由对齐守卫）。
+
+已知边界：完整时间线、工具卡、审批转发仍未做；电脑降档到 view 后发送会 403（设计如此）。
+
+
+## 2026-12-12 第六轮：常驻（开机自启）
+
+昨晚实测的痛点是「应用一关 8471 就没了」。托盘驻留已有（`closeBehavior` 默认 tray），
+但**开机自启全仓不存在**（无 `setLoginItemSettings`）。
+
+新增：契约/核心偏好 `launchAtLogin`（默认关）+ `shell/src/main/loginItem.ts` + 设置页开关。
+
+设计要点：与网关开关**独立**生效（否则「先自启再在托盘开网关」走不通）；
+幂等（配置变更靠 2 秒 mtime 轮询，不去重会反复写注册表）；失败只回 ok:false 不阻断启动；
+**开发态必须带 `args`**——Electron 默认只注册 execPath，开发时那是 electron.exe，
+开机拉起的是空 Electron（表现为「自启了但什么都没发生」）。
+
+测试：`loginItem.spec.ts` 6 项 + `readGatewayPrefs` 覆盖自启字段。
+
+
+## 2026-12-12 客户端工具 + 端到端打通
+
+用户侧已完成：Cloudflare 隧道（**控制台托管**，ingress 在 Zero Trust 里配）→ Access 应用
+（Service Auth + Allow/Emails 两条策略）→ 配对令牌。实测 `POST /api/pair` 返回 43 字符令牌，
+随后 `/api/device/status`、`/api/sessions`、`/api/fs/list`、`/api/screenshot` 全部通过，
+截图 158,669 字节落盘——**「远程看一眼」在公网上真的成立了**。
+
+踩到并修掉的坑（都记进手册了）：
+- 隧道是控制台托管，改本地 `config.yml` 无效（日志 `Updated to new configuration` 是判据）；
+- Service URL 必须写 `http://127.0.0.1:8471`（不写 scheme 会被当 HTTPS；`localhost` 可能解析到 ::1 而我们绑 IPv4）；
+- Access 401 = 凭证本身不被承认，403 = 凭证有效但策略没放行（这个区分省了半晚）。
+
+新增 `scripts/remote.mjs`（零依赖客户端）：health/pair/status/sessions/ls/cat/shot/exec，
+凭证只读环境变量、不打印；`--json` 可管道。它同时是协议的**可执行说明书**，手机端照抄即可。
+
+
+## 2026-12-12 第五轮：执行面（B2）
+
+`POST /api/exec`，三道闸：偏好开关 `gatewayExecEnabled`（默认**关**）+ 必须 full 档 + 宿主硬规则。
+
+宿主侧（真正安全的地方）：`hardRuleCheck` → `classifyCommand` 命中即 403 并留审计；
+cwd 复用 `resolveRemotePath` 锁在授权根内；环境变量走白名单（密钥不进远程命令），
+注入 `LOOPSOAR_REMOTE=1`；输出 200KB 超限直接 kill 并标 truncated；超时 60s；
+审计落 `<dataDir>/gateway/exec-audit.jsonl`，且**先落审计再回结果**。
+
+网关侧：开关没开回 **403 并说明去哪儿开**（不是 404——让人知道门存在但锁着）。
+
+测试：gateway +5、`gatewayExec.spec.ts` 9（含「进程里的密钥不会被带进远程命令」这条）。
+
+**打开前必须先加 Cloudflare Access**：公网已可达，配对码 3 次错即全局锁定，
+没有 Access 时任何人都能把你锁在门外；执行面更不用说。
+
+
+## 2026-12-11 A 阶段补记：隧道是控制台托管，本地改 ingress 无效
+
+换 `~/.cloudflared/config.yml` 加 `gateway.loopsoar.com` 后重启，边缘仍 404。查日志：
+
+    INF Updated to new configuration config="{\"ingress\":[{\"hostname\":\"agent.loopsoar.com\",
+          \"service\":\"http://localhost:52889\"}, {\"service\":\"http_status:404\"}]}" version=2
+
+**根因**：这条隧道由 Zero Trust 控制台托管，ingress 是云端下发的，本地 `config.yml` 的 ingress
+被覆盖。所以 ssh/rdp 一直能用是因为它们配在控制台，而不是交接包里说的"手工加进 config.yml"。
+
+**判据**（写进手册）：日志出现 `Updated to new configuration` = 控制台托管，改本地文件永远不生效。
+
+**正确改法**：Zero Trust → Networks → Tunnels → remote-connection → Public Hostname
+→ `gateway.loopsoar.com` / HTTP / `localhost:8471`。保存后 cloudflared 自动热更（version=3），无需重启。
+
+本地 config.yml 仍保留该规则并校验通过：无害，将来若切成「本地托管」会立刻生效。
+DNS CNAME 本轮已建好。
+
+
+## 2026-12-11 A 阶段：把网关接到 Cloudflare 隧道
+
+### 一、代码侧的正确性（隧道形态下才有意义的一条）
+
+`remoteGateway.ts` 装配时显式打开 `trustProxy`。理由：这一层永远绑 127.0.0.1，
+能连上它的只有本机进程和 cloudflared——此时 CF-Connecting-IP 是**唯一**有意义的来源信号。
+不打开的话，本机「待批准」弹窗里的来源永远是 127.0.0.1，等于没有信息。
+
+网关原语本身仍然**默认不采信**（客户端能自造那个头，而它的值会影响批准人的判断）。
+**原语默认安全、装配层按部署形态显式放开**——这条分工不要反过来。
+
+### 二、部署侧（已做完且可回滚）
+
+- 生成候选 ingress：`~/.cloudflared/config.next.yml`（只在原配置基础上加了一条 `gateway.loopsoar.com → localhost:8471`），
+  `cloudflared tunnel ingress validate` → **OK**；原 `config.yml` 一字节未动（md5 对比过）。
+- DNS：`cloudflared tunnel route dns` 已创建 CNAME → tunnel b82b7ae5…。
+- 手册：`docs/部署/隧道接入-2026-12-11.md`（含 Access Service Token、验收判读表、回滚、六个隧道相关坑）。
+
+### 三、两条实测发现（比配置本身更重要）
+
+1. **网关只在桌面应用运行且开关打开时才有监听。** 应用关掉后 8471 无监听，而隧道仍活
+   （agent.loopsoar.com 仍 302）。所以任何验收都必须先开应用；要常驻得把 gateway + headless 内核做成服务（后续）。
+2. **本机对公共 DNS 超时**（nslookup 1.1.1.1 全 timeout），验证时不要用它判断“没解析”。
+
+### 四、仍需在键盘前做的两步
+
+替换 config.yml 并重启 AgentTunnel（SSH/RDP 会中断十几秒）+ 在 Cloudflare 加 Access 应用。
+命令与判读表都在手册里。
+
+
+## 2026-12-11 第四轮：只读面（远程看一眼）
+
+实机验证通过（用户在真 Electron 里打开开关，`curl /health` 返回 `service:"loopsoar-gateway"`、
+匿名 `host:"***"`）。据此继续把 view 档做实用。
+
+### 一、三条 view 档接口
+
+`GET /api/fs/list`、`GET /api/fs/read`（文本 ≤256KB）、`POST /api/screenshot`（**image/jpeg 二进制**）。
+抓屏走裸字节而不是 base64：体积不膨胀 33%、不撞 1MB body 上限——交接包那条
+「截图必须独立于文本协议」的经验在这里落地。
+
+### 二、安全全在 shell 侧（`resolveRemotePath`）
+
+1. **没有授权根 = 一律拒绝**（默认取设置里的工作区根，没配退到数据目录——绝不放开整个用户目录）；
+2. **解析后必须仍在根内**（`path.resolve` 算平 `..` 与绝对路径再比前缀；Windows 按小写比）；
+3. **敏感文件一律拒**（复用 `contracts` 的 `SENSITIVE_FILES`：`.env`/`*.pem`/`config/auth_token*`）。
+
+细节：前 4KB 有 NUL 判二进制 → 415（不把乱码当文本发）；>256KB → 413（不截断后假装成功）；
+列目录过滤敏感名。
+
+### 三、默认档位的复核
+
+实机 `mode.json` 是 19:41:52 由 UI 批准写入的（目录同分钟创建、pending 已消费删除）。
+全仓只有一个 `force()` 调用（`device:force` IPC 本机动作），**无开机自动升档路径**，
+fail-closed 默认成立。
+
+### 四、验证
+
+gateway +4（含二进制响应断言）、`gatewayFsScope.spec.ts` 15 项。
+
+
+## 2026-12-11 第三轮：真实桌面接上 gateway（GatewayHost + 生命周期 + 开关）
+
+前两轮有判定、有入口，但网关背后是自检桩。这轮接真东西。
+
+### 一、能力映射（不是新增能力）
+
+`shell/src/main/gatewayHost.ts`：
+- `listSessions` ← `SessionStore.list()`；`messageCount` → `turns`，正在跑的标 `running`。
+- `viewSession` ← **内核投影优先**，磁盘兜底。反过来会让"正在跑"的会话显示上一轮的旧答案；
+  两处都没有就 404，不伪造空状态。
+- `sendChat` ← `ChatService.stream()`：立即回 `turnId`，**不 await**（一轮可能几分钟）；
+  同一会话并发第二句直接 **409** —— ChatService 不可重入，两轮交错会写进同一条流。
+- 执行路径零新增：远程发一句话，工具调用照旧走本机沙箱与审批。
+
+### 二、生命周期与开关
+
+`shell/src/main/remoteGateway.ts`：**进程内**起停（跨进程要再造 IPC 桥，那正是"半接线"的来源）、
+注入 shell 自己的 `getDeviceAccess`（不搞第二份档位缓存）、
+偏好 `gatewayEnabled`（默认 **false**）+ `gatewayPort`（默认 8471）、
+配置靠 `preferences.json` mtime 轮询（2s，unref）、端口变更自动重起、失败留 `lastError`。
+
+设置页「远程与设备」加一块：开关 + 端口 + 运行状态。状态走已有的 `device:status` 通道，
+开关走已有的 `settings:setPreferences` —— **零契约变更**。
+
+### 三、守卫判据升级：从「文件名」到「可达性」
+
+原来断言「`gatewayRuntime.ts` / `domains/gateway.ts` 不存在」。继续按名字钉只会逼人改名绕过。
+现在：旧文件名仍不许回来 + `installRemoteGateway` 必须出现在装配根 + 注入的必须是真实
+sessions/kernel/chat（正则校验）。**「不留半接线」的正确判据是可达性**，不是名字。
+
+### 四、验证
+
+`gatewayHost.spec.ts` 11 项（映射/并发闸门/prefs 收敛）；`project-isolation.spec.ts` 9 项。
+
+
+## 2026-12-11 第二轮：gateway 落地（远程侧唯一入口）
+
+`packages/gateway` 新包，把内核接上网络面：**没有 PTY、没有 xterm、没有文件传输**。
+
+- `protocol.ts` 远程侧 HTTP 契约（health / lock-status / pair / device / sessions / view / chat）；
+  `policy.ts` 是路由表 = 权限规格（唯一产地），并显式登记「永远不存在」的路径。
+- 判定顺序固定：**公开 → 锁定 423 → 令牌 401 → 档位 403 → 处理**。
+  锁定在令牌之前（被锁时凭据一律不生效），令牌在档位之前（403 不能掩盖 401）。
+- **远程侧没有批准入口**：`/api/device/approve|force|unlock`、`/api/exec`、`/ws` 一律 404
+  ——不是被拒绝，是没有被实现。守卫逐条断言。
+- 与桌面共享 `<dataDir>/device/`：桌面批准一次，gateway 下一请求生效，无 IPC、无重启、无第二份状态。
+- 有意收窄：只对**配对码**错误计数（6 位可猜）；不对令牌错误计数
+  （256 位猜不出来，而被吊销设备的旧令牌重试会把主人锁死）。
+  解锁只在本机——桌面设置页已经有了。
+- 实机验证：`node dist/cli.js --port 8472` 后 `/health` 200、`/api/sessions` 401、
+  `POST /api/device/approve` 404。
+
+### 顺手修掉的真 bug（继承自交接包）
+
+`AccessModeController.touch()` 原来是「先续命再判空闲」，于是 idle 恒为 0，
+**空闲降级永远不会发生**——「用户忘了降档」这条防线静默失效。原项目 `mode.mjs` 的
+`current()` 就是这个顺序（它的降级只在直接调 `checkIdle()` 时才成立）。
+现在改为「先判空闲再续命」，并加用例：只调 `touch()` 也必须降档。
+
+### 验证
+
+`pnpm -r typecheck` 11 包 0 错；`pnpm --filter loopsoar-gateway build` 通过；
+新增 `tests/gateway/gateway.spec.ts` 24 项（真 HTTP）。
+
+
+## 2026-12-11 远程连接实装：三档访问模式进内核，两端接线
+
+用户要求：吃透 Loopsoar 现状 → 解析远程连接交接包 → 实装到两端。
+
+### 一、内核（`packages/core/src/device/`，零 I/O，两端逐字共用）
+
+- **三档模式**（`mode.ts`）：view / chat / full 对齐沙箱 L0–L5；降档免确认、升 chat 免批准、
+  **升 full 必须本机批准**；`status()` 永不回传批准码；空闲降级 full→chat（30min）、chat→view（2h）。
+  关键隔离是「批准码只落本机独立文件」——与 `mode.json` 分开，因为后者会经状态接口给远程看。
+- **失败锁定**（`lockout.ts`）：全局计数（隧道下源地址全是 127.0.0.1，按 IP 等于没做），
+  30 分钟窗口 3 次即锁；锁定期间正确凭据也进不来；解锁只在本机。
+- **设备配对**（`pairing.ts`）：6 位短码一次性 + 5 分钟；令牌只在配对成功那一刻回传一次，
+  落盘只存 sha256 摘要；吊销保留记录（审计需要「曾配对并已吊销」这个事实）。
+- 用例 **69 项**：交接包 44 项自研断言逐条移植（`mode.test.mjs` 34 + `mode-cross` 10），
+  外加原项目缺的锁定状态机、令牌校验/吊销、配对码生命周期。
+
+### 二、契约与桌面端
+
+- 新通道 `device`（11 条，全部 sensitive）：`gen/ipc.ts` 由 `pnpm gen` 重生成，`pnpm check` 逐字节一致。
+- `shell/src/main/deviceAccess.ts`：`<dataDir>/device/` 四个文件、mtime 缓存、原子写 0600、进程级单例。
+- `shell/src/main/domains/device.ts`：**只实现本机动作**（批准/拒绝/强制/配对/吊销/解锁）——
+  远程侧的动作留给 gateway，否则「批准」迟早被做成一个网络端点。
+- 设置页新增分区「远程与设备」：档位徽标 + 三段切换、批准码与批准/拒绝、配对码、设备列表与吊销、锁定与解锁。
+- 桌面端初始档位 **view**（fail-closed）。
+
+### 三、移动端
+
+- `mobile-host/src/accessPolicy.ts`：`path + method → 档位`，未登记兜底 full。
+- `mobile-host/src/deviceAccess.ts` + `deviceRoutes.ts`：`/api/device/{status,request,approve,deny,force,pairOpen,revoke,unlock}`。
+- 门禁插在 **token 之后**：HTTP 在 `handleHttp` 的鉴权闸后，WS 在 `kernelSocket` 的 upgrade 里
+  （令牌回答「你是谁」，档位回答「你能干什么」；顺序反了会用 403 掩盖真正的 401）。
+- 与桌面**刻意不同**：手机首个档位默认 full（唯一客户端就是机主自己）、路径表方法感知
+  （`/api/settings` GET=view / PUT=chat）。
+- 端到端 **20 项**（真 HTTP/WS）：view 下 `/api/chat/send` 403 而 `/api/sessions` 200、
+  申请 full 得 409 且响应无 `"code":"\\d{6}"`、批准码只在 `mode-pending.json`、view 下 `/ws` 握手 403。
+
+### 四、没做的（写进文档，不留暗坑）
+
+gateway（远程侧入口）、Cloudflare ingress、MCP 六工具、`/api/screenshot|input|exec`、P2P 打洞
+——理由见 `docs/规划/远程连接实装-2026-12-11.md` §6。其中一条值得单独记：
+交接包的 `ENDPOINT_REQUIRES` 里 6 个端点在 web-host **根本没实现**，那张表是权限规格不是路由清单。
+
+### 五、验证
+
+`pnpm -r typecheck` 10 包 0 错；契约 check 逐字节一致；内核实测新增 69 项、移动端 20 项，全绿。
+
+
+## 2026-12-11 报障修复：终端打开即退出（bad option: --no-sandbox）
+
+**用户实测截图**：点开 Loopsoar Shell 立刻退出，输出
+`electron.exe: bad option: --no-sandbox`，`[进程已退出（退出码 9）]`。
+
+### 根因
+
+`terminalProfiles.electronAsNode` 在检测到 `process.versions.electron` 时给 spawn 参数加了 `--no-sandbox`。
+但 `ELECTRON_RUN_AS_NODE=1` 时 Electron 走的是**纯 Node 入口**，Chromium 的开关一个都不认 ——
+传了就直接 bad option 退出。**这个「修复」是反的**：它让单元测试（spawn `node`）通过，
+同时让真实应用（spawn `electron.exe`）必崩。
+
+### 为什么没被发现（这才是问题）
+
+当时所有测试 spawn 的都是 `process.execPath`，在 vitest 里那就是 `node.exe` —— **不是 Electron**。
+也就是说：「测试全绿」与「线上必崩」之间只差一个二进制的身份，而我没有跑过真实应用。
+
+### 修法与补测
+
+1. **去掉 `--no-sandbox`**：`electronAsNode` 只保留 `[bootPath, ...args]` 与 `ELECTRON_RUN_AS_NODE=1`；
+   注释里写死原因，防止下次有人再「顺手加回来」。
+2. **新增会真正抓到它的用例**（`tests/shell/lshDefaultProfile.spec.ts`）：
+   - 断言持久规格里**不能**出现 `--no-sandbox`；
+   - 用**真正的 `electron.exe`** 按规格 spawn 一次，断言输出含 sentinel、不含 `bad option`。
+3. **新增主进程实地验收钩子** `LOOPSOAR_E2E_TERMINAL`（`e2eHooks.scheduleE2ETerminal`）：
+   在真实应用里开终端 → 跑命令 → 打印 `{state, historyState, tail}`。
+
+### 实地验收结果（真实 Electron，非模拟）
+
+```
+E2E_TERMINAL {"profile":"lsh","run":{"ok":true},"state":"ready","historyState":"ready",
+              "tail":"... live-ok\nD:\\...\\packages\n..."}
+```
+
+`state=ready`（不是 exited），`cd packages && pwd` 在应用内真实生效。
+
+### 立规矩（已写进 docs/E2E-SMOKE.md「收尾必跑：实地验收」）
+
+**每个项目最终收尾（宣布完成/发版前）必须跑一次真实应用验收，不是每轮会话都跑。**
+凡是改动涉及「主进程 spawn 子进程 / 终端 / 工具链」，收尾必跑 `LOOPSOAR_E2E_TERMINAL`；
+涉及界面改动，收尾必跑 `LOOPSOAR_E2E_SHOT` 并人工看截图。
+
+## 2026-12-11 lsh 收官：加固 + 彻底接入（第一默认 ops 终端）
+
+### 一、加固
+
+- **heredoc 展开**：`<<EOF` 会展开变量与命令替换，`<<'EOF'` 原样（与 bash 一致）；不再一律当纯文本。
+- **`cd -`**：回到上一个目录并打印路径（OLDPWD）。
+- **`command` / `builtin` 前缀**：跳过别名与函数执行「真正的那一个」——排查「我的 ls 为什么和书上不一样」的唯一手段。
+- **MSYS 风格路径**：Windows 上 `cd /d/projects` → `D:\projects`（从 Git Bash 过来的用户不用改习惯）。
+- **算术展开改用括号计数**：`$((3*(2+1)))` 不再被正则截断成 `9)`。
+- 去掉了 awk 里的 `eval()`（把用户输入当代码执行），改成自写比较解析；esbuild direct-eval 警告清零。
+
+### 二、接入（这是「彻底」的部分）
+
+- **配置档**：`TERMINAL_PROFILE_KEYS` 第一位是 `lsh`，面板 chips 第一个就是它；`PROFILE_META` 描述里写明「默认档」。
+- **`terminal_run`**：默认 profile 从「win32→cmd / 其他→gitbash」改为 **lsh**，描述里写清它支持什么（管道/命令替换/算术/参数兜底/通配符/if·for·while/函数/后台 + 自带 coreutils）。
+- **`terminal_background`**：枚举补 `lsh` 并同样默认 lsh（否则 Agent 用其中一个工具是 bash、另一个不是，最难排查）。
+- **引导脚本三级回退**：`dist/lshBoot.mjs` → `dist/main/lsh/boot.js`（tsc 产物）→ 源码 `.ts`。
+  第一版只有 `.mjs`，一旦没跑 bundle 就「找不到 lsh」——那是设计缺陷，不是使用问题。
+
+### 三、验证
+
+- 全仓 typecheck 0；**492 文件 / 3597 用例全绿**；build 通过；契约一致；bundle 98KB。
+- 新增守卫：`tests/shell/lshDefaultProfile.spec.ts`（4 条：列表第一位、恒可用、持久规格指向 boot、一次性带 `-c`）
+  + `terminalTools.spec.ts` 端到端一条：**不传 profile 也能跑 `cat | grep && echo`**（真的 spawn 了 lsh 引导脚本）。
+- 实测：cygwin 路径 `cd /d`、heredoc 展开、`command ls`、后台作业、`git status | head -2` 全部正常。
+
+## 2026-12-11 lsh v2：把「不支持」全部实现掉（30.5KB → 97KB）
+
+用户给了 3MB 预算并要求：**完善到底、严禁用报错掩饰不足**。所以这一轮不是修修补补，是重写：
+
+| 文件 | 行数 | 职责 |
+|---|---|---|
+| lexer.ts | 300+ | 引号/嵌套 `$()` `${}` `$(( ))`/heredoc/运算符最长匹配 |
+| parse.ts | 400+ | 列表/管道/子 shell/命令组/if/for/while/函数 |
+| expand.ts | 640 | 参数（含 `:-` `:=` `:?` `:+` `#` `##` `%` `%%` `/` `//` `#长度` 间接）算术、命令替换、花括号、波浪号、`**` 通配符 |
+| builtins.ts | 373 | shell 内建（cd/export/set/shift/alias/type/test/[/eval/exit/jobs/wait/kill…） |
+| coreutils.ts | 821 | 自带 ls/cat/grep/sed/awk/find/xargs/sort/uniq/cut/tr/seq/tee/stat… |
+| exec.ts | 600+ | 真管道/重定向/子 shell/后台/超时/中止/errexit |
+| session.ts | 135 | 会话状态（cwd/env/位置参数/函数/别名/历史） |
+
+- **实测矩阵 32/32 通过**（上一版是 19/26，剩 6 个里 3 个是「用报错当功能」）
+- 上一版明确「不支持」的东西现在全部能用：`$(...)`、反引号、`$((...))`、`${VAR:-默认}`、
+  花括号展开、heredoc、here-string、子 shell、命令组、`if`/`for`/`while`、函数、`&` 后台、`2>&1`、
+  `VAR=val cmd` 前缀、`eval`/`source`，以及一整套 coreutils（**没装 Git Bash 也能干活**）
+- **坚决不用 eval 执行用户输入**：awk 的模式与比较、算术求值都是自己解析的（esbuild 的 direct-eval 警告已清零）
+
+### 这一轮踩到并修掉的坑（都有测试守着）
+
+1. `$((3*(2+1)))` 正则截断 → 输出 `9)`：改用括号计数找真正的收尾
+2. `2>&1` 在解析器里不推进游标 → **死循环把内存吃干（4GB OOM）**
+3. 管道中间段不 `end()` → 下游读 stdin 永远等 `end`（整条命令挂死）
+4. `f()` 的右括号不被识别 → 整个函数定义变成一个词，调用时报「命令未找到」
+5. `echo {a,b}` 的花括号被当运算符 → 展开失效
+6. 重定向用 `createWriteStream` 异步落盘 → 同 tick 读不到内容（测试直接抓出来）
+
+验证：全仓 typecheck 0；**494 文件 / 3592 用例全绿**；build 通过；打包后交互冒烟（循环/函数/管道/重定向/git）全部正常。
+
+## 2026-12-11 lsh 能力加固（被测出来的六个问题）
+
+用户追问：「27.7KB 真能胜任 bash 板块，接下 Agent 所有请求吗？」→ 用 26 条典型命令压测，**19 pass / 6 fail**。
+逐条查完：3 条是预期拒绝、2 条是环境没装、**1 条是真 bug**；顺带又测出 3 个更危险的问题。
+
+- **`2>&1` 完全不工作**（真 bug）：`2` 被词法当普通词收走，剩下 `>&1` 报「不支持的运算符 &」。
+  → 数字开头的运算符先于词判定；且 `2>&1` 必须在重定向前**真的合流**，否则 `cmd 2>&1 | grep x` 里 stderr 凭空消失。
+- **`VAR=value cmd` 前缀赋值不支持**（Agent 与构建脚本最常见写法）：`NODE_ENV=production pnpm build` 报「命令未找到」。
+  → 引擎吃掉落头 `NAME=value`，只对该条命令生效；单独 `FOO=1` 写回会话环境。
+- **`$(date)` 静默给出垃圾**：返回 `e)` 且退出码 0 —— 比报错危险得多，模型会把垃圾当真值继续推。
+  → 命令替换 / 反引号 / heredoc 一律**明确报错并指路 gitbash 档**。
+- **`.cmd` 不能直接 spawn**：`pnpm -v` 报 EINVAL。→ 经 `ComSpec /d /s /c` 启动（参数数组，不用 shell:true，避免注入面）。
+- **PATH 里同名可执行可能是坏的**：本机第一个 `git` 落在某个 shim 目录，spawn 直接同步抛 EINVAL 把整个会话打崩。
+  → `findOnPathAll` 返回全部候选，按顺序试到真正起得来的；spawn 同步抛错也接住。
+- **管道中间段把输出泄漏到终端**：`git status | head -3` 打出了全部行（流式回调没区分是不是最后一段）。
+  → 只有最后一段流式；且已流式过的不再二次打印（`streamed` 标记）。
+
+验证：全仓 typecheck 0；**491 文件 / 3586 用例全绿**；build + lsh 打包通过；契约一致。
+`docs/LSH.md` 补了「能力边界（实测）」表 —— 哪些能、哪些明确不能、不能时换哪个档。
+
+## 2026-12-11 Loopsoar Shell（lsh）+ 借鉴 dsh-ops 的效率契约
+
+用户要求：去 dsh-ops 进修它优化 dsh 的办法并优化 Loopsoar；去 niubash 借鉴，为 PC 端做一个专属的轻量 bash for Windows。
+
+### 一、Loopsoar Shell（lsh）—— 内置轻量 bash，终端默认档
+
+- **动机（实测口径）**：Windows 上用 bash 只有 Git for Windows（≈300MB MSYS）或 WSL（≈1GB 虚拟机）。
+  终端里 90% 的用法只是「跑命令、接管道、重定向到文件」，这一半完全可以在应用内实现：
+  零额外磁盘、零外部依赖、语义跨平台一致（Agent 写的命令可复用）。
+- **实现**（`packages/shell/src/main/lsh/`）：`parse`（词法+语法）、`expand`（变量/通配符）、
+  `builtins`（cd/pwd/echo/export/unset/env/which/history/ls/cat/mkdir/rm/cp/mv/touch/head/tail/wc/sleep/date/true/false/clear/help/exit）、
+  `engine`（管道/重定向/spawn）、`session`（cwd/env/历史/退出码）、`boot`（子进程入口）。
+- **打包**：esbuild 单独产出 `packages/shell/dist/lshBoot.mjs`（几十 KB），不把 3.8MB 主进程 bundle 拖进每次会话。
+- **接入**：契约 `TerminalProfileKeySchema` 与 UI 类型加 `lsh`；`terminalProfiles` 恒可用；
+  `terminalTools` 默认档从「Windows=cmd / 其他=gitbash」改为 **lsh**（同一套语义，不再因平台歧义）；
+  `terminalSession` 的 Ctrl+C 对 lsh 走**带内中断**（写控制字符，lsh 自己中止命令），会话 cwd/env 不丢。
+- **刻意不支持**：作业控制 `&`、子 shell、`$(...)`、heredoc、`${VAR:-默认}` —— 这些是「让 bash 变成编程语言」的部分，
+  支持它们就得跟 MSYS 比兼容性；需要真 bash 时选 Git Bash 档即可，lsh 只是默认。
+- **安全**：与其它档共用 `buildTerminalEnv` 白名单；写入前过 `hardRuleCheck`（fail-closed）；
+  `rm` 拒绝删除当前工作目录及其祖先；`cat` 遇二进制只报大小。
+
+### 二、借鉴 dsh-ops 的效率契约（token 成本，不是代码风格）
+
+- 读它两份契约文档（`file-contracts` / `file-batching` / `context-read-dedup`）后，取可迁移的两条落地：
+  1. **批量读** `file_read_many`：一次 1-32 个区间，每个文件给 `revision`（完整字节 SHA-256）、字节数、
+     总行数、是否读全、`nextOffset`。「看 5 个文件」从 5 次往返压成 1 次 —— 往返本身就是重算提示词。
+  2. **版本校验写** `file_edit`：必须带 `expectedRevision`，对不上就 `REVISION_CONFLICT` 且**一个字节都不改**；
+     `oldText` 必须唯一，任一校验失败整批不落盘。这消灭的是「读→改→发现已变→重读→重改」那几千 token。
+- 未照搬的部分（并说明理由）：dsh-ops 的**上下文读去重**依赖 harness 侧的「消息是否进过最近一次请求」证据，
+  桌面端拿不到等价信号；**动态工具加载**在 Loopsoar 里工具总数有限，收益不足以抵消一层间接。
+
+### 三、验证
+
+- 全仓 typecheck 0 错误；**491 文件 / 3582 用例全绿**；`pnpm -r build` 通过；契约 `pnpm check` 逐字节一致。
+- 新增测试：`tests/shell/lsh.spec.ts`（13 条：管道/连接/重定向/引号/变量/通配符/cd 持久/rm 保护/exit）、
+  `tests/shell/fileOpsTools.spec.ts`（5 条：批量读/越界拒绝/版本冲突/唯一性/整批不落盘）。
+- 实测：`lshBoot.mjs -c 'echo hi && pwd'` 与交互模式（`cd` 跨命令保持）均正常；
+  修掉两个真 bug —— 引号内空白被当词边界（误报「引号没有闭合」）、管道连发多行时后一行覆盖前一行的执行内容。
+
+## 2026-12-11 发布前全量审计（面向 v0.0.3）
+
+**结论：无阻断性缺漏。** 类型 0 错误、487 文件 / 3558 用例全绿、契约逐字节一致、构建通过、
+真实 Electron 启动冒烟通过（`dev-gui` 干净数据目录 + 自动截图，退出码 0）。
+
+- **实测通过**
+  - `pnpm -r typecheck` 0 错误；`pnpm test` 487/3558 全绿；`pnpm -C contracts check` 一致；
+  - `pnpm -r build` 全包通过；`pnpm package:stage` 组装运行目录通过（原生模块 + jobGuard 就绪）；
+  - 真实启动：主进程日志无 PRELOAD_NOT_FOUND / DID_FAIL_LOAD，记忆仓库、扩展运行时（purge-armor）正常；
+  - i18n 死键检查：i18n.ts 与 i18nSettings.ts（803 键）均 0 死键。
+- **本轮修掉的三个收尾缺口**
+  1. `loopsoar-agent --version` 报 **0.1.0**，比桌面 0.0.2 还新 —— 用户无法判断配对关系。
+     已统一为 0.0.2，并在 `tests/shell/appVersion.spec.ts` 加守卫（与 APP_VERSION 必须相等）。
+  2. `docs/EXTERNAL-CLI.md` 严重过期（还写着「点接入 → 再点保存」，也没有 ACP）。
+     已重写：三条接入路径、ACP 优先与常驻、文本模式回放、模型池只装自己 provider、免费判定以官方定价为准。
+  3. **Vibecoding 的模型菜单在外部 CLI 执行者下仍列内置供应商** —— 与输入区最后一处不一致。
+     现在改为列该 CLI 自己的模型（复用 CliModelList + `agents:cliModels`），选中即写入档案。
+- **遗留（不阻断 0.0.3）**
+  - Electron 45 的 `safeStorage.isEncryptionAvailable` / `decryptString` 与
+    `console-message` 旧签名已被标记 deprecated（仍可用）；升级 Electron 时需迁移到异步 API。
+  - `docs/PROGRESS.md` 的「未完成 / 已知问题」章节仍有 0.1.0 后的产品化计划（Cloudflare 同步等），
+    按原计划触发条件是 0.1.0 之后，不属本次范围。
+
+## 2026-12-10（十九次）搜索态交互修复 + 模型列表扁平化
+
+用户三条：① 搜索后点不了其他 CLI/自制智能体；② 搜索后点别家、再清空搜索会「跳过去」且异常换行；
+③ 删掉「提供商内再按供应商分一次类」。
+
+- **① 搜索态点不动**
+  - 上一版为了「让命中的模型可见」用 `forceOpen` 把**所有**智能体目录都展开，
+    于是点别家只是折叠/展开，看起来就是「点了没反应」；
+  - 现在：搜索命中智能体名 → 展开它；**没命中名字 → 保持折叠但可点，点了直接切换执行者**；
+    未命中的行淡化（opacity 0.55）提示「它不是搜索结果，但可点」。
+- **② 清空搜索「跳转」+ 异常换行**
+  - 跳转的真因就是上面那条（搜索期间点谁就直接换人），清空后列表重排才显得像「跳」；
+    现在搜索**只做过滤，不改任何选中态**，清空只是恢复完整列表；
+  - 换行：智能体行与模型行都加了 `white-space: nowrap + text-overflow: ellipsis`，
+    徽标 `flex-shrink: 0`，长名字用省略号而不是折行把徽标挤到第二行。
+- **③ 去掉二级分类**
+  - `CliModelList` 重写为**扁平列表**（按提供商分类只到智能体这一层）：删掉 provider 子分组、
+    折叠状态、`primaryProvider`；
+  - 保留「N 个模型 · M 个免费」计数与免费优先排序；
+  - 之所以当初要分组，是因为 ACP 会返回所有已认证 provider 的合集；
+    现在壳层已用 `filterOwnModels` 收紧（opencode 395 → 13），分组回归成纯噪音。
+- 验证：全仓 typecheck 0 错误；**487 文件 / 3557 用例全绿**；build 通过；新增 3 条搜索交互守卫。
+
+## 2026-12-10（十八次）硬约束：模型池只装对应 provider 的上游数据
+
+用户指令：「以后严格按照对应提供方的上游数据对对应模型池进行数据填充，严厉禁止到处乱串」。
+
+- **根因确认**：ACP 的 `configOptions.model` 是「该 CLI 里所有已认证 provider 的合集」，
+  不是 CLI 自己的模型池。实测 opencode 395 条 = opencode 13 + openrouter 340 + opencode-go 31 +
+  sensenova 6 + agnes 3 + deepseek 2。把 340 条 openrouter 填进 opencode 的池子就是乱串。
+- **硬约束落地**：
+  - `core/externalCli/models.ts` 新增 `filterOwnModels(models, ownProviders)`
+    —— 按 id 前缀过滤，允许清单为空时**返回空**（宁可少列，也不乱串）；
+  - `acpRunner.listAcpModels` 按 kind 定自己的 provider：opencode → `["opencode"]`；
+    claude → `["anthropic","claude"]`；gemini/codex 同理；
+    **hermes 不过滤**（它的 211 条正是它自己配置的 portal：nvidia 37 / openrouter 45 / nous 43 /
+    opencode-go 56 / custom 29 / moa 1，那就是它的模型池）。
+- **实测结果**：
+  - `opencode: 13 条 | provider: opencode | 免费 12`（与官方桌面应用一致）；
+  - `hermes: 211 条`，按 6 个 portal 分组，当前选中 portal 默认展开。
+- **UI**：`CliModelList` 默认展开「主 provider + 当前选中模型所属 provider」
+  —— hermes 没有名为 hermes 的 portal，只按主 provider 展开会让选中项藏在折叠里。
+- 验证：全仓 typecheck 0 错误；**476 文件 / 3552 用例全绿**；build 通过；新增 3 条过滤测试。
+
+## 2026-12-10（十七次）模型按 provider 分组：不再把各家混在一起
+
+用户指正：「官方桌面应用没有这么多 free 模型，agnes 是什么鬼，你把 NIM/AMD/Agnes/opencode 混为一谈」。
+
+- **他说的完全对，根因是 ACP 的语义**：`configOptions.model` 返回的是
+  **这个 CLI 里所有已认证 provider 的模型**，不是 CLI 自己的模型。实测本机 opencode：
+  `openrouter 340 · opencode-go 31 · opencode 13 · sensenova 6 · agnes 3 · deepseek 2`（共 395）。
+  这些都是 `~/.local/share/opencode/auth.json` 里已登录的 provider —— 不是无中生有，
+  但**全都平铺在同一个列表里就是错的**。
+- **对照官方桌面应用**：它只显示 opencode 自己的模型（13 个，其中 12 个免费）。
+  这正是用户看到的「没这么多」。
+- **改法**：新增 `CliModelList.tsx`，按 provider 分组：
+  - **主 provider（CLI 自己）置顶 + 默认展开**；
+  - 其余 provider 折叠在下面，点开才看（各自带「N 个模型 · M 个免费」）；
+  - 搜索时全部展开（否则命中的模型藏在折叠里）。
+- 现在的菜单形态（实测）：
+  `▶ opencode（13 个，免费 12）` 展开；`▸ openrouter（340/11）` `▸ opencode-go（31/3）`
+  `▸ sensenova（6/0）` `▸ agnes（3/0）` `▸ deepseek（2/0）` 折叠。
+- 验证：全仓 typecheck 0 错误；**475 文件 / 3544 用例全绿**；build 通过；新增 3 条分组守卫。
+
+## 2026-12-10（十六次）免费判定改用官方定价（不是看名字）
+
+用户追问：「判定是根据上游数据以及官方数据吗？同名免费/付费能分开吗」。
+
+- **先核对了我原来的做法**：只用名字（-free / Free / (FREE)）。交叉核对 395 条 vs 官方目录 391 条：
+  - 名字说免费但官方收费：**0 条**（说明名字不算乱猜）；
+  - 名字没写却官方免费：**10 条** —— `opencode/big-pickle`、`sensenova/deepseek-v4-pro`、
+    `agnes/agnes-2.5-flash`、`sensenova/glm-5.2` 等，**全被漏判**。
+- **改为以官方定价目录为准**（models.dev 快照，CLI 自己缓存在本地）：
+  - `~/.cache/opencode/models.json`（152 条 opencode 模型 / 58 条零价）
+  - `~/AppData/Local/hermes/models_dev_cache.json`（329 provider / 9619 条带价 / 516 条零价）
+  - 新增 `core/externalCli/models.ts` 的 `buildPriceIndex` / `resolveFree`：
+    **官方目录里有这条 → 以它为准；没有 → 退回名字判定**（避免漏掉新上线的免费模型）。
+- **同名免费/付费实测（ACP 425 条里 5 组）**：
+  `deepseek v4.1 flash`（opencode 免费 / openrouter 收费）、`hy4 flash`（opencode 免费 / opencode-go 收费）、
+  `mimo-v2.6-flash`、`nemotron 3.5 super vl`（opencode 免费 / openrouter 免费+付费并存）、`lfm3-1.7b`。
+  → 因为 id 里带 provider 前缀，**同名不同价天然分得开**，不会只显示一个。
+- 判定结果：opencode 395 条里免费 **36 个**（此前按名字只有 26 个，漏了 big-pickle 等 10 个）。
+- 验证：全仓 typecheck 0 错误；**473 文件 / 3541 用例全绿**；build 通过；新增 4 条定价索引测试。
+
+## 2026-12-10（十五次）免费层标注 + 模型名清洗
+
+用户：「把免费的区分出来」，并且「不要我说什么就只改什么，全部优化一遍」。
+
+- **免费判定单一产地**（`contracts/src/cliEffort.ts` 的 `isFreeModel`）
+  - 各家写法不统一，实测样本：`opencode/hy4-flash-free`、`OpenCode API / Muse Ember 1.1 Free`、
+    `SubQ Savant 1.4 (FREE)`、`deepseek-v4.1-flash-free` —— 名字里带 free 是唯一稳定共同点；
+  - `freemium` / `freeform` 明确排除（商业模式不是免费额度）；
+  - core 的 models.ts 改为再导出它，UI 直接 import，**不会有两套判定漂移**。
+- **模型名清洗**（`splitModelLabel`）：ACP 给的 `"OpenCode API / DeepSeek V4.1 Flash Free"`
+  拆成 name + provider；菜单只显示模型名，provider 当分组标签（此前整行都在重复同一个前缀）。
+- **菜单与列表的全面整理**：
+  - 每个外部 CLI 展开后顶部显示「N 个模型 · M 个免费」；
+  - 免费模型**排在前面**并带「免费」徽标（原先要用户自己一行行看名字）；
+  - 内置供应商列表同样加计数与免费徽标（同一套判定）。
+- 实测：opencode 395 个模型里 **26 个免费**，全部正确标出（DeepSeek V4.1 Flash Free / Flint 1.1 Free /
+  Hy4 flash Free / Iceman Free / MiMo-V2.6-Flash Free / Muse Ember 1.1 Free …）。
+- 验证：全仓 typecheck 0 错误；**472 文件 / 3537 用例全绿**；build 通过；新增 3 条免费判定测试。
+
+## 2026-12-10（十四次）模型菜单高度上限
+
+用户：「列表高度过高，搜索框点击生效部位与实际图像位置错位」。
+
+- 根因：整块浮层（`AnchoredPopover`）被视口裁掉一部分、同时自己又是滚动容器 ——
+  于是「看到的搜索框位置」与「实际命中区域」错开。滚动发生在外层，内层的 sticky 顶栏形同虚设。
+- 改法：把高度上限与滚动**下放到列表这一层**：
+  - `ModelMenu`：列表区 `maxHeight: min(48vh, 380px)` + `overflowY: auto` + `overscrollBehavior: contain`；
+    顶部「搜索 + 推理档位」继续保持 sticky，浮层本身不再需要滚动 → 点击位置与视觉位置一一对应；
+  - `VibeControls` 的模型菜单同样加了上限（两个入口观感一致）。
+- 验证：全仓 typecheck 0 错误；**471 文件 / 3534 用例全绿**；build 通过；新增 2 条高度守卫。
+
+## 2026-12-10（十三次）文本模式也能逐字 + 模型列表补全
+
+用户两条：① 凭什么只有 ACP 才能流式/思考/工具；② 部分 CLI 的免费层模型只显示一个。
+
+- **① 流式的真相与补偿**
+  - 实测「流式能力」不是协议决定的，而是 **CLI 自己的输出行为**：
+    · Hermes 有 `chat --format stream-json`（JSONL 事件）；Claude 有 `--output-format stream-json`
+      + `--include-partial-messages`（我们已在解析 `text_delta` / `thinking_delta`）；
+    · opencode `run --format json` 实测 **451 字 1 个包**，根本不吐增量。这不是我们没接好，是它不给。
+  - 于是文本模式加「正文呈现策略」：第一块先按住 → 第二块到就确认是真流式（补发后逐块直发）；
+    一直只有一块则收尾按打字机回放（总时长封顶 1200ms）。
+  - 实测：opencode 452 字 → **42 个 chunk**，13.4s→14.5s 之间均匀铺开。
+    这是**观感补偿**，不是伪造上游流式：内容一字不改，只把「一次性出现」摊成逐字。
+- **② 免费层只显示一个**
+  - 根因：ACP 的 `configOptions` 不一定覆盖全部模型；而我把「ACP 结果」和「CLI 自己的列表」
+    做成了二选一（ACP 一旦有结果就直接 return）。
+  - 改成**合并**：ACP entries（保留上游展示名，如 "Muse Ember 1.1 (FREE)"）+ 各家列模型命令，
+    去重合并；`listAcpModels` 现在同时返回 `models` 与 `entries`（id + label）。
+- 验证：全仓 typecheck 0 错误；**470 文件 / 3527 用例全绿**；契约 check 一致；build 通过；
+  新增 3 条文本流式守卫。
+
+## 2026-12-10（十二次）外部 CLI 常驻：接入过的算启动加载项
+
+用户要求：「添加过的 CLI 服务算启动加载项，启动后常驻」。
+
+- **常驻池**（`acpRunner.ts`）
+  - `prewarmAcp({kind, bin})`：进程 + 握手 + **一个探测会话**一次建好；
+  - `probeSessions` / `probeConfigOptions` 缓存会话与 configOptions ——
+    之后读模型、读档位都是纯内存 + 一次 RPC，不再有 session/new；
+  - 空闲 **30 分钟**回收（`IDLE_TTL_MS`，定时器 unref），被回收后下次用到自动重拉。
+- **启动预热**：契约通道 `agents:prewarm`（可选 kinds）；UI `useAgentPrewarm(api)`
+  在启动后 **1.5s** 预热全部已接入且支持 ACP 的 CLI（不挡首屏、失败静默）。
+- **实测收益（opencode）**
+  - prewarm **3642ms**；之后读模型 **59ms**、读档位 deepseek **11ms** / big-pickle **17ms**；
+  - 对比之前每次换模型读档位都要 ~3s（那正是用户问的代价）。
+- 工程：把 prewarm/cliEfforts 的结果类型抽到 `externalCliTypes.ts`（types.d.ts 1402 → 1394）；
+  App 头注释压缩后 1401 → 1396，天花板同步下调。
+- 验证：全仓 typecheck 0 错误；**468 文件 / 3512 用例全绿**；契约 check 一致；build 含 `agents:prewarm`；
+  新增 4 条常驻预热守卫。
+
+## 2026-12-10（十一次）档位是模型的属性，不是全局表
+
+用户截图：「无论选什么模型，推理等级全是 off」。
+
+- **真根因**：我用一张全局白名单去猜档位，而 ACP 的 `effort` 项**跟着模型出现或消失**：
+  - 实测同一会话内切换模型后读 `configOptions`：
+    - `opencode/deepseek-v4.1-flash-free` → 多了 `effort`，取值 **low / high / max / default**（当前 default）
+    - `opencode/big-pickle` → **没有 effort 项**
+  - 因此「显示哪几档」必须按**当前模型**问一次，不能查表。
+- **新增能力**：
+  - 壳层 `listAcpEfforts({kind, bin, model})`：建会话 → 设模型 → 读 `configOptions.effort`；
+  - 契约通道 `agents:cliEfforts`（kind / bin / model）；
+  - UI `useModelPicker` 按 `kind::model` 现问，问到之前用该家白名单兜底，问到之后以它自己声明的为准。
+- **档位下发顺序**：ACP 轮次里先 `set_config_option(model)`，再 `set_config_option(effort)`
+  —— 因为 effort 项是否存在取决于模型，反过来设必失败（失败静默，不影响本轮）。
+- 实测（真跑）：deepseek-v4.1-flash-free → `["low","high","max","default"]`（3.2s）；
+  big-pickle → `[]`（43ms，进程已预热）。
+- 验证：全仓 typecheck 0 错误；**466 文件 / 3508 用例全绿**；契约 check 一致；build 含 `cliEfforts`。
+
+## 2026-12-10（十次）拉得到模型却用不了 + 档位跟随执行者
+
+用户两条：① 模型能拉取了但「用不了」；② 切供应商/CLI 时推理等级要自动跟进上游。
+
+- **① 「用不了」的真根因：ACP 从没应用过用户选的模型**
+  - `session/new` 只是建会话，用的是 CLI 自己的默认模型；用户挑的 model 根本没写进去。
+    所以列表里有 395 个，点了却还是 default 在跑。
+  - 方法名实测确认：`session/set_config_option` 可用；
+    `session/set_model` / `session/setConfigOption` 返回 Method not found。
+  - 现在 runAcpTurn 在建/载会话后用 `set_config_option(configId:"model")` 应用模型；
+    失败不阻断本轮（切不动模型是「不理想」，整轮不跑是「不可用」），并推一条旁注说明。
+  - 实测：`opencode/hy4-flash-free` 8.3s / `opencode/big-pickle` 2.8s，两轮都正常返回。
+- **② 档位跟随执行者**
+  - 新增契约单一产地 `contracts/src/cliEffort.ts`：各家白名单（claude low..max、
+    hermes none..ultra、codex minimal..high、gemini low..high、opencode/custom 空）。
+  - core 的 args.ts 用它：hermes 走 `--reasoning`、claude 走 `--effort`、
+    opencode 明确不传（`-m x/y#high` 会 "Variant unavailable"，整轮失败）。
+  - UI 的 useModelPicker 用它：**档位选项跟着执行者变**（外部 CLI 用该家白名单，
+    内置用模型声明的 thinkingEfforts）；不支持的返回空数组，选择器自然隐藏。
+  - 切执行者/换模型后**收敛旧档位**（旧值不在新集合里就清零），避免把人认不得的参数塞进请求。
+- 验证：全仓 typecheck 0 错误；**465 文件 / 3505 用例全绿**；契约 check 一致；build 通过；
+  新增 6 条档位测试（白名单 / 丢弃未知值 / 三家参数拼装）。
+
+## 2026-12-10（九次）模型发现：ACP configOptions 是通用钥匙
+
+用户：「我随便找了个刚下载的 CLI，发现也不能直接一键接入，根本显示不出可用模型」。
+查证后确认这是**模型发现链路**的问题，不是接入链路。
+
+- **找到通用来源**：ACP 的 `session/new` result 里带 `configOptions`，
+  其中 `id === "model"` 就是完整模型清单 —— 来自 CLI 自己，不依赖它有没有 `models` 子命令。
+- 重排 `listCliModels` 的来源优先级：
+  ① ACP configOptions → ② 各家列模型命令 → ③ 它自己的配置文件 → ④ 兜底「默认模型」+ 说明原因。
+- **实测（本机）**：
+  - opencode：**395** 个（3.6s，来自 ACP configOptions）；
+  - hermes：**209** 个（2.7s，来自 ACP configOptions）—— 此前只有「默认模型」；
+  - claude：4 个别名（配置读取）；当 custom 试时 8.3s 后给兜底项。
+- **未知 CLI（custom）也有救**：先试 `<bin> acp`，再按顺序试
+  `models` / `model list` / `models list` / `list models` / `--list-models` / `--models`，
+  用 `parseGenericModels`（只认形状：每行一个标识符，跳过表头与说明文字）解析。
+  实测：hermes 与 opencode 当 custom 时分别读出 209 / 395 个；
+  claude 当 custom 时 8.3s 后放弃并提示「可手填」。
+- **总预算 6s**：未知 CLI 可能一条都不认（实测 claude 当 custom 曾拖 28.9s），
+  菜单不能等 —— 超时就给兜底项并说明，比让菜单卡半分钟强。
+- 验证：全仓 typecheck 0 错误；**464 文件 / 3495 用例全绿**；build 通过；
+  新增 5 条通用模型解析测试。
+
+## 2026-12-10（八次）菜单里敲启动名就接上
+
+用户要的是「我在终端敲 claude 就能开，把这个做成接入 CLI 的能力」——入口要在**用得到的地方**。
+
+- 模型菜单（执行者目录最底部）新增一行：**「＋ 接入本机 CLI（输入启动名）」**
+  - 点开是一个输入框，打 `claude` / `hermes` / `aider` 回车即可：解析 → 找路径 → 认 kind →
+    选传输 → 建档案 → 设为默认 → **刷新列表并切过去**，不必重开菜单；
+  - 失败就地显示原因（找不到可执行文件、命令为空等），Esc 收起。
+- 新增 `useExecutorSwitch.reloadAgents`，从 App 经 Composer → ModelMenu → ExecutorGroup 透传；
+  设置页与菜单两条路都复用同一个 `agents:connect` 通道。
+- 文案：`composer.connectCli` / `composer.connectCliPh`（中英齐备）。
+- 验证：全仓 typecheck 0 错误；**463 文件 / 3482 用例全绿**；build 通过；新增 2 条菜单接入守卫。
+
+## 2026-12-10（七次）命令式接入：探测不到的用命令接
+
+用户反馈「自动检测太垃圾，很多测试用的 CLI 加不了，有没有直接通过命令接入的方法」。
+
+- 根因：探测只认预设表里的六家（claude/codex/opencode/hermes/gemini/custom），
+  aider / goose / 自己写的脚本 / npx 跑的 / 装在非 PATH 位置的**永远覆盖不到**。
+- 新增 `core/externalCli/connect.ts`（纯逻辑，7 条单测）：
+  - `splitCommand` 做 argv 切分（支持引号包裹的带空格路径），**绝不交给 shell 执行**；
+  - `parseConnectCommand` 按可执行文件名认预设 → 套 kind（ACP/续接/参数拼装全套用上），
+    认不出就是 `custom`；
+  - 自定义命令**保留 `{prompt}` 的位置**（`npx -y foo {prompt}` 里提示词必须在 foo 之后）；
+    没写占位符时自动补在最末；id 去掉 `-cli` 尾巴避免 `my-cli-cli`。
+- 新增契约通道 `agents:connect`（`command` + `setDefault`）：解析 → PATH 名解析成绝对路径
+  （下次改 PATH 也不失效）→ 写档 → 设默认 → 返回 `transport` 让界面说清是「逐字」还是「整段」。
+- 设置页新增「用命令接入」卡片：一个输入框 + 回车即接入，失败就地显示原因。
+- 实测（端到端跑真实 handler）：
+  - `hermes acp --accept-hooks` → `hermes-cli` / kind=hermes / transport=acp / 已设为默认；
+  - `npx -y some-agent {prompt}` → `npx-cli` / kind=custom / args 保留占位符位置；
+  - `mycli --flag` → 自动补 `{prompt}`；`"C:/Program Files/tool/my cli.cmd"` 带空格也能切。
+- 验证：全仓 typecheck 0 错误；**461 文件 / 3468 用例全绿**；契约 `pnpm check` 一致；
+  build + bundle 含 `agents:connect`。
+
+## 2026-12-10（六次）一键接入：不再让用户填表
+
+用户反馈「连接方式太硬核，正常人用不来」。
+
+- 根因：`connectAction` 按钮只做「填草稿」，用户还得滚到下面的表单点保存 ——
+  对只想用起来的人，那不是一键，是把表单摊开让他自己填。
+- 改造：
+  - **点「一键接入」= 建档案 + 设为当前执行者 + 提示完成**，全程不出现表单；
+  - 已有同 kind 的档案时**不重复建**，直接切过去（`connectSwitched`）；
+  - id 冲突自动加后缀，绝不覆盖用户自己的配置；
+  - 按钮带 `connecting` 状态（防重复点击），失败就地显示原因。
+- **接之前就告诉用户体验档次**：探测结果新增 `supportsAcp`，行上标
+  「逐字 · 思考 · 工具」（ACP）或「整段输出」（文本模式）。
+  - 实测本机：opencode ✅ acp / hermes ✅ acp / claude ✗ / codex·gemini 未安装 / custom ✗。
+- 提示文案同步改写：从「点接入即可生成一份智能体档案」改成
+  「一步完成：建好档案、设成当前执行者。不用填表，也不用再点保存」。
+- 验证：全仓 typecheck 0 错误；**460 文件 / 3461 用例全绿**；新增 3 条一键接入守卫。
+
+## 2026-12-10（五次）Hermes 也走 ACP：ACP 支持从一家扩到两家
+
+用户实测 Hermes CLI 里有思考内容，接进来却什么都没有。查证：**Hermes 也有 ACP。**
+
+- `hermes acp --accept-hooks`（`--help` 明写 "Start Hermes Agent in ACP mode for editor integration"）。
+  `--accept-hooks` 必需：它会登记自己的 shell hooks，无 TTY 时不然会卡在确认。
+- 实测事件种类（真跑，非推断）：
+  `agent_thought_chunk ×15 / agent_message_chunk ×8 / tool_call ×2 / tool_call_update ×2 / usage_update ×3`
+  —— 与 opencode **同一套 `session/update` 通知**。ACP 是协议，不是某家的私有格式。
+- 实测接入后：
+  - 普通回合 9.5s：`reasoning ×11 / chunk ×10 / done`（思考逐片 3~29 字）；
+  - 工具回合 18.9s：`reasoning ×21 / tool_start ×2 / tool ×2 / chunk ×6 / done`。
+- 实现：
+  - `core/externalCli/acp.ts` 新增 `acpCommandFor(kind)` 支持表（opencode / hermes，其余 null）；
+  - `acpRunner` 改为按 kind 启动、按 `kind::bin` 分缓存（两个 CLI 各自常驻互不干扰）；
+  - `chatExternal` 按支持表决定是否走 ACP，无 ACP 的（codex/gemini/claude/custom）自动落回文本模式。
+- Claude Code 实测仍走 `stream-json`（无 ACP）：`system/assistant/result` 三类事件，
+  带 `--include-partial-messages` 时才是增量；它本机因账号模型不可用跑不通，链路本身没问题。
+- 验证：全仓 typecheck 0 错误；**459 文件 / 3458 用例全绿**；新增 3 条 ACP 支持表测试。
+
+## 2026-12-10（四次）文本模式的工具其实一直不可见
+
+用户问「只有 ACP 才有推理与工具内容吗」——实测发现：**文本模式也有工具事件，但我们把它们丢了**。
+
+- 实测 `opencode run --format json` 的事件种类：
+  `step_start×2 / tool_use(tool)×3 / step_finish×2 / text×1` —— 工具事件**是有的**，
+  只是载荷只有工具名（无 id、无结果）。
+- 而渲染层的 `applyToolStart` 必须拿到 `toolCallId + toolName` 才建节点 —— 壳层当时发的是
+  `{content: "", meta: {type:"tool_start", name}}`，于是**工具在界面上完全不可见**。
+- 修法：壳层补合成 id（`cli-tool-N`）并立刻发落定结果（CLI 不回报结果，挂着「运行中」会永远转圈）。
+- 实测（`LOOPSOAR_ACP=0` 回退路径）：`reasoning → tool_start(glob) → tool(完成) → tool_start(shell) → tool(完成)`
+  → 工具现在可见。差异只剩：文本模式的**结果内容**为空、思考仍是整段、正文仍是一次性。
+- 结论修正（给用户的答案）：
+  · **推理**：所有能吐思考的 CLI 都能拿到（Claude 的 `thinking_delta`、opencode 的 `--thinking`），
+    只是文本模式是整段，ACP 是逐片；
+  · **工具**：所有 CLI 都有工具事件，差别在**结构化程度**（ACP 有 id/状态/入参/结果，文本只有名字）。
+- 验证：全仓 typecheck 0 错误；**458 文件 / 3455 用例全绿**；新增 2 条工具可见性守卫。
+
+## 2026-12-10（三次）外部 CLI 改用 ACP：思考历程 + 工具进程 + 逐字流
+
+用户质问「不能传思考层？T3 Code 为什么能正常显示思考内容和工具调用进程」。进修后结论：
+
+**T3 Code 不解析 CLI 文本，它走协议层。** 对应到 opencode，就是 `opencode acp`
+（JSON-RPC over stdio 的 Agent Client Protocol），OpenAPI/帮助里都列着。
+
+- **实测对比（同一句话、同一模型）**
+  - CLI 文本模式 `run --format json --thinking`：`step_start → reasoning(整段) → text(451 字 1 个包) → step_finish`
+  - ACP：`agent_thought_chunk × 8（12/125/39/134/35/67/100/168 字）→ agent_message_chunk(42 字) → usage_update`
+    即：**思考逐片、正文逐片、工具事件结构化**，正是 T3 Code 的观感来源。
+- **新增 `core/externalCli/acp.ts`（纯逻辑，12 条单测）**
+  - `parseAcpLine` 区分 response / notification / request（agent 反向请求权限）；
+  - `mapAcpUpdate`：agent_thought_chunk → reasoning、agent_message_chunk → text、
+    tool_call / tool_call_update → 结构化工具节点、usage_update → 上下文占用；
+  - `chooseAcpPermissionReply`：默认挑 allow 选项（用户选了这个 CLI = 接受它的权限模型）。
+- **新增 `shell/src/main/acpRunner.ts`**
+  - 子进程**常驻复用**（首次 ~1s 握手，之后每条消息即时），退出时由 shutdown 统一回收；
+  - `session/new` 建会话、`session/load` 续接（实测第二轮「我刚才让你记住的数字」→ 正确回 47，1.5s）；
+  - 中断用 `session/cancel` 通知，不杀进程（会话可续）。
+- **chatExternal 接入**：opencode 默认走 ACP（`LOOPSOAR_ACP=0` 可回退文本模式）；
+  ACP 起不来时**回落** CLI 文本并提示，绝不静默卡死。
+  - 工具中间态（pending/in_progress）不再冒充「已完成」；done 带真实 token 用量（含 thoughtTokens）。
+- 实测：`progress → reasoning ×8 → chunk → usage → done`；工具回合出现
+  `tool_start(glob) → tool(完成) → tool_start(read) → tool(完成)`。
+- 验证：全仓 typecheck 0 错误；**457 文件 / 3453 用例全绿**；build + bundle 含 ACP 代码。
+
+## 2026-12-10（二次）思考历程 + 推理档位 + Vibecoding 也能选 CLI
+
+用户三条：① 外部 CLI 没有思考历程；② 是否档位传不到（貌似也没有流式吐字）；③ Vibecoding 只能选内部供应商。
+
+- **① 没有思考历程 —— 根因是 opencode 默认不输出思考块**
+  - `opencode run` 需显式 `--thinking`（实测：不加只有 text；加了才有 reasoning 事件）。
+  - 已在 args.ts 的 opencode 分支无条件加 `--thinking`。
+  - 实测：`progress → reasoning(155chars) → chunk(261chars) → done`，思考块真的出来了。
+- **② 档位传不到 —— 分两种情况**
+  - Claude Code：确实收 `--effort`（low/medium/high/xhigh/max，实测 --help），已按白名单翻译；
+  - OpenCode：**不能**用 `-m provider/model#high` —— 实测回 `Variant unavailable`，整轮失败。
+    所以对 opencode 只忽略档位（宁可忽略也不报错），这是有意的取舍。
+  - 全链路已打通：`payload.reasoningEffort` → `runExternalTurn` → runner → `buildExternalCliCommand`。
+- **「没有流式吐字」的真相**：opencode 的 `run --format json` 是**整段一次性**输出
+  （实测 451 字一次到达，只有 1 个 text 事件）。这不是我们解析的问题，
+  要真流式只能走它的常驻服务，而那条路当前有 `SQLiteError: no such table: session_input`（上一轮已记录）。
+  现在的折中：起始旁注 + 20s 心跳 + 完成即 done，用户至少能判断状态。
+- **③ Vibecoding 与输入区对齐**：`VibeControls` 增加智能体目录（含外部 CLI），
+  `agents/onChooseAgent` 从 App 经 StartPageChat / StartPageNewTab 透传，
+  两个入口现在给出同一套选项。
+- 验证：全仓 typecheck 0 错误；**455 文件 / 3441 用例全绿**；新增 7 条测试
+  （thinking/档位 5 条 + 两入口一致性 2 条）。
+
+## 2026-12-10 外部 CLI 真根因：收尾链没挂上
+
+用户反馈「PC 端外部 CLI 调用与模型连接依旧无效」+「胶囊名字太长」。
+
+- **真根因（一条链，不是三个 bug）**：`chat.ts` 里原本是
+  `const turn = externalKind ? runExternalTurn(...) : deps.chatService.stream(...).then(...).catch(...).finally(...)`。
+  运算符优先级让 `.then/.catch/.finally` **只属于 else 分支** —— 外部 CLI 那一轮：
+  activeStreams 永不解锁（界面永久「正在输出」）、会话不落库、没有收尾。
+  此外 `runExternalTurn` 从不发 `chat:stream:done`（ChatService 的 done 来自它自己的 finally），
+  两条叠在一起就是用户看到的三件事：**没反应 / 停不下来 / 气泡不收尾**。
+  - 修法 1：收尾链移到 `turn` 上（一处结构性修正，覆盖 then/catch/finally 三条路径）。
+  - 修法 2：`runExternalTurn` 在返回前主动推 `chat:stream:done`（带 status/reason/finalText/usage）。
+  - 实测：假 CLI 端到端 `running=false` + done 事件；真 opencode 一轮 **8.2s** 返回
+    `progress → chunk → done`，status=done，finalText="收到"。
+- **胶囊只显示模型名**：新增 `shortModelName`（去掉 `provider/` 前缀，纯函数 + 单测），
+  胶囊/状态栏/气泡统一用它 —— `opencode/hy4-flash-pickle` → `hy4-flash-pickle`。
+- 工程：mobile-host/server.ts 压缩变更记录（1451 → 1444，天花板下调）；App.tsx 保持 1398。
+- 验证：全仓 typecheck 0 错误；**454 文件 / 3400 用例全绿**；新增 4 条守卫
+  （收尾链挂载 1 + 外部 done 1 + 胶囊短名 1 + shortModelName 单测）。
+
+## 2026-12-09（四次）停止键根因 + 气泡模型 + opencode 常驻服务调研
+
+用户三条：① 悬浮/气泡显示的还是原模型；② T3 Code 一调用就出来，这边等半天；
+③ 中断键依旧没用（附截图：写着「正在输出…69s」但按钮是纸飞机）。
+
+- **① 气泡写的是供应商模型** —— 根因：助手占位气泡在发送瞬间用 `provider?.model` 写快照，
+  与「这一轮由谁执行」无关。修法：`UseChatActionsOptions.executor` 注入当前执行者身份，
+  外部 CLI 时写 `{provider: 智能体名, model: cliModel}`。
+- **③ 停止键真根因（这次找到了）**：`chat:running` 是渲染器重载后的**补推**通道，
+  快照可能比真实状态旧半拍；它 `setBusy(false)` 后主按钮退回「发送」，点下去只是发空消息。
+  - `useChatStreamEvents`：该通道改为**只提升不降级**；
+  - App 加 busy 不变量：只要还有消息 streaming，busy 必须为 true（`useEffect` 反推兜底）。
+- **② 「等半天没反应」————————实测数据**
+  - `opencode run -m opencode/big-pickle`：**18.4s**；不带 -m：**84.1s**（默认模型解析慢）；
+  - abort 结算：25s→**2.65s**（进程树回收后立即返回，不再等 close）。
+- **T3 Code 为什么「一调就出来」—— 结论：它不 spawn CLI，它常驻一个 server**
+  - `packages/provider-core/src/server/ProviderAdapter.ts` 是 Effect 风格的适配层，
+    把 provider 会话当作**长生命周期对象**（start/send/resume 分离）；
+  - 对应到 opencode：它自己有 `opencode serve`（headless HTTP，OpenAPI 在 `/doc`）：
+    `/api/session`（POST 建会话）、`/api/session/{id}/prompt`、`/api/session/{id}/interrupt`、
+    `/api/event`（SSE）、`/api/model`（**580 个模型**）、`/api/session/{id}/model`。
+  - **实测启动仅 0.6~0.9s**，远快于每次 `opencode run` 的冷启动。
+  - 但**当前 opencode 版本的 HTTP 路线走不通**：`prompt` 与 `model` 双双 500，
+    服务端日志给出根因 `SQLiteError: no such table: session_input` —— 这是它自己的 schema 迁移缺陷
+    （新建会话没建表），不是我们调用姿势错了。所以本轮**没有**切换到常驻路线，
+    保持 `opencode run`（可靠），把它记为后续项：等 opencode 修好或提供 SQL 初始化即可接。
+- 验证：全仓 typecheck 0 错误；**454 文件 / 3396 用例全绿**；新增 3 条停止键守卫。
+
+## 2026-12-09（三次）菜单交互修整 + 外部 CLI 响应性
+
+用户反馈四条：① 展开模型后推理档位被压走；② 顶部标题应换成搜索栏；
+③ 切 CLI 后模型显示没变、中断键没反应、外部 CLI 一直没响应。
+
+- **菜单顶部改造**（菜单整体抽成 `ModelMenu.tsx`，Composer 1400 行守卫）
+  - 「选择模型 · 跨供应商」标题删除，换成**搜索栏**；
+  - 搜索栏 + 推理档位 **sticky 钉在顶部**：根因不是顺序而是菜单整体可滚动，
+    146 个模型一滚顶部必然被推出视口；
+  - 搜索下放到两层：智能体名命中 → 整目录保留；否则过滤模型（CLI 模型 + 供应商模型）。
+- **中断键没反应**（`externalCliRunner.ts`）
+  - 根因：kill 之后仍 `await` 子进程 close，孙进程占着管道就永远不返回 → 会话被锁、停止键失灵。
+  - 改为 **abort/timeout 立刻结算**（先 resolve，进程后台回收）。
+  - 实测：opencode 跑到 2.5s 时 abort → **2.65s 结算**（旧实现会一直挂着）。
+- **外部 CLI「一直没响应」**
+  - runner 加 **20s 心跳**进度事件（`{type:"progress"}` → `chat:stream:progress` 旁注通路）；
+  - 轮次开始先推一条「已交给 X 执行（模型 Y），等待它返回…」，消除「点了没反应」的观感。
+- **模型显示没变**
+  - 输入区胶囊：外部 CLI 时显示 `智能体名 · 它的模型`（此前恒显示 provider.model）；
+  - 状态栏 provider 段：外部 CLI 时显示 `provider: OpenCode · opencode/big-pickle`，
+    不再显示那条「根本没被用到」的供应商配置。
+- **端到端验证**（脚本实测，非推断）：点菜单 → 档案写 cliModel → preferences.agentId →
+  `getExternalAgent()` 返回带 cliModel 的档案 → 走外部执行器；切回内置 → 返回 null（立刻走 ChatService）。
+- 实测数据：opencode 带 `-m opencode/big-pickle` 18.4s 返回「收到」；不带 -m 默认 84.1s。
+- 验证：全仓 typecheck 0 错误；**454 文件 / 3391 用例全绿**；新增 5 条守卫
+  （abort 秒结算 1 + 菜单交互 4）；build + bundle 通过。
+
+## 2026-12-09（二次）智能体目录菜单 + 真交接上下文
+
+用户指出两处问题：① 菜单里模型与智能体是并列的两块，应改成「智能体目录 → 它的模型」；
+② 交接只有提示没有内容，切过去后新执行者不知道要做什么。
+
+- **两层目录菜单**（重写 `ExecutorGroup.tsx`）
+  - 第一层是智能体（内置 + 外部 CLI）；点外部 CLI 展开它的模型（`agents:cliModels` 现取），
+    点模型 = 切执行者 + 记住 `cliModel`（先落档案再切换，避免点完立刻发消息时用旧模型）；
+  - 内置智能体的模型（供应商清单）嵌在「Loopsoar」目录下（`ProviderModelList.tsx`），
+    不再与智能体并列 —— 避免了「Loopsoar 智能体 + OpenCode 模型」这种不成立的组合；
+  - 模型来源实测：`opencode models` 返回 **146** 条；Claude 读 `~/.claude/settings.json` 的
+    `ANTHROPIC_DEFAULT_*_MODEL` 得到 4 个别名（本机映射到 big-pickle[1M]）；
+    Codex/Hermes 没有可用的列模型命令 → 退回「该 CLI 的默认模型」，不编造。
+- **真交接上下文**（`core/externalCli/handoff.ts` + `buildPromptWithHandoff`）
+  - 首次交给外部 CLI 时，把最近 16 条 / 6000 字符压成「【交接上下文】…【本轮任务】」块前置；
+  - **已有外部 session 时不再塞历史**（它自己的上下文是连续的，重复只会浪费 token）；
+  - ChatDeps 新增 `getSessionHistory`，装配层从 SessionStore 读取。
+- 工程：Composer 抽出 `ProviderModelList.tsx`（1453 → 1367 行）；
+  i18n 死键与 providerCapabilities 守卫同步指向新文件。
+- 验证：全仓 typecheck 0 错误；**451 文件 / 3375 用例全绿**；新增 10 条测试
+  （模型枚举 7 + 交接 prompt 3）；`pnpm -r build` + bundle 通过。
+
+## 2026-12-09 执行者选择器 + 交接提示 + 卡顿修复
+
+- **执行者选择器（对标 T3 Code 的模型菜单）**：模型菜单顶部新增可折叠「执行者」分组，
+  内置智能体与外部 CLI 智能体并列，选中即切换（写 preferences.agentId）。
+  - 区别标注：内置 = 用 Loopsoar 配置的供应商；外部 CLI = 用它自己进程里的模型与额度。
+  - 组件独立：`ExecutorGroup.tsx`（Composer 行数压回 1393）。
+- **交接提示**（`useExecutorSwitch.ts` + 单测）
+  - 切执行者时往消息流插一条旁注，说清「谁接手 + 用谁的模型/额度」；
+  - **正在生成时不打断**：先排队，`busy` 落回 false 后再插入（用户明确要求）；
+  - 排队用 ref 而非 state，避免中间变化引发渲染。
+- **卡顿修复（四个真实热点，每个都有守卫测试）**
+  1. 侧栏拖拽：`useSidebarLayout` 原先每个 `mousemove` 都 `setSidebarWidth` → 整棵 App 重渲染。
+     现在拖拽只写 wrapper 的 `style.width`（rAF 合并），松手提交一次状态；
+     `useLayoutEffect` 防「重渲染把宽度弹回旧值」。
+  2. 原生视图跟随：动画期间的 `browser:setSidebarWidth` IPC 从 60Hz 降到 ~30Hz
+     （每次调用会让主进程把所有标签视图重新 setBounds）。
+  3. 切 Vibecoding：会话子树原先被卸载重挂（历史重新解析 Markdown），现在常驻挂载、
+     只切 `display`（与收起态「不卸载」同一套取舍）。
+  4. 卷轴（TopicRail）：
+     - 锚点坐标按内容高度缓存（原先每个 scroll 事件对全部用户消息调 getBoundingClientRect）；
+     - scroll 重绘用 rAF 合并；
+     - 去掉 canvas `shadowBlur`（每帧一次模糊是最大开销），改用「宽淡 + 窄亮」两次描边；
+     - 帧预算 35ms（约 28fps，慢速呼吸肉眼无差）；冻结且突起稳定时跳过绘制；`document.hidden` 时不画。
+- 新增守卫：`tests/ui/renderPerfGuards.spec.ts`（4 条）——拖拽不许 setState、scroll 不许逐节点测量、
+  不许 shadowBlur 光晕、Vibecoding 不许卸载对话子树。
+- 验证：全仓 typecheck 0 错误；**447 文件 / 3355 用例全绿**；`pnpm -r build` + bundle 通过。
+
+## 2026-12-09 外部 CLI 接入通道（Claude Code / Codex / OpenCode / Hermes / Gemini）
+
+用户诉求：本机装了一堆 agent CLI，但 Loopsoar 里「没地方接」。
+做法：**不重造它们，把它们当成另一种智能体**——同一套对话界面，底下换成它们的子进程。
+
+- **core/externalCli（纯逻辑，15 条单测）**
+  - `types.ts`：预设表（bin / 是否支持 resume / model / 安装提示）；
+  - `args.ts`：逐家参数拼装。提示词始终是**独立 argv**，不拼 shell 字符串；
+    Windows 的 `.cmd` 经 `cmd.exe /d /s /c`（Node 不允许直接 spawn 批处理）；
+  - `parse.ts`：三层兜底解析（已知 JSON 事件 → 未知 JSON 取常见文本字段 → 纯文本整行），
+    并用 `sawDelta` 避免 Claude 的「增量 + 整块」重复输出两遍；
+  - `probe.ts`：PATH 探测（注入 which，core 不碰 fs）。
+- **壳层执行器**：`externalCliRunner.ts`（spawn + 逐行 + 杀进程树 + 超时/abort）、
+  `domains/chatExternal.ts`（映射成既有 chat:stream:* 事件与 ChatStreamResult）、
+  `externalSessionStore.ts`（外部 session id 落盘，重启后续接）。
+- **接入点**：`chat.ts` 的 startStream 增加「执行器选择」——智能体档案带 `cliKind` 就走子进程，
+  否则走 ChatService；`chat:stop` 能 abort 到子进程；finally/catch 统一清理控制器。
+- **设置页**：智能体分区的「连接方式」下拉 + 「接入本机的外部 CLI」面板（探测 → 一键生成档案）；
+  新通道 `agents:probeClis`。
+- **实测**（本机真跑，不是 mock）：`claude` 解析出 session + 错误事件（账号模型不可用，链路正确）、
+  `opencode` 正常返回「收到」（85s，session `ses_...`）、`hermes` 纯文本路径正常（23s）。
+- 工程：types.d.ts 拆出 `agentTypes.ts` / `externalCliTypes.ts`（1423 → 1380 行）；
+  index.ts 抽出 `externalCliWiring`（组合根天花板 1347 → 1344）。
+- 文档：新增 `docs/EXTERNAL-CLI.md`。
+- 验证：全仓 typecheck / build 通过；445 个测试文件 / 3349 用例全绿；契约 `pnpm check` 一致。
+
+## 2026-12-09 引用反馈 + CLI 重做（对标 t3code）
+
+- **引用后输入框无反馈 → 引用胶囊**
+  - 根因：引用块被 `insertText` 直接塞进 textarea，和用户自己打的字长得一样，等于没有反馈；
+    且想删只能手工选中文本。
+  - 现在：`QuoteChips.tsx` 在输入框上方显示引用胶囊（左侧品牌色竖线 + 来源标签 + 摘要 + 单独删除），
+    收到引用时输入框边框闪 700ms；**发送时才**序列化成 Markdown 引用块（顺序：引用 → 附件 → 正文）。
+  - 数据流修正：MessageList 只交「选中原文 + 来源」，引用块由 Composer 统一构建
+    （否则 App 与 Composer 各拼一次，正文里会出现两层 `> 引用 + —— 引用自…`）。
+- **外部 CLI 从 4 个子命令重做为可用客户端**（参考 t3code：CLI 是同一控制面的另一种入口）
+  - `loopsoar-agent`（无参）= 交互式 REPL：`/quit` `/new` `/agent <id>` `/history`；
+  - `run <任务>` / `run -`：一次性执行，正文走 stdout、进度走 stderr，`--json` 输出 NDJSON；
+  - `doctor`：数据目录 / 模型服务 / 密钥 / 客户端 / 智能体 / 规则 / 运行时，一次列清并给修复建议；
+  - `agents list|show|use`：档案浏览与默认切换（use 写 `preferences.agentId`）；
+  - `serve`：stdio JSON-RPC 2.0，`chat.send` **真跑一轮**并推 `chat.event` 通知。
+  - 新增模块：`args.ts`（零依赖解析，未知选项报错）、`config.ts`（共用数据目录 + providers + 规则）、
+    `runtime.ts`（ChatService 装配 + CLI 会话落盘）、`output.ts`（人类/NDJSON 双模式）、
+    `agents.ts`、`cmd-run.ts`、`cmd-agents.ts`、`cmd-doctor.ts`、`cmd-serve.ts`。
+  - 修正两个真实缺陷：① `serve` 在 stdin EOF 时 `process.exit(0)`，管道调用永远收不到 result
+    （改为挂起计数收尾）；② REPL 用 `rl.question` + close 竞争会抛 "readline was closed"
+    （改为 for-await + 安全提示符）。
+  - 机器遥测 `progress`（器魂判定/上下文占用 JSON）不再刷屏：人类模式与非 `--json` 路径都过滤。
+- 文档：新增 `docs/CLI.md`（命令 / 选项 / 环境变量 / 输出契约 / serve 帧协议）。
+- 验证：全仓 typecheck 通过；444 个测试文件 / 3334 用例全绿；用本地假上游（OpenAI 兼容 SSE）实测
+  `doctor`（9 项全绿）· `run`（人类/--json/--quiet 三形态）· REPL（多轮 + /history + /agent 切换）·
+  `serve`（initialize / agent.list / chat.send 全链路含 result 帧）· `agents show`。
+
+## 2026-12-08 PC 端补全（关闭策略 / 浮层遮挡 / 会话状态灯 / 选中引用 / 智能体定制）
+
+- **关闭 = 最小化到托盘**（修用户反馈「一点关闭就没了」）
+  - 三处同源改动：偏好默认值 `closeBehavior: "tray"`（core/preferences.ts）、老配置一次性迁移
+    （`ui-migrations.json` 的 `closeToTrayV1` 标记，shell/domains/settings.ts）、窗口控制去掉了
+    tray 模式下的「800ms 强制销毁」兜底（新增 `main/windowControls.ts`）。
+  - 关键教训：旧默认值就是 quit，而设置页保存会写整份偏好，所以**只改默认值对老用户无效**。
+- **浮层被网页盖住**（修「展开的模型列表时有时无被盖住」）
+  - 根因：让位判定只在 `anyPopoverOpen` 变化时跑一次，那一刻菜单还在测量态（visibility:hidden / -9999），
+    量到 0×0 或屏外矩形 → 判「不相交」→ 原生 WebContentsView 不隐藏。菜单下一帧才定位，副作用不再重跑。
+  - 修法：`useBrowserPopoverOverlay` 改为菜单打开期间每 50ms 重新判定，并显式排除测量态/屏外/opacity:0；
+    抓底图带 160ms 超时（抓不到也让位）。判定抽成可注入纯函数 `detectPopoverOverPage`，用 4 条测试钉死。
+- **会话运行呼吸灯**：`sessionRunState.ts`（纯逻辑）+ `useSessionRunState.ts`（事件接线）
+  - running 橙呼吸 / waiting 黄呼吸（必须应答才消）/ done 绿常亮 / failed 红常亮（点开会话即消）；
+    用户主动停止不点灯；正在查看的会话不点灯；失败灯 600ms 去抖（避免「按了停止却变红」）。
+  - 渲染：会话列表行（SessionListPanel）+ 收起态竖条（AgentSidebar）；样式在 index.html 的 `.session-run-dot`。
+- **选中即引用**：`quoteSelection.ts`（纯逻辑）+ `QuoteToolbar.tsx`（选区工具条）
+  - 消息内拖选 → 浮出「引用 / 复制」；引用生成 Markdown 引用块 + 来源标注，直接进输入框（`quoteInsert` id 触发）。
+- **智能体定制（内部 + 外部 CLI）**
+  - 契约：`AgentProfileSchema` 等；通道 `agents:list/get/save/remove/setDefault/cliConfig`；事件 `agents:updated`。
+  - 落盘：`<dataDir>/agents/<id>.json`（`core/src/agentProfile.ts` 原子写；桌面与 CLI 共用同一份目录）。
+  - 生效：`systemPromptAppend` 拼进系统提示稳定段（身份 → 定制指令 → AGENTS.md 规则）；
+    `toolAllowlist` / `maxRounds` / `loopId` 走既有 AgentDefinition 语义；默认 Agent 存 `preferences.agentId`。
+  - 设置页新增「智能体」分区（`AgentSettingsSection.tsx`）；`about` 分区抽出成 `AboutSettingsSection.tsx`。
+  - 外部 CLI：新包 `packages/agent-cli`（bin `loopsoar-agent`）：`list` / `prompt <id>` / `dir` / stdio JSON-RPC。
+- **组合根瘦身**（source-size 守卫只降不升）：拆出 `agentWiring.ts`、`windowControls.ts`、`AgentMiniShell.tsx`、
+  `useAppBridges.ts`；天花板同步下调：index.ts 1353→1347、App.tsx 1445→1403、Settings.tsx 1393→1382。
+- 验证：`pnpm -r build` 通过；`pnpm test` 437 文件 / 3302 用例全绿；CLI 实测三命令；产物含新逻辑与样式。
+
 ## 2026-11-21 发布阶段补齐（第二轮）
 
 - 原生模块随包：better-sqlite3（N-API 预编译）+ sqlite-vec（vec0.dll），整体 asarUnpack，Electron 45 实测可用。

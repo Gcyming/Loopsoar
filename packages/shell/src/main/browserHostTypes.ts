@@ -19,7 +19,14 @@ export interface HostView extends WebContentsViewLike {
 
 export interface BrowserHostDeps {
   /** sessionId 用于给页面的 window.open/target=_blank 找到正确归属（后台会话不能落到用户标签）。 */
-  createView: (sessionId?: string) => HostView;
+  /**
+   * 建一个网页视图。
+   *
+   * `preview: true` 表示这是本地文档预览标签（Office 转出的 PDF / 任意文件信息页）：
+   * 装配层会给它换一个**内存分区**，避免持久分区里累积的 PDF 查看器状态把内容渲染成白屏
+   * （详见 electronBrowser.ts 的 PREVIEW_PARTITION 注释）。缺省是普通网页标签。
+   */
+  createView: (sessionId?: string, options?: { preview?: boolean }) => HostView;
   /**
    * 用户把 Office 文档拖进某个网页视图：宿主在 file:// 导航发生前截获并交给壳层预览。
    * 没有这个回调时保持浏览器默认行为（测试/旧装配不受影响）。

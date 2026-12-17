@@ -6,12 +6,13 @@
  * 避免把「标签页 = 会话」的产品规则复制进浏览器状态层。
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { MutableRefObject } from "react";
+import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { resolveOmniboxInput } from "loopsoar-contracts/omnibox";
 import { dismissAllPopovers } from "./popover.js";
 import { getLanguage } from "./i18n.js";
 import type { LoopsoarAPI, Preferences, TabState } from "./types.js";
 import type { TabMenuAction } from "./BrowserTabs.js";
+import type { TabModes } from "./useTabModes.js";
 
 export type CreateFreshSession = (options?: { newBlankTab?: boolean }) => Promise<void>;
 
@@ -25,6 +26,11 @@ export interface UseBrowserTabsOptions {
   createFreshSessionRef: MutableRefObject<CreateFreshSession | null>;
   /** 关掉任务工作区最后一个绑定页时，需要知道当前会话以结束任务。 */
   currentSessionRef: MutableRefObject<string | null>;
+  /**
+   * 每次 tabs 快照写入 state 前同步调用（App 填入 useTabModes().prepareTabsCommit）。
+   * 活动标签随 tabs 快照切换时，模式补记必须在同一批渲染里完成，否则会先闪一帧搜索页。
+   */
+  beforeTabsCommitRef?: MutableRefObject<TabModes["prepareTabsCommit"] | null>;
 }
 
 export function useBrowserTabs({
@@ -34,8 +40,21 @@ export function useBrowserTabs({
   lastSyncedUrlRef,
   createFreshSessionRef,
   currentSessionRef,
+  beforeTabsCommitRef,
 }: UseBrowserTabsOptions) {
-  const [tabs, setTabs] = useState<TabState[]>([]);
+  const [tabsState, setTabsState] = useState<TabState[]>([]);
+  /**
+   * 统一入口：先让模式层同步活动标签的切换（carry 生效 / 新标签补位），再写 tabs。
+   * 两处 setState 在同一个事件里批处理成一次渲染，新活动标签第一帧就带正确模式。
+   */
+  const setTabs = useCallback<Dispatch<SetStateAction<TabState[]>>>(
+    (next) => {
+      if (typeof next !== "function") beforeTabsCommitRef?.current?.(next);
+      setTabsState(next);
+    },
+    [beforeTabsCommitRef],
+  );
+  const tabs = tabsState;
   const [address, setAddress] = useState("");
   const [currentUrl, setCurrentUrl] = useState("");
 
@@ -62,7 +81,7 @@ export function useBrowserTabs({
         setCurrentUrl(url);
       }
     },
-    [lastSyncedUrlRef],
+    [lastSyncedUrlRef, setTabs],
   );
 
   /** 用主进程返回的标签快照同步 tabs/地址/当前 URL（所有动作的统一收口）。 */
@@ -75,7 +94,7 @@ export function useBrowserTabs({
       setAddress(url);
       setCurrentUrl(url);
     },
-    [lastSyncedUrlRef],
+    [lastSyncedUrlRef, setTabs],
   );
 
   const navigate = useCallback(
@@ -103,7 +122,7 @@ export function useBrowserTabs({
         }
       });
     },
-    [address, api, lastSyncedUrlRef, preferences, setNotice],
+    [address, api, lastSyncedUrlRef, preferences, setNotice, setTabs],
   );
 
   const newTab = useCallback((): void => {
@@ -392,7 +411,7 @@ export function useBrowserTabs({
       }
       void api.browser.listTabs().then((x) => setTabs(x.tabs)).catch(() => {});
     });
-  }, [api, lastSyncedUrlRef]);
+  }, [api, lastSyncedUrlRef, setTabs]);
 
   const goForward = useCallback((): void => {
     if (!api) return;
@@ -404,7 +423,7 @@ export function useBrowserTabs({
       }
       void api.browser.listTabs().then((x) => setTabs(x.tabs)).catch(() => {});
     });
-  }, [api, lastSyncedUrlRef]);
+  }, [api, lastSyncedUrlRef, setTabs]);
 
   /** 刷新当前页：走 browser:reload（区别于地址栏导航，不重置历史栈）。 */
   const reloadPage = useCallback((): void => {
@@ -424,7 +443,7 @@ export function useBrowserTabs({
         void api.browser.listTabs().then((r) => setTabs(r.tabs)).catch(() => {});
       })
       .catch((err: unknown) => setNotice(`刷新失败：${err instanceof Error ? err.message : String(err)}`));
-  }, [api, lastSyncedUrlRef, setNotice]);
+  }, [api, lastSyncedUrlRef, setNotice, setTabs]);
 
   /** 加载失败页的「重试」：有失败 URL 就重新导航（首次加载失败时标签 url 还是空的，reload 会 no-op）。 */
   const retryActivePage = useCallback((): void => {

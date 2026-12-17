@@ -99,11 +99,12 @@ describe("终端会话管理（纯逻辑）", () => {
     expect(manager.list()).toEqual([]);
   });
 
-  it("profiles() 返回契约枚举内的六项", async () => {
+  it("profiles() 返回契约枚举内的七项（含内置的 lsh）", async () => {
     const { manager } = makeManager();
     const profiles = await manager.profiles();
-    expect(profiles).toHaveLength(6);
+    expect(profiles).toHaveLength(7);
     expect(profiles.map((profile) => profile.key)).toEqual([
+      "lsh",
       "cmd",
       "powershell",
       "gitbash",
@@ -111,6 +112,8 @@ describe("终端会话管理（纯逻辑）", () => {
       "node",
       "cpp",
     ]);
+    // lsh 随应用内置：任何机器上都必须是可用的
+    expect(profiles.find((profile) => profile.key === "lsh")?.available).toBe(true);
   });
 
   it("list() 返回副本，外部修改不影响内部状态", () => {

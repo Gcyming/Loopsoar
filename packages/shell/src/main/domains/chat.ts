@@ -6,6 +6,7 @@ import type { ChatService } from "loopsoar-services/chat";
 import { handleTrusted, type TrustedIpcDeps } from "../trustedIpc.js";
 import type { MemoryService } from "../memoryService.js";
 import type { SessionStore } from "../sessionStore.js";
+import { runExternalTurn } from "./chatExternal.js";
 
 export interface ChatDeps extends TrustedIpcDeps {
   chatService: ChatService;
@@ -39,6 +40,25 @@ export interface ChatDeps extends TrustedIpcDeps {
    */
   onTurnStarted?: (sessionId: string) => void;
   onTurnSettled?: (sessionId: string) => void;
+  /**
+   * 当前生效的智能体（含连接方式）：返回 cliKind 时，这一轮改由外部 CLI 子进程执行。
+   * 为什么是「每轮现取」而不是装配期快照：用户可能在设置里刚把连接方式从内置改成
+   * Claude Code，下一轮就该生效，不需要重启应用。
+   */
+  getExternalAgent?: () => import("loopsoar-core/agentProfile").AgentProfile | null;
+  /** 外部 CLI 的工作目录（缺省 = 会话工作区根）。 */
+  resolveCwd?: (sessionId: string) => string | undefined;
+  /** 会话已记住的外部 CLI session id（续接用）。 */
+  getExternalSession?: (sessionId: string) => string | undefined;
+  /** 记住外部 CLI session id（下一轮续接）。 */
+  setExternalSession?: (sessionId: string, externalSessionId: string) => void;
+  /** 外部 CLI 单轮超时（默认 10 分钟）。 */
+  externalTimeoutMs?: number;
+  /**
+   * 会话历史（按会话取）。外部 CLI 首次接管时用它生成交接上下文 ——
+   * 不同进程之间没有共享的对话状态，不带过去它就只能从零开始。
+   */
+  getSessionHistory?: (sessionId: string) => { role: "user" | "assistant"; text: string; ts?: number }[];
 }
 
 /** 错误清洗：解开多层 JSON 转义，提取 error.message，去控制字符并截断。 */
@@ -89,6 +109,8 @@ function takeTombstone(sessionId: string): boolean {
   return deletedSessions.delete(sessionId);
 }
 const stagedTimelines = new Map<string, unknown[]>();
+/** 外部 CLI 轮次的 abort 控制器：stop 时要能杀掉子进程树（它不听 ChatService 的 abort）。 */
+const externalAborts = new Map<string, AbortController>();
 /**
  * 生成中的会话 → 已流出的正文累积。
  * 用于「应用退出/崩溃前」把已生成内容落盘：否则退出瞬间还在生成的那条回复会整段丢失，
@@ -163,7 +185,39 @@ export function startStream(
   // 先上锁再开跑：模型第一个工具调用到达前，网页就已经处于「Agent 操作中」状态。
   deps.onTurnStarted?.(sessionId);
 
-  void deps.chatService
+  /**
+   * 执行器选择：智能体配了外部 CLI 就把这一轮交给它，否则走 Loopsoar 自己的 ChatService。
+   * 两条路产出同一种事件流（chat:stream:*）与同一种终态，下游（落库/呼吸灯/重放）不需要分支。
+   */
+  const externalAgent = deps.getExternalAgent?.() ?? null;
+  const externalKind = externalAgent?.cliKind;
+  const externalAbort = new AbortController();
+  if (externalKind) externalAborts.set(sessionId, externalAbort);
+
+  const turn = externalKind
+    ? runExternalTurn({
+        agent: externalAgent as NonNullable<typeof externalAgent>,
+        prompt: payload.message,
+        cwd: deps.resolveCwd?.(sessionId) ?? process.cwd(),
+        ...(payload.reasoningEffort ? { reasoningEffort: payload.reasoningEffort } : {}),
+        ...(deps.getExternalSession?.(sessionId) ? { resumeSessionId: deps.getExternalSession?.(sessionId) as string } : {}),
+        ...(deps.getSessionHistory ? { history: deps.getSessionHistory(sessionId) } : {}),
+        ...(deps.externalTimeoutMs !== undefined ? { timeoutMs: deps.externalTimeoutMs } : {}),
+        signal: externalAbort.signal,
+        sink: (item) => {
+          const type = String(item.meta?.type ?? "chunk");
+          if (type === "chunk") {
+            assistantText += item.content;
+            activePartials.set(sessionId, assistantText);
+          }
+          const content = type === "error" ? sanitizeErrorMessage(item.content) : item.content;
+          deps.push(`chat:stream:${type}`, { sessionId, content, meta: item.meta });
+        },
+      }).then(({ result, sessionId: externalSessionId }) => {
+        if (externalSessionId) deps.setExternalSession?.(sessionId, externalSessionId);
+        return result;
+      })
+    : deps.chatService
     .stream({ message: payload.message, sessionId, mode: payload.mode, reasoningEffort: payload.reasoningEffort, autonomous: payload.autonomous }, (item) => {
       const type = String(item.meta?.type ?? "chunk");
       if (type === "chunk") {
@@ -194,7 +248,17 @@ export function startStream(
         content,
         meta: item.meta,
       });
-    })
+    });
+
+  /**
+   * 收尾链必须挂在 **turn** 上，不能写在三元表达式的 else 分支里。
+   *
+   * 这里曾经是：`const turn = externalKind ? runExternalTurn(...) : deps.chatService.stream(...).then(...)`，
+   * 由于运算符优先级，`.then/.catch/.finally` 全部只属于 else 分支 —— 外部 CLI 那一轮因此
+   * **永远不执行收尾**：activeStreams 不解锁（界面永久「正在输出」）、没有 done 事件、
+   * 会话不落库、停止键看起来完全失灵。症状像三个独立 bug，其实是一条链没挂上。
+   */
+  turn
     .then(async (result) => {
       const finalText = result.finalText || assistantText;
       activePartials.delete(sessionId);
@@ -258,12 +322,14 @@ export function startStream(
     .finally(() => {
       // 正常结束 / 异常 / 用户停止都会走到这里：解锁绝不能只挂在成功分支上。
       // 会话已被删除时跳过收尾钩子（任务分支/浏览器锁都不该再为一个不存在的会话工作）。
+      externalAborts.delete(sessionId);
       if (!deletedMidRun) deps.onTurnSettled?.(sessionId);
     })
     .catch((err: unknown) => {
       activeStreams.delete(sessionId);
       stagedTimelines.delete(sessionId);
       activePartials.delete(sessionId);
+      externalAborts.delete(sessionId);
       if (takeTombstone(sessionId)) {
         deletedMidRun = true;
         return;
@@ -346,6 +412,13 @@ export function registerChatDomain(deps: ChatDeps): ChatDeps {
 
   handleTrusted(deps, "chat:stop", (payload) => {
     const p = payload as { sessionId: string };
+    // 外部 CLI 轮次不走 ChatService：直接 abort 它的控制器（runner 里会杀进程树）。
+    const external = externalAborts.get(p.sessionId);
+    if (external) {
+      external.abort();
+      externalAborts.delete(p.sessionId);
+      return { stopped: true };
+    }
     // 只调用 stop：ChatService 的 stream 收尾会 emit 唯一的 done（aborted）。
     // 这里若再手工 push done，UI 会收到两次 done，表现为「看起来结束了但实际还在跑」。
     const stopped = deps.chatService.stop(p.sessionId);

@@ -10,6 +10,7 @@
  */
 import type { ChunkItem } from "./events.js";
 import { createStreamFilter } from "loopsoar-core/filter";
+import { createOpaqueReasoningGuard } from "loopsoar-core/llm";
 
 export type StreamKind = "chunk" | "reasoning";
 
@@ -47,6 +48,17 @@ export function createOutputPipeline(options: OutputPipelineOptions): OutputPipe
    */
   const textFilter = createStreamFilter({ streaming: true });
   const reasoningFilter = createStreamFilter({ streaming: true });
+  /**
+   * 兜底：加密/不透明推理（`rt1.0.<base64url>`）绝不上屏。
+   *
+   * 为什么在管道层再做一次（LLM 客户端已经拦过）：这里是所有 provider、
+   * 所有调用路径（流式/非流式/其它厂商适配器）汇合的唯一出口，
+   * 也是"上屏 + 镜像进内核"的唯一位置。漏网的 blob 一旦过了这里，
+   * 就会同时写进 EventLog 并被各端渲染成思考内容（用户截图里的满屏乱码）。
+   * 放在过滤器**之前**：过滤器的流式模式会立刻放行前缀，
+   * 之后再拦就只剩半截乱码可拦了。
+   */
+  const reasoningGuard = createOpaqueReasoningGuard();
   /** 最近一段流是正文还是推理：边界 flush 时按它决定先后，避免把交错的两种流倒过来。 */
   let last: StreamKind | null = null;
 
@@ -69,6 +81,7 @@ export function createOutputPipeline(options: OutputPipelineOptions): OutputPipe
 
   return {
     push(kind, text) {
+      if (kind === "reasoning" && reasoningGuard.shouldDrop(text)) return;
       if (!enabled) {
         emitTail(kind, text);
         last = kind;
@@ -89,6 +102,8 @@ export function createOutputPipeline(options: OutputPipelineOptions): OutputPipe
         emitTail(kind, (kind === "chunk" ? textFilter : reasoningFilter).flush());
       }
       last = null;
+      // 边界 = 加密段结束：粘性状态不能跨到下一段思考（否则正常思考被误杀）。
+      reasoningGuard.reset();
     },
 
     flushAll() {
@@ -98,6 +113,7 @@ export function createOutputPipeline(options: OutputPipelineOptions): OutputPipe
         emitTail(kind, (kind === "chunk" ? textFilter : reasoningFilter).flush());
       }
       last = null;
+      reasoningGuard.reset();
     },
   };
 }

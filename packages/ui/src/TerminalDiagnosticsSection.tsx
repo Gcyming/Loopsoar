@@ -40,16 +40,16 @@ const S = {
     borderRadius: 9,
     border: `1px solid ${BRAND.border}`,
     background: BRAND.inkRaised,
-    fontSize: 11.5,
+    fontSize: 12,
   },
-  head: { fontSize: 10.5, color: BRAND.linenFaint, letterSpacing: 0.3 },
+  head: { fontSize: 11, color: BRAND.linenFaint, letterSpacing: 0.3 },
   name: { color: BRAND.linen, fontWeight: 600, display: "flex", alignItems: "center", gap: 6 },
   version: { color: BRAND.linenMuted, fontFamily: "ui-monospace, Consolas, monospace", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   hint: { color: BRAND.linenFaint, lineHeight: 1.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   errHint: { color: BRAND.danger, lineHeight: 1.5 },
   sectionTitle: { fontSize: 12, fontWeight: 600, color: BRAND.linen, marginTop: 18 },
-  notice: { fontSize: 11.5, color: BRAND.ochreHover, marginTop: 10, lineHeight: 1.6 },
-  err: { fontSize: 11.5, color: BRAND.danger, marginTop: 10, lineHeight: 1.6 },
+  notice: { fontSize: 12, color: BRAND.ochreHover, marginTop: 10, lineHeight: 1.6 },
+  err: { fontSize: 12, color: BRAND.danger, marginTop: 10, lineHeight: 1.6 },
 };
 
 export default function TerminalDiagnosticsSection(): React.ReactElement {

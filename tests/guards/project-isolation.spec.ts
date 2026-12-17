@@ -60,10 +60,59 @@ describe("守卫：项目隔离（不与被测/旧项目串扰）", () => {
     expect(offenders, `发现旧仓库路径引用：\n${offenders.join("\n")}`).toEqual([]);
   });
 
-  it("gateway 子系统已按用户决定删除（不留半接线）", () => {
-    expect(existsSync(path.join(ROOT, "packages/gateway"))).toBe(false);
+  /**
+   * gateway 这个名字有两次决定，守卫要同时钉住两件事：
+   *
+   * ① 66cea93：`packages/gateway` 曾是「OpenAI 兼容的本地 Agent 代理」
+   *    （把 headless Agent 暴露成 /v1/chat/completions），删除理由是「slime 遗留测试项，无实质作用」，
+   *    并且**不留半接线**。所以那个实现**不许**以任何形式回来——下面第一条用例钉的是这件事
+   *    （看内容，不看目录名）。
+   * ② 2026-12-11（项目所有者决定）：这个名字改为指「设备配对 + 三档门禁 + 结构化 API」这一层。
+   *    于是"包不存在"不再是判据，判据变成"这一层不许长出 OpenAI 兼容面 / 执行面 / 批准面"。
+   *
+   * 为什么判据从名字改成内容：按名字钉住的守卫会阻止一次正当的重命名，
+   * 而真正要防的从来不是名字，是「slime 那个代理悄悄回来」。
+   */
+  it("gateway 的 OpenAI 兼容代理实现未被复活（按内容判，不按目录名判）", () => {
+    const pkgDir = path.join(ROOT, "packages/gateway/src");
+    if (existsSync(pkgDir)) {
+      for (const file of readdirSync(pkgDir)) {
+        const src = readFileSync(path.join(pkgDir, file), "utf8");
+        // 判据是「注册成路由」而不是「提到过这个名字」：注释里讲历史必须允许，
+        // 否则守卫会逼着以后所有人不敢写「为什么不做这件事」。
+        expect(src, file + " 注册了 OpenAI 兼容端点").not.toContain('"/v1/chat/completions"');
+        expect(src, file + " 注册了 OpenAI 兼容模型清单").not.toContain('"/v1/models"');
+        expect(src, file + " 把 /v1 当路由前缀").not.toMatch(/path:\s*"\/v1\//);
+      }
+    }
+    // 旧的半接线仍然不许回来。
     expect(existsSync(path.join(ROOT, "packages/shell/src/main/gatewayRuntime.ts"))).toBe(false);
     expect(existsSync(path.join(ROOT, "packages/shell/src/main/domains/gateway.ts"))).toBe(false);
+  });
+
+  /**
+   * 「不留半接线」的正确判据不是文件名，而是**可达性**：
+   * 一个运行时模块如果装配根没引用它，就是死代码——旧 gateway 正是这样被删的。
+   */
+  it("远程网关的运行时必须真的被装配根接上（不许留死代码）", () => {
+    const idx = readFileSync(path.join(ROOT, "packages/shell/src/main/index.ts"), "utf8");
+    expect(idx).toContain("installRemoteGateway");
+    expect(existsSync(path.join(ROOT, "packages/shell/src/main/remoteGateway.ts"))).toBe(true);
+    expect(existsSync(path.join(ROOT, "packages/shell/src/main/gatewayHost.ts"))).toBe(true);
+    // 装配根里必须把真实的会话/内核/对话注入进去，而不是传空壳。
+    expect(idx).toMatch(/installRemoteGateway\(\{[^}]*sessions[^}]*kernel[^}]*chat:/);
+  });
+
+  it("gateway 只做结构化 API：路由表里不得有批准/执行/PTY，且默认只听回环", () => {
+    const policy = readFileSync(path.join(ROOT, "packages/gateway/src/policy.ts"), "utf8");
+    // 这三个是「本机动作」：出现在远程侧路由表里等于把三档模式作废。
+    for (const forbidden of ["/api/device/approve", "/api/device/force", "/api/device/unlock"]) {
+      const registered = policy.split("GATEWAY_FORBIDDEN_PATHS")[0]?.includes('path: "' + forbidden + '"') ?? false;
+      expect(registered, forbidden + " 不得登记为路由").toBe(false);
+    }
+    // 默认只监听回环：暴露到公网必须走隧道，不许把 0.0.0.0 当默认值。
+    const server = readFileSync(path.join(ROOT, "packages/gateway/src/server.ts"), "utf8");
+    expect(server).toContain('options.hostname ?? "127.0.0.1"');
   });
 
   it("embed 默认端口与 slime 隔离（8991，非 8999）", () => {

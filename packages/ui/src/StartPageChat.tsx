@@ -5,7 +5,8 @@ import { Icon } from "./Icon.js";
 import { useT } from "./i18n.js";
 import { autoGrow } from "./startPageModel.js";
 import { styles } from "./startPageStyles.js";
-import { VibeControls } from "./VibeControls.js";
+import { VibeBrowserChip, VibeControls } from "./VibeControls.js";
+import PendingSteers from "./PendingSteers.js";
 import type { StartPageProps } from "./startPageTypes.js";
 
 /* ───────────────────────────── Vibecoding 会话页 ───────────────────────────── */
@@ -31,6 +32,9 @@ export default function VibeChatView({
   onFork,
   modelLabel,
   modelGroups,
+  agents,
+  onChooseAgent,
+  onChooseAgentModel,
   onChooseModel,
   onOpenUrl,
   onStop,
@@ -47,6 +51,14 @@ export default function VibeChatView({
   onAttach,
   browserControl,
   onToggleBrowserControl,
+  permSummary,
+  onPermissionChange,
+  permissionLabel,
+  onOpenSettings,
+  pendingSteers,
+  onEditPendingSteer,
+  onInsertPendingSteer,
+  onRemovePendingSteer,
   draft,
   onDraftChange,
   onSend,
@@ -61,7 +73,8 @@ export default function VibeChatView({
   const onKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>): void => {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
     event.preventDefault();
-    if (!busy) onSend();
+    // 运行中回车 = 入队待发（本轮结束后自动发出），不再被吞掉。
+    if (draft.trim()) onSend();
   };
 
   return (
@@ -89,6 +102,12 @@ export default function VibeChatView({
       </div>
       {/* 发送栏：从新标签页中间位置「下移」到页面底部（CSS 几何入场动画） */}
       <div style={styles.chatComposerWrap} className="vibe-composer-drop">
+        <PendingSteers
+          items={pendingSteers}
+          onEdit={(id) => onEditPendingSteer(id, (text) => onDraftChange(draft ? `${draft}\n${text}` : text))}
+          onInsertNow={onInsertPendingSteer}
+          onRemove={onRemovePendingSteer}
+        />
         <div style={styles.chatComposerBox}>
           <textarea
             ref={textareaRef}
@@ -98,7 +117,7 @@ export default function VibeChatView({
               autoGrow(event.currentTarget);
             }}
             onKeyDown={onKeyDown}
-            placeholder={tr("browser.ntp.chatPlaceholder")}
+            placeholder={busy ? tr("browser.ntp.chatPlaceholderBusy") : tr("browser.ntp.chatPlaceholder")}
             aria-label={tr("browser.ntp.chatPlaceholder")}
             rows={1}
             style={styles.chatTextarea}
@@ -109,6 +128,9 @@ export default function VibeChatView({
               compact
               modelLabel={modelLabel}
               modelGroups={modelGroups}
+              agents={agents}
+              onChooseAgent={onChooseAgent}
+              onChooseAgentModel={onChooseAgentModel}
               onChooseModel={onChooseModel}
               effortOptions={effortOptions}
               reasoningEffort={reasoningEffort}
@@ -123,12 +145,27 @@ export default function VibeChatView({
               onAttach={onAttach}
               browserControl={browserControl}
               onToggleBrowserControl={onToggleBrowserControl}
+              permSummary={permSummary}
+              onPermissionChange={onPermissionChange}
+              permissionLabel={permissionLabel}
+              onOpenSettings={onOpenSettings}
+            />
+            <VibeBrowserChip
+              browserControl={browserControl}
+              onToggleBrowserControl={onToggleBrowserControl}
             />
             <span style={styles.spacer} />
             {busy ? (
-              <button type="button" className="icon-btn" style={styles.sendBtn} title={tr("browser.ntp.stop")} aria-label={tr("browser.ntp.stop")} onClick={onStop}>
-                <Icon name="stop" size={15} />
-              </button>
+              <>
+                {draft.trim() ? (
+                  <button type="button" className="icon-btn" style={styles.sendBtn} title={tr("browser.ntp.queueSend")} aria-label={tr("browser.ntp.queueSend")} onClick={onSend} data-testid="vibe-queue-send">
+                    <Icon name="send" size={15} />
+                  </button>
+                ) : null}
+                <button type="button" className="icon-btn" style={styles.sendBtn} title={tr("browser.ntp.stop")} aria-label={tr("browser.ntp.stop")} onClick={onStop}>
+                  <Icon name="stop" size={15} />
+                </button>
+              </>
             ) : (
               <button type="button" className="icon-btn" style={styles.sendBtn} title={tr("browser.ntp.send")} aria-label={tr("browser.ntp.send")} onClick={onSend} disabled={!draft.trim()}>
                 <Icon name="send" size={15} />

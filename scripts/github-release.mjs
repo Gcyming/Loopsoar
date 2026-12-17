@@ -76,7 +76,10 @@ const release = await api(`https://api.github.com/repos/${repo}/releases`, {
     name: releaseName,
     body,
     draft: true,
-    prerelease: true,
+    // 0.0.x 虽然是内测，但用户要它作为「最新版」被下载到，所以默认按正式发布处理；
+    // 真要标成预发布时设 LOOPSOAR_RELEASE_PRERELEASE=1。
+    prerelease: process.env.LOOPSOAR_RELEASE_PRERELEASE === "1",
+    make_latest: process.env.LOOPSOAR_RELEASE_PRERELEASE === "1" ? "false" : "true",
   }),
 });
 console.log("release draft 已创建：", release.html_url);
@@ -113,9 +116,30 @@ if (uploadFailed) {
   process.exit(1);
 }
 
-const published = await api(`https://api.github.com/repos/${repo}/releases/${release.id}`, {
-  method: "PATCH",
-  headers: { "content-type": "application/json" },
-  body: JSON.stringify({ draft: false }),
-});
-console.log("release 已发布：", published.html_url);
+const publish = (tagName) =>
+  api(`https://api.github.com/repos/${repo}/releases/${release.id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      draft: false,
+      prerelease: process.env.LOOPSOAR_RELEASE_PRERELEASE === "1",
+      make_latest: process.env.LOOPSOAR_RELEASE_PRERELEASE === "1" ? "false" : "true",
+      ...(tagName ? { tag_name: tagName } : {}),
+    }),
+  });
+
+let published;
+try {
+  published = await publish("");
+} catch (error) {
+  /**
+   * 仓库规则集会拦「重建曾经用过的 tag」：`Cannot create ref due to creations being restricted`。
+   * 删过 tag 再发同一版本号就会撞上。这里自动回落到 `<tag>-final` ——
+   * 与 0.0.2 那次的做法一致（仓库里已有 v0.0.2-final 这个先例）。
+   */
+  const message = String(error instanceof Error ? error.message : error);
+  if (!/pre_receive|creations being restricted|tag_name/i.test(message)) throw error;
+  const fallbackTag = `${tag}-final`;
+  console.warn(`tag ${tag} 被仓库规则集挡住，改用 ${fallbackTag} 发布（与 0.0.2 同一约定）`);
+  published = await publish(fallbackTag);
+}

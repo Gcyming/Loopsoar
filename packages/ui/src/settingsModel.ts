@@ -9,7 +9,14 @@ import {
   unknownHeaderTemplateVariables,
 } from "loopsoar-contracts/headerTemplate";
 import { getLanguage } from "./i18n.js";
-import type { LoopInfo } from "./types.js";
+import type { LoopInfo, Preferences } from "./types.js";
+
+/** 可选搜索引擎（与 Preferences.searchEngine 枚举一致；只保留三家，DuckDuckGo 已下线）。 */
+export const SEARCH_ENGINE_OPTIONS: { id: Preferences["searchEngine"]; name: string; host: string }[] = [
+  { id: "bing", name: "Bing", host: "bing.com" },
+  { id: "google", name: "Google", host: "google.com" },
+  { id: "baidu", name: "百度", host: "baidu.com" },
+];
 
 /** 翻译函数签名（与 i18n.ts 的 useT 返回一致）。 */
 export type TFunc = (key: string, params?: Record<string, string | number>) => string;

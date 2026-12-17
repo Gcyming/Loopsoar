@@ -182,6 +182,20 @@ describe("applyFinalTextToMessages", () => {
     expect(aborted[0]?.interrupted?.reason).toBe("已停止");
   });
 
+  it("仍在跑的投影（status=running）不写 interrupted，仍按 streaming 渲染", () => {
+    // 渲染器重载后 mount 的 kernel.view 收敛：finalText 已有半截、status=running。
+    // 旧实现把 running 当非 done/error → interrupted，界面出现「RUNNING 本轮已中断:」。
+    const running = applyFinalTextToMessages([assistant], "半句", { status: "running" });
+    expect(running[0]).toMatchObject({ text: "半句", status: "streaming" });
+    expect(running[0]?.interrupted).toBeUndefined();
+    // 本地为空（渲染器没拿到 delta）也要追加成 streaming，而不是 done/interrupted
+    const fresh = applyFinalTextToMessages([], "还在写", { status: "running", id: "k-view-3" });
+    expect(fresh[0]).toMatchObject({ id: "k-view-3", text: "还在写", status: "streaming" });
+    expect(fresh[0]?.interrupted).toBeUndefined();
+    // idle 同样不是中断
+    expect(applyFinalTextToMessages([], "x", { status: "idle" })[0]?.interrupted).toBeUndefined();
+  });
+
   it("空正文不动消息", () => {
     const messages = [assistant];
     expect(applyFinalTextToMessages(messages, "")).toBe(messages);

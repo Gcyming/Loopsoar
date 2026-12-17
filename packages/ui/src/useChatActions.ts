@@ -32,6 +32,11 @@ export interface UseChatActionsOptions {
   metaFor: (sessionId: string) => SessionStreamMeta;
   updateSessionMessages: (sessionId: string, updater: (prev: ChatMessage[]) => ChatMessage[]) => void;
   provider: ProviderStatus | null;
+  /**
+   * 当前执行者的身份（外部 CLI 时是它自己的名字与模型）。
+   * 助手占位气泡用它写模型快照 —— 否则切到 OpenCode 后气泡仍写着供应商的那个模型。
+   */
+  executor?: () => { provider: string; model: string } | null;
   setBusy: (value: boolean) => void;
   setNotice: (value: string) => void;
   mode: "build" | "plan";
@@ -59,11 +64,12 @@ export interface UseChatActionsOptions {
 export interface ChatActions {
   sendText: (raw: string, targetSessionId?: string) => void;
   startVibe: (raw: string) => void;
-  send: () => void;
+  send: (override?: string) => void;
   rollbackTo: (targetId: string) => void;
   regenerate: (assistantId: string) => void;
   stop: () => void;
-  editPendingSteer: (id: string) => void;
+  /** 修改待发指令：sink 可选（Vibecoding 会话的草稿由 StartPage 持有，通过 sink 回填）。 */
+  editPendingSteer: (id: string, sink?: (text: string) => void) => void;
   insertPendingSteer: (id: string) => void;
   removePendingSteer: (id: string) => void;
 }
@@ -75,6 +81,7 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
     metaFor,
     updateSessionMessages,
     provider,
+    executor,
     setBusy,
     setNotice,
     mode,
@@ -135,8 +142,8 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
           text: "",
           status: "streaming",
           createdAt: Date.now(),
-          provider: provider?.provider ?? undefined,
-          model: provider?.model ?? undefined,
+          provider: executor?.()?.provider ?? provider?.provider ?? undefined,
+          model: executor?.()?.model ?? provider?.model ?? undefined,
         },
       ]);
       setBusy(true);
@@ -174,7 +181,7 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
           );
         });
     },
-    [api, metaFor, mode, provider, reasoningEffort, setBusy, setInput, setNotice, updateSessionMessages],
+    [api, executor, metaFor, mode, provider, reasoningEffort, setBusy, setInput, setNotice, updateSessionMessages],
   );
 
   /** 首次发送：没有会话时创建（工作区=当前选择；没有选择则未归属），并切换到该会话。 */
@@ -384,14 +391,15 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
 
   /** 修改：撤销主进程缓冲 → 移出队列 → 文本放回输入框。 */
   const editPendingSteer = useCallback(
-    (id: string): void => {
+    (id: string, sink?: (text: string) => void): void => {
       const sid = sessionIdRef.current;
       if (!sid) return;
       const item = readPending(sid).find((entry) => entry.id === id);
       if (!item) return;
       void api?.chat.steerCancel({ steerId: id, sessionId: sid }).catch(() => {});
       writePending(sid, removePending(readPending(sid), id));
-      setInput((prev) => (prev ? `${prev}\n${item.text}` : item.text));
+      if (sink) sink(item.text);
+      else setInput((prev) => (prev ? `${prev}\n${item.text}` : item.text));
       setNotice("已取回待发内容，可修改后重新发送");
     },
     [api, readPending, writePending],

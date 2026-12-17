@@ -44,7 +44,7 @@ export default function ContextRing({ used, cap, loading }: ContextRingProps): R
           style={{ transition: "stroke-dasharray 240ms ease, stroke 240ms ease" }}
         />
       </svg>
-      <span style={{ fontSize: 9.5, color: BRAND.linenFaint, fontVariantNumeric: "tabular-nums" }}>{pct}%</span>
+      <span style={{ fontSize: 10, color: BRAND.linenFaint, fontVariantNumeric: "tabular-nums" }}>{pct}%</span>
     </span>
   );
 }

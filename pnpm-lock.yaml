@@ -60,6 +60,28 @@ importers:
         specifier: ^3.23
         version: 3.23.0
 
+  packages/agent-cli:
+    dependencies:
+      loopsoar-contracts:
+        specifier: workspace:*
+        version: link:../contracts
+      loopsoar-core:
+        specifier: workspace:*
+        version: link:../core
+      loopsoar-services:
+        specifier: workspace:*
+        version: link:../services
+    devDependencies:
+      '@types/node':
+        specifier: ^24
+        version: 24.19.2
+      tsx:
+        specifier: ^4
+        version: 4.23.15
+      typescript:
+        specifier: ^5.6
+        version: 5.6.2
+
   packages/contracts:
     dependencies:
       zod:
@@ -78,6 +100,19 @@ importers:
       zod:
         specifier: ^3.23
         version: 3.23.0
+
+  packages/gateway:
+    dependencies:
+      loopsoar-core:
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.2
+      typescript:
+        specifier: ^5.6.0
+        version: 5.6.2
 
   packages/mobile-host:
     dependencies:
@@ -196,6 +231,9 @@ importers:
       loopsoar-core:
         specifier: workspace:*
         version: link:../core
+      loopsoar-gateway:
+        specifier: workspace:*
+        version: link:../gateway
       loopsoar-services:
         specifier: workspace:*
         version: link:../services

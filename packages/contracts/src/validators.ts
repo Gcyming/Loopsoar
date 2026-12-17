@@ -327,6 +327,106 @@ export const ExtensionViewMessageSchema = z
       return false;
     }
   }, "视图消息超过 64KB 或不是可序列化 JSON");
+/* ───────────────────────── 智能体（Agent Profile）定制 ───────────────────────── */
+
+/**
+ * Agent id：小写字母数字与连字符（与 core/agent.ts 的 AGENT_ID_RE 同源）。
+ * 独立成常量再复用，避免两边规则漂移后「存得进、跑不起」。
+ */
+export const AGENT_ID_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+export const AgentIdSchema = z
+  .string()
+  .min(1)
+  .max(48)
+  .regex(AGENT_ID_RE, "Agent id 仅允许小写字母数字与连字符，且不能以连字符开头/结尾");
+
+/**
+ * 智能体档案（可保存、可复用、可被外部 CLI 共享）。
+ *
+ * 与 core/agent.ts 的 AgentDefinition 是同一份语义，多了两件「定制」必需的东西：
+ *   · systemPromptAppend —— 角色提示词之外的补充指令（拼在规则文件之后）；
+ *   · temperature —— 单 Agent 的采样温度覆盖。
+ */
+export const AgentProfileSchema = z.object({
+  id: AgentIdSchema,
+  name: z.string().min(1).max(48),
+  role: z.string().min(1).max(200),
+  description: z.string().max(500).optional(),
+  /** 绑定的 Agent-Loop id；缺省 = 内核 builtin loop。 */
+  loopId: z.string().min(1).max(64).optional(),
+  /** 工具白名单：undefined=全部，[]=全禁，非空=仅名单内（fail-closed 语义）。 */
+  toolAllowlist: z.array(z.string().min(1).max(64)).max(200).optional(),
+  /** 单轮最大轮数覆盖（不填则用预算硬上限）。 */
+  maxRounds: z.number().int().min(1).max(500).optional(),
+  /** 追加进系统提示（稳定段）的定制指令：角色风格、输出格式、领域约束。 */
+  systemPromptAppend: z.string().max(8000).optional(),
+  /**
+   * 连接方式：缺省 = 用 Loopsoar 自己的模型服务；
+   * 选了外部 CLI = 这一轮的对话交给那个子进程（用户已装好的 Claude Code / Codex / OpenCode / Hermes）。
+   */
+  cliKind: z.enum(["claude", "codex", "opencode", "hermes", "gemini", "custom"]).optional(),
+  /** 外部 CLI 的可执行路径（缺省按预设名在 PATH 里找）。 */
+  cliBin: z.string().max(1024).optional(),
+  /** 外部 CLI 侧使用的模型名（各家取值不同，原样透传）。 */
+  cliModel: z.string().max(200).optional(),
+  /** 自定义命令的参数模板：用 {prompt} 占位（每个元素是一个 argv）。 */
+  cliArgs: z.array(z.string().max(1024)).max(40).optional(),
+  /** 外部 CLI 连接时使用的默认工作区（缺省 = 全局工作区根）。 */
+  workspaceRoot: z.string().max(2048).optional(),
+  /** 外部 CLI：是否允许该 Agent 被 CLI 直接调用（默认允许）。 */
+  cliExposed: z.boolean().optional(),
+});
+
+/** 保存/更新一个 Agent 档案（upsert）。 */
+export const AgentUpsertSchema = z.object({
+  profile: AgentProfileSchema,
+  /** true = 同时设为默认 Agent。 */
+  setDefault: z.boolean().optional(),
+});
+
+export const AgentIdRequestSchema = z.object({ id: AgentIdSchema });
+
+/**
+ * 命令式接入：用户粘一条命令（`hermes acp` / `C:\path\to\aider --model x`），
+ * 由壳层解析成可执行文件 + 参数并建档案。探测覆盖不到的 CLI 全靠它。
+ */
+/** 读某个外部 CLI 在某个模型下支持的推理档位（模型属性，不是全局固定）。 */
+export const AgentCliEffortsSchema = z.object({
+  kind: z.enum(["claude", "codex", "opencode", "hermes", "gemini", "custom"]),
+  bin: z.string().max(1024).optional(),
+  /** 具体模型；缺省用该 CLI 的当前默认模型。 */
+  model: z.string().max(200).optional(),
+});
+
+/**
+ * 预热：把已接入的外部 CLI 提前拉起（进程 + 握手 + 探测会话常驻）。
+ * 用户要的是「添加过的 CLI 算启动加载项」，进入应用时就把它们唤醒，第一条消息不再等冷启动。
+ */
+export const AgentPrewarmSchema = z.object({
+  /** 不传 = 预热全部已接入的外部 CLI。 */
+  kinds: z.array(z.enum(["claude", "codex", "opencode", "hermes", "gemini", "custom"])).max(12).optional(),
+});
+
+export const AgentConnectSchema = z.object({
+  /** 原始命令行（只做 argv 切分，绝不交给 shell 执行）。 */
+  command: z.string().min(1).max(2048),
+  /** 建档后是否设为当前执行者（默认 true：用户接它就是为了用）。 */
+  setDefault: z.boolean().optional(),
+});
+
+/**
+ * 外部 CLI 连接配置：给「外部程序复用同一套智能体」用。
+ * 只读接口，密钥永不回传。
+ */
+export const AgentCliConfigSchema = z.object({ id: AgentIdSchema.optional() });
+
+/** 列某个外部 CLI「自己能用哪些模型」（菜单里把它作为可展开的目录）。 */
+export const AgentCliModelsSchema = z.object({
+  kind: z.enum(["claude", "codex", "opencode", "hermes", "gemini", "custom"]),
+  /** 可执行路径（缺省按预设名在 PATH 里找）。 */
+  bin: z.string().max(1024).optional(),
+});
+
 export const SkillIdSchema = z.object({ id: z.string().min(1).max(120) });
 export const SkillToggleSchema = z.object({ id: z.string().min(1).max(120), enabled: z.boolean() });
 export const McpServerIdSchema = z.object({ id: z.string().min(1).max(120) });
@@ -358,8 +458,12 @@ export const McpServerSchema = z.object({
 });
 /* ───────────────────────── 终端（持久会话，P0 安全门 #2 配套） ───────────────────────── */
 
-/** 终端配置档：不同解释器/工具链环境（cmd / PowerShell / Git Bash / Python / Node / C++）。 */
-export const TerminalProfileKeySchema = z.enum(["cmd", "powershell", "gitbash", "python", "node", "cpp"]);
+/**
+ * 终端配置档：不同解释器/工具链环境。
+ *
+ * `lsh` 是 Loopsoar 自带的轻量 bash 子集（不需要 Git Bash / WSL，零额外磁盘）。
+ */
+export const TerminalProfileKeySchema = z.enum(["lsh", "cmd", "powershell", "gitbash", "python", "node", "cpp"]);
 
 /** 终端实例 ID（主进程签发，UI 只回传；格式固定便于校验与日志排查）。 */
 export const TerminalIdSchema = z.string().min(4).max(64).regex(/^term-[A-Za-z0-9_-]+$/);
@@ -625,6 +729,28 @@ export const PreferencesSchema = z.object({
   imageInputEnabled: z.boolean().optional(),
   /** 上下文压缩触发阈值（占模型窗口比例，0.4~0.9；默认 0.75）。 */
   contextCompressRatio: z.number().min(0.4).max(0.9).optional(),
+  /**
+   * 远程网关是否随应用启动（默认关）。
+   * 它会把本机 Agent 的能力放到网络面上——哪怕只在回环口，也必须是用户显式打开的动作，
+   * 不能因为「装好了」就默认对外。真正的访问控制仍由三档模式把关（core/device）。
+   */
+  gatewayEnabled: z.boolean().optional(),
+  /** 远程网关监听端口（默认 8471）。只监听 127.0.0.1；对公网暴露必须走隧道。 */
+  gatewayPort: z.number().int().min(1024).max(65535).optional(),
+  /**
+   * 是否允许远程执行命令（默认关）。
+   *
+   * 与 gatewayEnabled 分开是刻意的：**能看见**和**能动手**是两个不同量级的授权。
+   * 打开它之前应当已经在门外套了 Cloudflare Access —— 否则公网上任何一个拿到令牌的人
+   * 都能在这台机器上跑任意命令（虽然还要过硬规则与审计）。
+   */
+  gatewayExecEnabled: z.boolean().optional(),
+  /**
+   * 开机自启（默认关）。
+   * 远程网关的可用性跟着应用进程走，所以"想让网关一直在线"的人必须打开它；
+   * 但自动开机自启是侵入性动作，不能替用户决定。
+   */
+  launchAtLogin: z.boolean().optional(),
   /** 动效强度：full=全部；reduced=弱化；off=关闭（无障碍）。 */
   animations: z.enum(["full", "reduced", "off"]),
   /** 启动时恢复上次会话（useChatStreamEvents 已接线）。 */
@@ -677,6 +803,8 @@ export const PreferencesSchema = z.object({
   reasoningEffort: z.string().max(64).optional(),
   /** 当前 Agent-Loop id（缺省 = 内置 loop）；自定义 loop 接线后持久化选择。 */
   loopId: z.string().max(64).optional(),
+  /** 默认智能体 id（缺省 = 内置 loopsoar）；档案在 <dataDir>/agents/<id>.json。 */
+  agentId: z.string().max(48).optional(),
   /** 扩展市场 registry（空 = 关闭在线市场；只接受 http(s)）。 */
   extensionsRegistryUrl: z.string().max(2_000).optional(),
   /** 市场目录签名公钥（base64 SPKI）；配置后强制要求下载的 index.json 带受信 Ed25519 签名。 */
@@ -695,6 +823,19 @@ export const PreferencesSchema = z.object({
 /** 通用偏好的推断类型（契约单源）：core 的默认值/合并与 UI 的 types.d.ts 都消费这一份。 */
 export type PreferencesData = z.infer<typeof PreferencesSchema>;
 
+/** 权限模式：完整模式（模式决定一批类别默认值），细粒度类别仅用于自定义档。 */
+export const PERMISSION_MODES = ["full", "auto", "manual", "custom"] as const;
+export const PermissionModeSchema = z.enum(PERMISSION_MODES);
+export type PermissionMode = z.infer<typeof PermissionModeSchema>;
+
+/** 权限模式元信息（UI/设置页共用；顺序即展示顺序）。 */
+export const PERMISSION_MODE_META: readonly { mode: PermissionMode; label: string; description: string }[] = [
+  { mode: "full", label: "完全放行", description: "所有权限全部放行，不需要确认" },
+  { mode: "auto", label: "自动放行", description: "工作区内直接放行；工作区外或有危险性的操作时请求权限" },
+  { mode: "manual", label: "手动放行", description: "读取直接放行；写入文件、执行命令、访问网络前逐次确认" },
+  { mode: "custom", label: "自定义", description: "按类别逐项配置，仅可在设置中调整细项" },
+] as const;
+
 /** 权限策略（设置 · 权限）：工具类别的默认决策。 */
 export const PermissionsSchema = z.object({
   read: z.enum(["allow", "confirm", "deny"]),
@@ -711,10 +852,51 @@ export const PermissionsSchema = z.object({
   workspaceRoots: z.array(z.string().max(1024)).max(20),
   /** 危险命令/敏感路径始终二次确认（不随 allow 放行）。 */
   confirmDangerousAlways: z.boolean(),
+  /** 权限模式（full / auto / manual / custom）；缺省时由 mergePermissions 按类别推断。 */
+  mode: PermissionModeSchema.optional(),
 });
 
 /** 权限策略的推断类型：UI/壳层/服务统一消费，禁止再手写一份。 */
 export type Permissions = z.infer<typeof PermissionsSchema>;
+
+/** 从类别值反推所属模式（旧配置无 mode 字段时的迁移路径）。 */
+export function inferPermissionMode(
+  permissions: Pick<Permissions, "read" | "write" | "terminal" | "network" | "browser" | "confirmDangerousAlways">,
+): PermissionMode {
+  const allAllow =
+    permissions.read === "allow" &&
+    permissions.write === "allow" &&
+    permissions.terminal === "allow" &&
+    permissions.network === "allow" &&
+    permissions.browser === "allow";
+  if (allAllow) return permissions.confirmDangerousAlways ? "auto" : "full";
+  if (
+    permissions.read === "allow" &&
+    permissions.write === "confirm" &&
+    permissions.terminal === "confirm" &&
+    permissions.network === "confirm" &&
+    permissions.browser === "allow" &&
+    permissions.confirmDangerousAlways
+  ) {
+    return "manual";
+  }
+  return "custom";
+}
+
+/** 切换到某个模式：同时写入该模式的类别预设；custom 保留现有类别值供设置页细调。 */
+export function applyPermissionMode(permissions: Permissions, mode: PermissionMode): Permissions {
+  const base: Permissions = { ...permissions, mode };
+  switch (mode) {
+    case "full":
+      return { ...base, read: "allow", write: "allow", terminal: "allow", network: "allow", browser: "allow", confirmDangerousAlways: false };
+    case "auto":
+      return { ...base, read: "allow", write: "allow", terminal: "allow", network: "allow", browser: "allow", confirmDangerousAlways: true };
+    case "manual":
+      return { ...base, read: "allow", write: "confirm", terminal: "confirm", network: "confirm", browser: "allow", confirmDangerousAlways: true };
+    case "custom":
+      return base;
+  }
+}
 
 /** 规则文件（设置 · 规则）：AGENTS.md 约定（项目根逐级向上 + 全局规则）。 */
 /** 规则条目（逐条增删，替代原先的「两个大文本框」）。 */
@@ -767,6 +949,28 @@ export const MemoryMergeSchema = z
   .optional();
 
 export const MemoryGraphSchema = z.object({ at: z.number().int().nonnegative().optional() }).optional();
+
+/* ───────────────────────── 远程设备访问（device） ───────────────────────── */
+
+/**
+ * 三档访问模式。与 core/device/mode.ts 的 ACCESS_MODES 同一集合：
+ * 契约层不 import core（依赖方向是 core ← contracts 之上），所以这里显式列一遍，
+ * 由 tests/contracts 的一致性用例保证两处不漂移。
+ */
+export const DeviceModeSchema = z.enum(["view", "chat", "full"]);
+
+/** 切档请求（远程侧与本机最强设档共用）。 */
+export const DeviceRequestModeSchema = z.object({ mode: DeviceModeSchema });
+
+/**
+ * 本机批准：6 位数字批准码。
+ * 正则而不是 min/max：批准码的形状是安全属性的一部分（拒绝任意字符串，
+ * 避免把「批准」实现成「随便传点什么就过」）。
+ */
+export const DeviceApproveSchema = z.object({ code: z.string().regex(/^\d{6}$/, "批准码为 6 位数字") });
+
+/** 吊销设备。 */
+export const DeviceRevokeSchema = z.object({ id: z.string().min(1).max(64) });
 
 /**
  * ChannelBinding defines the structure of a communication channel.

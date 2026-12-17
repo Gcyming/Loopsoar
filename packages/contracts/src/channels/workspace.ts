@@ -22,12 +22,6 @@ export const workspaceChannels: Record<string, ChannelBinding> = {
     request: SaveImageSchema,
     sensitive: true,
   },
-  "agents:list": {
-    domain: "agents",
-    method: "list",
-    request: null,
-    sensitive: true,
-  },
   "workspace:list": {
     domain: "workspace",
     method: "list",

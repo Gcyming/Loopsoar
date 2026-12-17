@@ -7,6 +7,7 @@
  * （避免重复内容）；Retry-After 截断到 60s。
  */
 import type { LlmChunk, LlmClient, LlmMessage, LlmRequest } from "./index.js";
+import { createOpaqueReasoningGuard, isOpaqueReasoning } from "./opaqueReasoning.js";
 import {
   classifyFatalUpstreamError,
   humanizeWait,
@@ -328,7 +329,9 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
         // 只认前者会让这些模型的思考在界面上完全消失（正文正常、思考永远为空）。
         const reasoningText =
           reasoningTextOf(msg.reasoning_content) ?? reasoningTextOf(msg.reasoning) ?? reasoningDetailsText(msg.reasoning_details);
-        if (reasoningText) yield { kind: "reasoning", text: reasoningText };
+        // 加密/不透明推理（`rt1.0.<base64url>`）不是给人看的：上游要求原样回灌，
+        // 旧实现直接渲染 → 思考区满屏乱码。非流式只有一整段，整段判定即可。
+        if (reasoningText && !isOpaqueReasoning(reasoningText)) yield { kind: "reasoning", text: reasoningText };
         if (msg.content) yield { kind: "text", text: msg.content };
         for (const tc of msg.tool_calls ?? []) {
           yield {
@@ -368,6 +371,14 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
        */
       let sawText = false;
       let sawToolCall = false;
+      /**
+       * 加密/不透明推理的粘性判定器（见 opaqueReasoning.ts）。
+       *
+       * 为什么要粘性：SubQ 的加密推理按帧切碎（实测最短 270 字符），单帧既判不准，
+       * 又会把同一条加密流的前后帧漏到界面上。首帧命中 → 整条流静默丢弃；
+       * 正文到来或本轮结束时 reset，避免下一轮正常思考被误杀。
+       */
+      const reasoningGuard = createOpaqueReasoningGuard();
 
       const flushToolCalls = function* (): Generator<LlmChunk> {
         for (const cur of toolCalls.values()) {
@@ -436,7 +447,7 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
         const delta = choice?.delta ?? {};
         const deltaReasoning =
           reasoningTextOf(delta.reasoning_content) ?? reasoningTextOf(delta.reasoning) ?? reasoningDetailsText(delta.reasoning_details);
-        if (deltaReasoning) {
+        if (deltaReasoning && !reasoningGuard.shouldDrop(deltaReasoning)) {
           sawText = true;
           yield { kind: "reasoning", text: deltaReasoning };
         }
@@ -618,12 +629,26 @@ function reasoningDetailsText(value: unknown): string | undefined {
   const parts: string[] = [];
   for (const item of value) {
     if (!item || typeof item !== "object") continue;
-    const record = item as { type?: unknown; text?: unknown };
+    const record = item as { type?: unknown; text?: unknown; data?: unknown };
     const type = typeof record.type === "string" ? record.type : "";
-    if (type.includes("encrypted") || type.includes("signature")) continue;
+    // 非文本类型一律跳过：旧实现只认 encrypted/signature 两个名字，
+    // 新形态（reasoning.opaque / reasoning.data / redacted…）会漏网并当成思考渲染。
+    if (isNonTextReasoningType(type)) continue;
+    // 只有 data 没有 text：这是不透明的载荷（加密块、签名块），不是可读文本。
+    if (record.text === undefined && record.data !== undefined) continue;
     const text = reasoningTextOf(record.text);
     if (text) parts.push(text);
   }
   return parts.length > 0 ? parts.join("") : undefined;
 }
 
+/** reasoning_details 条目里"不是给人看的文本"的类型名。 */
+function isNonTextReasoningType(type: string): boolean {
+  if (!type) return false; // 无 type 的条目交给"只有 data 没有 text"的判据处理
+  const t = type.toLowerCase();
+  // 按词边界匹配：`metadata` 里也含 "data"，但它可能是正常条目，不能整条跳过。
+  return NON_TEXT_TYPE_RE.test(t);
+}
+
+/** `reasoning.encrypted` / `reasoning.opaque` / `signature` / `redacted` / `*.data` 等。 */
+const NON_TEXT_TYPE_RE = /(^|[._-])(encrypted|signature|opaque|redacted|data|blob|token_ids)($|[._-])/;

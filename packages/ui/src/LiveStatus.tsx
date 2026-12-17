@@ -67,6 +67,6 @@ const styles: Record<string, React.CSSProperties> = {
   wrap: { display: "flex", flexDirection: "column", gap: 2, padding: "4px 0 8px 44px" },
   mainRow: { display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", minWidth: 0 },
   text: { fontSize: 13, fontWeight: 600, color: BRAND.linen },
-  detail: { fontSize: 11.5, color: BRAND.linenFaint },
-  cheer: { fontSize: 12.5, color: BRAND.linenMuted, fontWeight: 500 },
+  detail: { fontSize: 12, color: BRAND.linenFaint },
+  cheer: { fontSize: 13, color: BRAND.linenMuted, fontWeight: 500 },
 };

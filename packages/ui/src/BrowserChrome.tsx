@@ -546,7 +546,7 @@ const styles: Record<string, React.CSSProperties> = {
     border: "none",
     background: "transparent",
     color: BRAND.linen,
-    fontSize: 12.5,
+    fontSize: 13,
     cursor: "pointer",
     textAlign: "left",
   },

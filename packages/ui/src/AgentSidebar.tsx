@@ -31,10 +31,10 @@ import { Icon } from "./Icon.js";
 import { usePopover } from "./popover.js";
 import SessionListPanel from "./SessionListPanel.js";
 import ErrorBoundary from "./ErrorBoundary.js";
-import { setStartMode } from "./startMode.js";
 import { getLanguage, useT } from "./i18n.js";
 import type { ChatMessage } from "./chatStreamState.js";
 import type { SessionMeta, SidebarMode, SidebarModeAction, WorkspaceRecord } from "./types.js";
+import { RUN_PHASE_LABEL, type SessionRunMap } from "./sessionRunState.js";
 import type { TimelineStep } from "./timeline.js";
 
 export interface AgentSidebarProps {
@@ -76,12 +76,16 @@ export interface AgentSidebarProps {
   onNotice: (text: string) => void;
   /** 新标签页/整页会话处于 Vibecoding：会话按钮平滑变成「会话列表」按钮。 */
   vibeMode?: boolean;
+  /** 切换当前标签的 搜索/Vibecoding 模式（按标签页隔离，App 持有真正的状态）。 */
+  onTabModeChange?: (mode: "search" | "vibe") => void;
   /** 收起态竖条：悬停足够久或点条目后，展开侧栏并打开会话列表。 */
   onExpandFromRail?: () => void;
   /**
    * 宽度是否处于「拖拽/铺满」等实时跟随状态（true 时内容宽度立即跟手）。
    * false（模式/模式切换的 320ms 过渡）时内容宽度冻结到过渡结束，避免文字在过渡中被挤到换行。
    */
+  /** 每个会话的运行态（呼吸灯）：会话列表与收起态竖条共用同一份。 */
+  sessionRunState?: SessionRunMap;
   /** Agent 独立小窗口内嵌：隐藏「小窗化」这类只属于主窗口的入口。 */
   embeddedInAgentWindow?: boolean;
   /** 消息列表 / 终端抽屉 / 输入区（保留在 App 装配）。 */
@@ -143,7 +147,9 @@ export default function AgentSidebar({
   onAddWorkspace,
   onNotice,
   vibeMode = false,
+  onTabModeChange,
   onExpandFromRail,
+  sessionRunState,
   embeddedInAgentWindow = false,
   children,
 }: AgentSidebarProps): React.JSX.Element {
@@ -292,7 +298,7 @@ export default function AgentSidebar({
               style={{ ...styles.modeOption, ...(!vibeMode ? styles.modeOptionActive : null) }}
               aria-pressed={!vibeMode}
               title={tr("browser.ntp.modeSearch")}
-              onClick={() => setStartMode("search")}
+              onClick={() => onTabModeChange?.("search")}
             >
               <Icon name="search" size={12} />
             </button>
@@ -302,7 +308,7 @@ export default function AgentSidebar({
               style={{ ...styles.modeOption, ...(vibeMode ? styles.modeOptionActive : null) }}
               aria-pressed={vibeMode}
               title={tr("browser.ntp.modeVibe")}
-              onClick={() => setStartMode("vibe")}
+              onClick={() => onTabModeChange?.("vibe")}
             >
               <Icon name="sparkle" size={12} />
             </button>
@@ -348,6 +354,19 @@ export default function AgentSidebar({
                 data-testid="rail-session"
               >
                 <span style={styles.railAvatar}>{(session.title.trim().charAt(0) || "·").toUpperCase()}</span>
+                {(() => {
+                  const run = sessionRunState?.[session.id];
+                  if (!run) return null;
+                  return (
+                    <span
+                      className="session-run-dot rail-run-dot"
+                      data-phase={run.phase}
+                      title={RUN_PHASE_LABEL[run.phase]}
+                      aria-label={RUN_PHASE_LABEL[run.phase]}
+                      data-testid="rail-run-dot"
+                    />
+                  );
+                })()}
               </button>
             ))}
           </div>
@@ -372,6 +391,8 @@ export default function AgentSidebar({
         style={{
           ...styles.inner,
           width: contentWidth,
+          // 模式切换期间内容本来就 opacity:0：连布局/绘制一起跳过，宽度过渡只剩外框在动。
+          contentVisibility: isCollapsed || contentMasked ? "hidden" : "visible",
           transition: contentMasked
             ? `width ${MOTION.sidebarDuration} ${MOTION.ease}, opacity 0ms`
             : `width ${MOTION.sidebarDuration} ${MOTION.ease}, opacity 160ms ease`,
@@ -507,73 +528,94 @@ export default function AgentSidebar({
                     onOpenWorkspaceFolder={onOpenWorkspaceFolder}
                     onAddWorkspace={onAddWorkspace}
                     onNotice={onNotice}
+                    sessionRunState={sessionRunState}
                     inline
                   />
                 </div>
               ) : null}
             </div>
-          ) : vibeMode ? (
-            /* 会话已移到左侧主页；Vibecoding 下右侧栏就是「会话列表」本身（不再重复显示对话） */
-            <div style={styles.vibeListWrap}>
-              <SessionListPanel
-                sessions={sessions}
-                workspaces={workspaces}
-                currentSession={currentSession}
-                onSwitchSession={onSwitchSession}
-                onDeleteSession={onDeleteSession}
-                onNewSession={onNewSession}
-                onNewSessionInWorkspace={onNewSessionInWorkspace}
-                onRenameWorkspace={onRenameWorkspace}
-                onRemoveWorkspace={onRemoveWorkspace}
-                onOpenWorkspaceFolder={onOpenWorkspaceFolder}
-                onAddWorkspace={onAddWorkspace}
-                onNotice={onNotice}
-                inline
-              />
-            </div>
           ) : (
             <>
-              <ErrorBoundary
-                resetKey={currentSession}
-                fallback={(error, reset) => <PanelError error={error} onRetry={reset} />}
+              {/*
+                对话子树**始终挂载**：Vibecoding 只是把它藏起来（display:none）。
+
+                旧实现在 vibeMode 下直接把 children 卸载、换成会话列表；切回搜索模式时
+                整条历史要重新挂载并重新解析 Markdown —— 长对话就是「一点就卡」。
+                常驻挂载的代价是保留一份 DOM，换来切换零成本（与收起态「不卸载」同一套取舍）。
+              */}
+              <div
+                style={{
+                  display: vibeMode ? "none" : "flex",
+                  flexDirection: "column",
+                  flex: 1,
+                  minHeight: 0,
+                  minWidth: 0,
+                }}
               >
-                {children}
-              </ErrorBoundary>
-              {sessionOpen ? (
-                <div
-                  className="agent-mini-session-overlay"
-                  style={styles.sidebarSessionOverlay}
-                  data-popover
-                  data-testid="agent-sidebar-session-list"
+                <ErrorBoundary
+                  resetKey={currentSession}
+                  fallback={(error, reset) => <PanelError error={error} onRetry={reset} />}
                 >
+                  {children}
+                </ErrorBoundary>
+                {sessionOpen ? (
+                  <div
+                    className="agent-mini-session-overlay"
+                    style={styles.sidebarSessionOverlay}
+                    data-popover
+                    data-testid="agent-sidebar-session-list"
+                  >
+                    <SessionListPanel
+                      sessions={sessions}
+                      workspaces={workspaces}
+                      currentSession={currentSession}
+                      onSwitchSession={(sessionId) => {
+                        onSwitchSession(sessionId);
+                        onCloseSession();
+                      }}
+                      onDeleteSession={onDeleteSession}
+                      onRenameSession={onRenameSession}
+                      onForkSession={onForkSession}
+                      onNewSession={() => {
+                        onNewSession();
+                        onCloseSession();
+                      }}
+                      onNewSessionInWorkspace={
+                        onNewSessionInWorkspace
+                          ? (workspaceId) => {
+                              onNewSessionInWorkspace(workspaceId);
+                              onCloseSession();
+                            }
+                          : undefined
+                      }
+                      onRenameWorkspace={onRenameWorkspace}
+                      onRemoveWorkspace={onRemoveWorkspace}
+                      onOpenWorkspaceFolder={onOpenWorkspaceFolder}
+                      onAddWorkspace={onAddWorkspace}
+                      onNotice={onNotice}
+                      sessionRunState={sessionRunState}
+                      inline
+                    />
+                  </div>
+                ) : null}
+              </div>
+              {/* 会话已移到左侧主页；Vibecoding 下右侧栏就是「会话列表」本身。 */}
+              {vibeMode ? (
+                <div style={styles.vibeListWrap}>
                   <SessionListPanel
                     sessions={sessions}
                     workspaces={workspaces}
                     currentSession={currentSession}
-                    onSwitchSession={(sessionId) => {
-                      onSwitchSession(sessionId);
-                      onCloseSession();
-                    }}
+                    onSwitchSession={onSwitchSession}
                     onDeleteSession={onDeleteSession}
-                    onRenameSession={onRenameSession}
-                    onForkSession={onForkSession}
-                    onNewSession={() => {
-                      onNewSession();
-                      onCloseSession();
-                    }}
-                    onNewSessionInWorkspace={
-                      onNewSessionInWorkspace
-                        ? (workspaceId) => {
-                            onNewSessionInWorkspace(workspaceId);
-                            onCloseSession();
-                          }
-                        : undefined
-                    }
+                    onNewSession={onNewSession}
+                    onNewSessionInWorkspace={onNewSessionInWorkspace}
                     onRenameWorkspace={onRenameWorkspace}
                     onRemoveWorkspace={onRemoveWorkspace}
                     onOpenWorkspaceFolder={onOpenWorkspaceFolder}
                     onAddWorkspace={onAddWorkspace}
                     onNotice={onNotice}
+                    sessionRunState={sessionRunState}
                     inline
                   />
                 </div>
@@ -819,7 +861,7 @@ const styles: Record<string, React.CSSProperties> = {
     gap: 6,
     padding: "0 12px 4px",
   },
-  workspaceChip: { flex: 1, minWidth: 0, justifyContent: "flex-start", fontSize: 11.5 },
+  workspaceChip: { flex: 1, minWidth: 0, justifyContent: "flex-start", fontSize: 12 },
   workspaceChipName: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   chip: {
     display: "inline-flex",
@@ -884,7 +926,7 @@ const styles: Record<string, React.CSSProperties> = {
     padding: 0,
   },
   railItemActive: { color: BRAND.ochreHover },
-  railAvatar: { fontSize: 11.5, fontWeight: 700, lineHeight: 1 },
+  railAvatar: { fontSize: 12, fontWeight: 700, lineHeight: 1 },
   railAdd: {
     width: 30,
     height: 30,
@@ -904,7 +946,7 @@ const styles: Record<string, React.CSSProperties> = {
     border: "none",
     background: "transparent",
     color: BRAND.linenMuted,
-    fontSize: 11.5,
+    fontSize: 12,
     cursor: "pointer",
     textAlign: "left",
     minWidth: 0,

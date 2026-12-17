@@ -131,7 +131,7 @@ const styles: Record<string, React.CSSProperties> = {
     gap: 4,
     padding: "0 8px",
     flexShrink: 0,
-    fontSize: 10.5,
+    fontSize: 11,
   },
   /** 状态栏「终端」按钮：打开时用品牌赭石强调。 */
   terminalToggle: {
@@ -139,7 +139,7 @@ const styles: Record<string, React.CSSProperties> = {
     gap: 4,
     padding: "0 8px",
     flexShrink: 0,
-    fontSize: 10.5,
+    fontSize: 11,
   },
   terminalToggleOpen: {
     background: BRAND.ochreSoft,

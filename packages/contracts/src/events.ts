@@ -26,6 +26,8 @@ export const EVENTS = [
   /** 扩展 worker → 自身富 UI 视图的消息（按 extensionId/viewId 路由；UI 只转发给对应 iframe）。 */
   "extensions:viewMessage",
   "skills:updated",
+  /** 智能体档案增删改后推送（设置页与外部 CLI 视图刷新；payload 为空即可）。 */
+  "agents:updated",
   "mcp:updated",
   "terminal:data",
   "terminal:exit",

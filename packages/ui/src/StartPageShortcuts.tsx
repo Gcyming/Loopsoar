@@ -258,7 +258,7 @@ const S: Record<string, React.CSSProperties> = {
     color: BRAND.linen,
   },
   dialogHead: { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 4 },
-  dialogTitle: { fontSize: 13.5, fontWeight: 700 },
+  dialogTitle: { fontSize: 14, fontWeight: 700 },
   dialogClose: { display: "flex", alignItems: "center", justifyContent: "center", width: 24, height: 24, padding: 0, border: "none", borderRadius: 6, background: "transparent", color: BRAND.linenMuted, cursor: "pointer" },
   fieldLabel: { fontSize: 11, color: BRAND.linenMuted, marginTop: 4 },
   input: {
@@ -271,7 +271,7 @@ const S: Record<string, React.CSSProperties> = {
     font: "inherit",
     outline: "none",
   },
-  error: { fontSize: 11.5, color: BRAND.danger },
+  error: { fontSize: 12, color: BRAND.danger },
   dialogActions: { display: "flex", gap: 8, marginTop: 10 },
   primary: {
     flex: 1,

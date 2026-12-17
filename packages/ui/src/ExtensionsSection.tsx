@@ -17,7 +17,7 @@ import type {
 } from "./types.js";
 
 const S = {
-  note: { fontSize: 11.5, color: BRAND.linenFaint, lineHeight: 1.7, marginBottom: 8 },
+  note: { fontSize: 12, color: BRAND.linenFaint, lineHeight: 1.7, marginBottom: 8 },
   code: { fontFamily: "ui-monospace, Consolas, monospace", fontSize: 11, color: BRAND.linenMuted, marginLeft: 6 },
   btns: { display: "flex", alignItems: "center", gap: 10, paddingTop: 12, flexWrap: "wrap" as const },
   btn: {
@@ -26,11 +26,11 @@ const S = {
     border: `1px solid ${BRAND.borderStrong}`,
     background: "transparent",
     color: BRAND.linenMuted,
-    fontSize: 12.5,
+    fontSize: 13,
     cursor: "pointer",
   },
   btnPrimary: { borderColor: BRAND.ochre, color: BRAND.ochre, fontWeight: 600 },
-  btnSmall: { padding: "3px 8px", fontSize: 11.5 },
+  btnSmall: { padding: "3px 8px", fontSize: 12 },
   input: {
     flex: 1,
     minWidth: 220,
@@ -42,9 +42,9 @@ const S = {
     fontSize: 12,
     fontFamily: "ui-monospace, Consolas, monospace",
   },
-  errText: { fontSize: 11.5, color: BRAND.danger, lineHeight: 1.6, marginTop: 4 },
-  okText: { fontSize: 11.5, color: BRAND.teal, lineHeight: 1.6, marginTop: 4 },
-  warnText: { fontSize: 11.5, color: BRAND.ochre, lineHeight: 1.6, marginTop: 4 },
+  errText: { fontSize: 12, color: BRAND.danger, lineHeight: 1.6, marginTop: 4 },
+  okText: { fontSize: 12, color: BRAND.teal, lineHeight: 1.6, marginTop: 4 },
+  warnText: { fontSize: 12, color: BRAND.ochre, lineHeight: 1.6, marginTop: 4 },
   dashed: { border: `1px dashed ${BRAND.border}`, borderRadius: 10, padding: 20, color: BRAND.linenFaint, fontSize: 12, textAlign: "center" as const },
   card: { border: `1px solid ${BRAND.border}`, borderRadius: 10, padding: 12, marginBottom: 10, background: BRAND.inkPanel },
   cardBlocked: { borderColor: BRAND.danger },
@@ -52,11 +52,11 @@ const S = {
   rowBetween: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 6 },
   meta: { display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" as const },
   metaTitle: { fontSize: 13, fontWeight: 700, color: BRAND.linen },
-  tag: { fontSize: 10.5, color: BRAND.linenFaint, border: `1px solid ${BRAND.border}`, borderRadius: 999, padding: "1px 7px" },
+  tag: { fontSize: 11, color: BRAND.linenFaint, border: `1px solid ${BRAND.border}`, borderRadius: 999, padding: "1px 7px" },
   icons: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" as const, justifyContent: "flex-end" },
   providerVal: { color: BRAND.linen, fontFamily: "ui-monospace, Consolas, monospace", fontSize: 11, wordBreak: "break-all" as const },
   providerRows: { display: "flex", flexDirection: "column" as const, gap: 4, marginTop: 6 },
-  providerRow: { display: "flex", gap: 8, fontSize: 11.5 },
+  providerRow: { display: "flex", gap: 8, fontSize: 12 },
   providerKey: { width: 64, flexShrink: 0, color: BRAND.linenFaint },
   toggle: {
     width: 40,
@@ -74,7 +74,7 @@ const S = {
   knob: { width: 16, height: 16, borderRadius: "50%", background: BRAND.linenMuted, transition: "transform 140ms ease, background 140ms" },
   knobOn: { transform: "translateX(18px)", background: BRAND.ink },
   trustBadge: {
-    fontSize: 10.5,
+    fontSize: 11,
     padding: "2px 7px",
     borderRadius: 999,
     border: `1px solid ${BRAND.danger}`,
@@ -712,7 +712,7 @@ export default function ExtensionsSection({ onError }: ExtensionsSectionProps): 
             <div key={plugin.id} style={{ borderTop: `1px solid ${BRAND.border}`, paddingTop: 8, marginTop: 8 }}>
               <div style={S.rowBetween}>
                 <span style={S.meta}>
-                  <span style={{ ...S.metaTitle, fontSize: 12.5 }}>{plugin.name}</span>
+                  <span style={{ ...S.metaTitle, fontSize: 13 }}>{plugin.name}</span>
                   <span style={S.tag}>{plugin.id}</span>
                   {plugin.publisher ? <span style={S.tag}>{plugin.publisher}</span> : null}
                   {latest ? <span style={S.tag}>{tr("settings.extensions.latestVersion", { version: latest })}</span> : null}

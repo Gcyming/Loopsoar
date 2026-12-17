@@ -15,7 +15,8 @@
     "./navigation": "./dist/src/navigation.js",
     "./security-policy": "./dist/src/security-policy.js",
     "./omnibox": "./dist/src/omnibox.js",
-    "./headerTemplate": "./dist/src/headerTemplate.js"
+    "./headerTemplate": "./dist/src/headerTemplate.js",
+    "./cliEffort": "./dist/src/cliEffort.js"
   },
   "scripts": {
     "gen": "tsx scripts/gen-cli.ts",

@@ -14,6 +14,7 @@ import { registerBuiltinMinimal } from "loopsoar-core/tools/builtin";
 import { SandboxManager } from "loopsoar-core/sandbox";
 import { createAnthropicClient, createOpenAiClient, inferApiFormat, type LlmClient } from "loopsoar-core/llm";
 import { AgentRegistry, BUILTIN_AGENT } from "loopsoar-core/agent";
+import { AgentProfileStore } from "./agentStore.js";
 import { EngineKernel } from "loopsoar-core/engine";
 import { RunLogStore } from "./runLogStore.js";
 import { SpillStore } from "./spillStore.js";
@@ -359,6 +360,37 @@ export async function createCoreServices(input: CoreServiceInput) {
   const agents = new AgentRegistry();
   agents.registerBuiltin(BUILTIN_AGENT);
   /**
+   * 智能体档案（内部定制 + 外部 CLI 共用）：<dataDir>/agents/<id>.json。
+   *
+   * 落盘的档案在这里一次性灌进注册表，之后 ChatService 的「默认 Agent」自然就带上了
+   * 定制的角色/提示词/工具面/loop 绑定。保存后由 agents 域回调 reloadAgentProfiles 重载，
+   * 不需要重启应用（用户改完立刻生效）。
+   */
+  const agentStore = new AgentProfileStore(dirs.dataDir);
+  const reloadAgentProfiles = (): void => {
+    // 先移除上一轮注册的自定义 Agent（内置的保留），再按磁盘重新注册。
+    for (const agent of agents.list()) {
+      if (!agent.builtin) agents.remove(agent.id);
+    }
+    for (const profile of agentStore.list()) {
+      if (agents.get(profile.id)) continue;
+      try {
+        agents.register({ ...profile, builtin: false });
+      } catch (err) {
+        console.warn(`[Loopsoar] 智能体 ${profile.id} 注册失败（已跳过）：`, err instanceof Error ? err.message : String(err));
+      }
+    }
+    const wanted = loadPreferences(dirs.configDir).agentId;
+    if (wanted && agents.get(wanted)) {
+      try {
+        agents.setDefault(wanted);
+      } catch {
+        // 默认 Agent 指向已删除的档案：保持当前默认，不阻断启动。
+      }
+    }
+  };
+  reloadAgentProfiles();
+  /**
    * 内核事件日志（engine/EventLog）：与平台/工具/沙箱同级的内核服务，一个进程一份。
    * 为什么放在这里：它是「内核事实源」，不属于某个窗口或某个会话；壳层只把它注入 ChatService，
    * 未来 headless / 移动端服务端接同一份内核时换掉的是 transport，不是这个对象。
@@ -417,6 +449,8 @@ export async function createCoreServices(input: CoreServiceInput) {
     subagentTasks,
     mcp,
     agents,
+    agentStore,
+    reloadAgentProfiles,
     defaultAgent,
     kernel,
     runLog,

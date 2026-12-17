@@ -137,6 +137,7 @@ export function createMainWindowWindow(deps: MainWindowDeps): BrowserWindow {
     const query = `${e2eOpen ? `?e2e=${e2eOpen}` : "?"}${chatText ? `&chatText=${encodeURIComponent(chatText)}` : ""}`;
     void win.loadURL(`${deps.protocol}://app/index.html${query}`);
   }
+  deps.e2eHooks.scheduleE2ETerminal(win);
   deps.e2eHooks.scheduleE2EScreenshot(win);
   deps.e2eHooks.scheduleE2ERailHover(win);
   deps.e2eHooks.scheduleE2ESidebarRailHover(win);

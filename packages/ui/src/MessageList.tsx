@@ -13,8 +13,10 @@ import { BRAND } from "./theme.js";
 import TopicRail from "./TopicRail.js";
 import ChatMessageView, { type ChatMessageViewProps } from "./ChatMessageView.js";
 import type { ChatMessage } from "./chatStreamState.js";
-import { decideFollow, hasInnerScroller, shouldRestickAfterResize, type ScrollBox } from "./scrollFollow.js";
+import { decideFollow, hasInnerScroller, shouldRestickAfterResize, type ScrollBox , shouldIdleFollow } from "./scrollFollow.js";
 import { useT } from "./i18n.js";
+import QuoteToolbar, { type QuoteToolbarAnchor } from "./QuoteToolbar.js";
+import { readQuoteFromSelection, selectionRect, type QuotePayload } from "./quoteSelection.js";
 
 type MessageActions = {
   onToggleThinking: (id: string) => void;
@@ -90,6 +92,9 @@ export interface MessageListProps {
   onRegenerate: (id: string) => void;
   onFork: (id: string) => void;
   onOpenUrl: (url: string) => void;
+  /** 选中一段话后「引用」：把引用块交给 App 写进输入框。 */
+  onQuote?: (quote: QuotePayload, quoteText: string) => void;
+  onNotice?: (text: string) => void;
 }
 
 export default function MessageList({
@@ -108,6 +113,8 @@ export default function MessageList({
   onRegenerate,
   onFork,
   onOpenUrl,
+  onQuote,
+  onNotice,
 }: MessageListProps): React.ReactElement {
   const tr = useT();
   const actionsRef = React.useRef<MessageActions>({
@@ -122,6 +129,16 @@ export default function MessageList({
   const atBottomRef = React.useRef(true);
   const [atBottom, setAtBottom] = React.useState(true);
   const scrollRafRef = React.useRef<number | null>(null);
+  /** 生成中：跟随循环不许「空闲停表」，否则快速吐字时会被甩开一屏。 */
+  const busyRef = React.useRef(busy);
+  busyRef.current = busy;
+  /** 由「消息变了」主动触发一次贴底（RO/MO 抓不住同长度数组里的原地改字）。 */
+  const kickFollowRef = React.useRef<(() => void) | null>(null);
+  /**
+   * 选中即引用：在消息里拖选一段话后浮出「引用 / 复制」。
+   * 用 document 级 selectionchange + 视口坐标 Portal，滚动/缩放时跟着收起，不做复杂跟随。
+   */
+  const [quoteAnchor, setQuoteAnchor] = React.useState<QuoteToolbarAnchor | null>(null);
 
   // 切会话：旧实现沿用上一条对话的滚动位置，用户切过来会停在半空甚至顶部；
   // 统一复位为「跟随底部」，新会话打开即看到最新消息。
@@ -177,6 +194,53 @@ export default function MessageList({
     });
   };
 
+  /** 选区 → 工具条；任何不满足「落在某条消息内」的选区都直接收起。 */
+  React.useEffect(() => {
+    if (!onQuote) return;
+    const sync = (): void => {
+      const container = scrollerRef.current;
+      const selection = typeof window.getSelection === "function" ? window.getSelection() : null;
+      const quote = readQuoteFromSelection(selection, container);
+      const rect = quote ? selectionRect(selection) : null;
+      setQuoteAnchor(rect);
+    };
+    const hide = (): void => setQuoteAnchor(null);
+    document.addEventListener("selectionchange", sync);
+    // 滚动/窗口尺寸变化：选区位置已经不可信，直接收起（避免工具条飘在错误位置）。
+    const scroller = scrollerRef.current;
+    scroller?.addEventListener("scroll", hide, { passive: true });
+    window.addEventListener("resize", hide);
+    return () => {
+      document.removeEventListener("selectionchange", sync);
+      scroller?.removeEventListener("scroll", hide);
+      window.removeEventListener("resize", hide);
+    };
+  }, [onQuote]);
+
+  /** 工具条动作：引用 = 生成引用块交给 App 写进输入框；复制 = 只复制选中原文。 */
+  const readSelection = (): QuotePayload | null => {
+    const selection = typeof window.getSelection === "function" ? window.getSelection() : null;
+    return readQuoteFromSelection(selection, scrollerRef.current);
+  };
+  const handleQuote = (): void => {
+    const quote = readSelection();
+    if (!quote) return;
+    // 只交「选中原文 + 来源」：引用块的 Markdown 序列化由输入区在发送时统一做，
+    // 这里再拼一次就会在正文里出现两层「> 引用 + —— 引用自…」。
+    onQuote?.(quote, quote.text);
+    window.getSelection()?.removeAllRanges();
+    setQuoteAnchor(null);
+  };
+  const handleQuoteCopy = (): void => {
+    const quote = readSelection();
+    if (!quote) return;
+    void navigator.clipboard
+      ?.writeText(quote.text)
+      .then(() => onNotice?.(tr("chat.quoteCopied")))
+      .catch(() => onNotice?.(tr("chat.copyFailed")));
+    setQuoteAnchor(null);
+  };
+
   const jumpToLatest = (): void => {
     const scroller = scrollerRef.current;
     if (scroller) scroller.scrollTop = scroller.scrollHeight;
@@ -213,9 +277,13 @@ export default function MessageList({
         lastHeight = height;
         stableFrames = 0;
         element.scrollTop = height;
-      } else if (++stableFrames >= IDLE_FRAMES) {
-        running = false;
-        return;
+      } else {
+        stableFrames = busyRef.current ? 0 : stableFrames + 1;
+        // 生成中从不停表：流式内容每帧都可能变高，固定闲窗口会把「跟上」变成「被甩开」
+        if (shouldIdleFollow({ busy: busyRef.current, stableFrames, idleFrames: IDLE_FRAMES })) {
+          running = false;
+          return;
+        }
       }
       raf = requestAnimationFrame(tick);
     };
@@ -226,6 +294,7 @@ export default function MessageList({
       lastHeight = -1;
       raf = requestAnimationFrame(tick);
     };
+    kickFollowRef.current = kick;
     const resizeObserver = new ResizeObserver(kick);
     // 容器自身高度变化也要补底：只观察消息子节点时，终端抽屉展开把聊天区压矮，
     // 子节点高度不变 → 不会 kick，最新消息就被顶出视口（用户反馈的"终端一展开就看不到最新回复"）。
@@ -262,8 +331,20 @@ export default function MessageList({
       mutationObserver.disconnect();
       cancelAnimationFrame(raf);
       cancelAnimationFrame(syncRaf);
+      kickFollowRef.current = null;
     };
   }, []);
+
+  /**
+   * 流式增量的「最后一公里」：助手在**同一条消息里**改字时，
+   * 数组长度不变（原来的 `[messages.length]` 依赖根本不会跑），
+   * MutationObserver 只看 childList 也抓不到 textContent 变化 ——
+   * 于是内容一直在长、跟随循环却已经停表，用户看到的就是「跟不上」。
+   * 这里按 messages 引用变化（每次增量都会换新数组）主动补一脚。
+   */
+  React.useEffect(() => {
+    kickFollowRef.current?.();
+  }, [messages, busy]);
 
   /** 首批历史/新消息渲染后：布局稳定地贴底（图片/异步 Markdown 增高也能落到底）。 */
   React.useEffect(() => {
@@ -305,6 +386,7 @@ export default function MessageList({
           ))
         )}
       </div>
+      <QuoteToolbar anchor={quoteAnchor} onQuote={handleQuote} onCopy={handleQuoteCopy} onDismiss={() => setQuoteAnchor(null)} />
       <div className={`scroll-fade-mask is-bottom${atBottom ? " is-hidden" : ""}`} aria-hidden />
       {!atBottom ? (
         <button type="button" className="jump-latest" title={tr("chat.jumpLatest")} onClick={jumpToLatest}>
@@ -334,5 +416,5 @@ const styles: Record<string, React.CSSProperties> = {
     flexDirection: "column",
     gap: 12,
   },
-  emptyHint: { color: BRAND.linenFaint, fontSize: 12.5, lineHeight: 1.8, paddingTop: 24 },
+  emptyHint: { color: BRAND.linenFaint, fontSize: 13, lineHeight: 1.8, paddingTop: 24 },
 };

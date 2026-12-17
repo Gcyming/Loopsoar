@@ -198,13 +198,47 @@ export async function loadProviderConfig(
  * 严格报错，否则用户改坏一个字段会被静默吞掉；容错只属于「从磁盘读」这一侧。
  * 这里抛错 = 白屏，代价远大于「这次用默认值」。
  */
+/** 界面行为一次性迁移标记（独立文件：不为一个布尔值去改契约 schema 与生成物）。 */
+interface UiMigrationsFile {
+  /** v1：关闭按钮的默认语义从「退出」改为「最小化到托盘」。 */
+  closeToTrayV1?: boolean;
+}
+
+/**
+ * 老配置迁移：把已经落盘的 closeBehavior:"quit" 迁移成 "tray"。
+ *
+ * 为什么必须动老配置：旧版本默认值就是 quit，而设置页一保存偏好就把整份对象写盘，
+ * 「从没碰过这一项」的用户磁盘上同样躺着显式的 "quit"。只改默认值对他们完全无效，
+ * 表现就是「选了最小化到托盘也没用，点关闭还是直接没了」。
+ *
+ * 迁移只做一次（标记写进 ui-migrations.json）；之后用户在设置里明确选「退出」会被尊重。
+ */
+function applyUiMigrations(configDir: string, prefs: Preferences): Preferences {
+  const file = path.join(configDir, "ui-migrations.json");
+  let state: UiMigrationsFile = {};
+  try {
+    const raw = readJsonFile(file);
+    if (raw && typeof raw === "object") state = raw as UiMigrationsFile;
+  } catch {
+    state = {};
+  }
+  if (state.closeToTrayV1 === true) return prefs;
+  try {
+    writeJsonFile(file, { ...state, closeToTrayV1: true });
+  } catch (err) {
+    // 标记写不进去不影响本次生效；下次启动会再迁一次（幂等）。
+    console.warn("[Loopsoar] 写入界面迁移标记失败（已忽略）：", err instanceof Error ? err.message : String(err));
+  }
+  return { ...prefs, closeBehavior: "tray" };
+}
+
 export function loadPreferences(configDir: string): Preferences {
   const file = path.join(configDir, "preferences.json");
   try {
-    return mergePreferences(readJsonFile(file) ?? {});
+    return applyUiMigrations(configDir, mergePreferences(readJsonFile(file) ?? {}));
   } catch (err) {
     quarantineConfig(file, err);
-    return mergePreferences({});
+    return applyUiMigrations(configDir, mergePreferences({}));
   }
 }
 

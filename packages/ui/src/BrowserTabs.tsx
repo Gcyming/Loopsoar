@@ -424,7 +424,11 @@ function BrowserTabs({
             ) : (
               <Icon name="globe" size={12} style={styles.tabFaviconFallback} />
             )}
-            <span style={styles.tabTitle}>{tab.url || tab.pageKind ? tab.title : tr("browser.startNewTabTitle")}</span>
+            <span style={styles.tabTitle}>
+              {/* vibecoding 空白会话标签：sessionTitle 是 App 注入的会话名，优先显示；
+                  没有会话名的纯空白标签才回退到「新建标签页」。 */}
+              {tab.sessionTitle || (tab.url || tab.pageKind ? tab.title : tr("browser.startNewTabTitle"))}
+            </span>
             {tab.audible || tab.muted ? (
               <button
                 type="button"
@@ -498,7 +502,7 @@ function BrowserTabs({
               <Icon name="globe" size={12} style={styles.tabFaviconFallback} />
             )}
             <span style={styles.tabTitle}>
-              {draggedTab.url || draggedTab.pageKind ? draggedTab.title : tr("browser.startNewTabTitle")}
+              {draggedTab.sessionTitle || (draggedTab.url || draggedTab.pageKind ? draggedTab.title : tr("browser.startNewTabTitle"))}
             </span>
             <Icon name="close" size={10} style={{ ...styles.tabClose, opacity: 1 }} />
           </div>,
@@ -538,7 +542,7 @@ const styles: Record<string, React.CSSProperties> = {
     border: "none",
     background: "transparent",
     color: BRAND.linenMuted,
-    fontSize: 11.5,
+    fontSize: 12,
     cursor: "pointer",
     flex: "none",
     maxWidth: 220,

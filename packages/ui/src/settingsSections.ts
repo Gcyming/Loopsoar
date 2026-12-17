@@ -5,6 +5,7 @@ export type SectionId =
   | "appearance"
   | "permissions"
   | "providers"
+  | "agent"
   | "rules"
   | "loop"
   | "schedules"
@@ -14,6 +15,7 @@ export type SectionId =
   | "extensions"
   | "browser-extensions"
   | "mcp"
+  | "remote"
   | "terminal-env"
   | "storage"
   | "advanced"
@@ -33,13 +35,17 @@ export const SECTIONS: { id: SectionId; icon: string; group: SectionGroup }[] = 
   { id: "appearance", group: "basic", icon: "capture" },
   { id: "searchengine", group: "basic", icon: "search" },
   { id: "permissions", group: "basic", icon: "check" },
+  // 智能体排在供应商之后：先选模型服务，再决定「谁在用」（身份/角色/提示词/工具面）。
   { id: "providers", group: "agent", icon: "cloud-upload" },
+  { id: "agent", group: "agent", icon: "agent" },
   { id: "rules", group: "agent", icon: "file" },
   { id: "loop", group: "agent", icon: "agent" },
   { id: "skills", group: "agent", icon: "bulb" },
   { id: "memory", group: "agent", icon: "notes" },
   { id: "engine", group: "agent", icon: "sparkle" },
   { id: "mcp", group: "integrations", icon: "terminal" },
+  // 远程与设备：跨设备访问的档位/配对/锁定——放在「连接与扩展」组，因为它管的是「谁能连进来」。
+  { id: "remote", group: "integrations", icon: "link" },
   { id: "extensions", group: "integrations", icon: "extension-feature" },
   { id: "browser-extensions", group: "integrations", icon: "browser-plugin" },
   { id: "schedules", group: "data", icon: "clock" },

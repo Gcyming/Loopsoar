@@ -28,6 +28,8 @@ export interface KernelSocketDeps {
   attachTerminal: (ws: WebSocket, sessionId: string | undefined) => void;
   onTerminalOpen: (ws: WebSocket) => void;
   onTerminalClose: (ws: WebSocket) => void;
+  /** 档位门禁：返回 false 表示当前档位不允许该 WebSocket 路径（缺省不限制）。 */
+  accessGate?: (pathname: string) => boolean;
 }
 
 /**
@@ -55,6 +57,12 @@ export function installKernelUpgrade(deps: KernelSocketDeps, server: { on: (even
     const token = url.searchParams.get("token") ?? bearerFrom(req.headers.authorization) ?? undefined;
     if (!auth.verify(token)) {
       socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
+      socket.destroy();
+      return;
+    }
+    // 档位在令牌之后判：401 说的是「你是谁」，403 说的是「你能干什么」，顺序反了会掩盖真原因。
+    if (deps.accessGate && !deps.accessGate(url.pathname)) {
+      socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
       socket.destroy();
       return;
     }

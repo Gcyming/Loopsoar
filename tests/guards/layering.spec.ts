@@ -70,7 +70,10 @@ const ALLOWED_RUNTIME_DEPS: Record<string, readonly string[]> = {
   contracts: [],
   core: ["loopsoar-contracts"],
   services: ["loopsoar-contracts", "loopsoar-core"],
-  shell: ["loopsoar-contracts", "loopsoar-core", "loopsoar-services"],
+  // 组合根装配"对外入口"：shell 负责起/停 gateway（进程内），所以这条边是正向的装配依赖。
+  shell: ["loopsoar-contracts", "loopsoar-core", "loopsoar-services", "loopsoar-gateway"],
+  // 远程入口只依赖内核的判定逻辑，不碰 contracts / services / shell。
+  gateway: ["loopsoar-core"],
   // UI 只允许契约层（布局/协议常量）与自身相对模块；禁止直接依赖 core/services/shell。
   ui: ["loopsoar-contracts"],
 };

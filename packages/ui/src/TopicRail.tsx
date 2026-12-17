@@ -84,6 +84,21 @@ export default function TopicRail({ scroller, contextRatio }: TopicRailProps): R
         label: node.getAttribute("data-rail-label") || "",
       }));
     };
+    /**
+     * 锚点坐标是**内容坐标**（与滚动位置无关），所以只在内容高度变化时才重新测量。
+     *
+     * 旧实现在每次 scroll 事件里都对所有用户消息调用 getBoundingClientRect ——
+     * 那是一串强制同步布局（N 次 layout read / 每个滚动事件），长对话里直接把滚动拖成掉帧。
+     */
+    let lastScrollHeight = -1;
+    const syncPoints = (): void => {
+      const sc = scroller();
+      if (!sc) return;
+      const heightNow = sc.scrollHeight;
+      if (heightNow === lastScrollHeight) return;
+      lastScrollHeight = heightNow;
+      pointsRef.current = collect();
+    };
 
     /** 画布向轨道左侧多让出的空间：悬停时波形要向左鼓出，需要额外画布，否则会被裁掉。 */
     const BUMP_PAD = 30;
@@ -101,7 +116,7 @@ export default function TopicRail({ scroller, contextRatio }: TopicRailProps): R
       canvas.style.position = "relative";
       host.style.width = `${width}px`;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      pointsRef.current = collect();
+      syncPoints();
     };
 
     const paint = (): void => {
@@ -124,6 +139,7 @@ export default function TopicRail({ scroller, contextRatio }: TopicRailProps): R
       const phase = phaseRef.current;
       const dir = p.flip ? -1 : 1;
 
+      syncPoints();
       ctx.clearRect(0, 0, width + BUMP_PAD, height);
       if (height <= 8) return;
 
@@ -226,13 +242,15 @@ export default function TopicRail({ scroller, contextRatio }: TopicRailProps): R
         if (y === litFrom) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
-      ctx.lineWidth = 1.9;
+      // 光晕不用 shadowBlur（canvas 的阴影每帧都要跑一次模糊，是这条轨道最大的 CPU 开销）：
+      // 改用「宽而淡 + 窄而亮」两次描边叠加，视觉近似，成本只剩两次 stroke。
       ctx.lineCap = "round";
-      ctx.strokeStyle = litGrad;
-      ctx.shadowBlur = 6;
-      ctx.shadowColor = "rgba(255, 205, 160, 0.55)";
+      ctx.strokeStyle = "rgba(255, 205, 160, 0.16)";
+      ctx.lineWidth = 5;
       ctx.stroke();
-      ctx.shadowBlur = 0;
+      ctx.strokeStyle = litGrad;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
 
       // ④ 话题锚点：轨道右侧的小圆点（稀疏，仅用户消息）
       const dotX = BUMP_PAD + width - 4.5;
@@ -259,19 +277,32 @@ export default function TopicRail({ scroller, contextRatio }: TopicRailProps): R
           if (y === from) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         }
-        ctx.lineWidth = 2.2;
+        // 同上：用宽淡描边代替 shadowBlur 光晕（悬停时最容易被用户感知到卡顿）。
         ctx.lineCap = "round";
-        ctx.strokeStyle = hoverGrad;
-        // 光晕从 12 收到 8：原光晕在窗口右缘会被裁切，视觉上像「凹陷钻出屏幕」。
-        ctx.shadowBlur = 8;
-        ctx.shadowColor = "rgba(255, 214, 170, 0.75)";
+        ctx.strokeStyle = "rgba(255, 214, 170, 0.22)";
+        ctx.lineWidth = 6;
         ctx.stroke();
-        ctx.shadowBlur = 0;
+        ctx.strokeStyle = hoverGrad;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
       }
     };
 
+    /**
+     * 荡漾动画的帧预算：35ms ≈ 28fps。
+     *
+     * 这条波浪是慢速呼吸，28fps 与 60fps 肉眼无差，但把画布的 CPU 时间砍掉一半以上；
+     * 指针悬停/拖动时不受此限制（那些路径直接 paint()，需要跟手）。
+     */
+    const FRAME_BUDGET_MS = 35;
+    let lastFrameAt = 0;
+    let bumpSettled = true;
+
     const frame = (t: number): void => {
       if (disposed) return;
+      raf = requestAnimationFrame(frame);
+      // 窗口不可见时不必画：省掉后台窗口的整条画布开销。
+      if (typeof document !== "undefined" && document.hidden) return;
       const p = paramsRef.current;
       // 是否冻结荡漾：悬停是否暂停由用户设置 `pause` 决定（ADR-0033，默认不暂停）。
       const frozen = shouldPauseWave(p, {
@@ -279,13 +310,17 @@ export default function TopicRail({ scroller, contextRatio }: TopicRailProps): R
         hovering: hoverRef.current,
         dragging: dragRef.current,
       });
-      if (!frozen) phaseRef.current = t * 0.0009 * p.spd;
       // 悬停突起：向目标缓动（进入约 150ms、离开自然收回），不受荡漾暂停影响。
       const bumpTarget = hoverRef.current && pointerYRef.current >= 0 ? 1 : 0;
       bumpRef.current += (bumpTarget - bumpRef.current) * 0.16;
       if (Math.abs(bumpTarget - bumpRef.current) < 0.003) bumpRef.current = bumpTarget;
+      bumpSettled = bumpRef.current === bumpTarget;
+      // 冻结且突起已稳定 = 画面不会再变：跳过这一帧，等到下次交互/参数变化再画。
+      if (frozen && bumpSettled) return;
+      if (t - lastFrameAt < FRAME_BUDGET_MS) return;
+      lastFrameAt = t;
+      if (!frozen) phaseRef.current = t * 0.0009 * p.spd;
       paint();
-      raf = requestAnimationFrame(frame);
     };
 
     const jump = (clientY: number): void => {
@@ -373,9 +408,18 @@ export default function TopicRail({ scroller, contextRatio }: TopicRailProps): R
       }
       if (!dragRef.current) tip.classList.remove("on");
     };
+    /**
+     * 滚动只重绘，不重新测量锚点（见 syncPoints）：paint 内部按需同步。
+     * 这里再用 rAF 合并：一个滚轮事件可能连发多次，逐次 paint 等于重复画同一帧。
+     */
+    let scrollRaf = 0;
     const onScroll = (): void => {
-      pointsRef.current = collect();
-      paint();
+      if (scrollRaf) return;
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = 0;
+        if (disposed) return;
+        paint();
+      });
     };
     const onRepaint = (): void => {
       layout();
@@ -403,6 +447,7 @@ export default function TopicRail({ scroller, contextRatio }: TopicRailProps): R
     return () => {
       disposed = true;
       cancelAnimationFrame(raf);
+      if (scrollRaf) cancelAnimationFrame(scrollRaf);
       resizeObserver.disconnect();
       el.removeEventListener("scroll", onScroll);
       host.removeEventListener("pointerdown", onPointerDown);

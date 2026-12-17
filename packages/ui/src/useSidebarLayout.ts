@@ -7,22 +7,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { LAYOUT, computeSidebarMaxWidth, computeSidebarMinWidth, computeVibeSidebarBounds } from "loopsoar-contracts/layout";
 import type { LoopsoarAPI, Preferences, SidebarMode } from "./types.js";
-
-/** 与 DOM 侧栏 CSS 过渡保持一致（MOTION.sidebarDuration = 320ms）。 */
-const SIDEBAR_ANIMATION_MS_UI = 320;
-
-/** 与侧栏 DOM 同一条 cubic-bezier(0.2,0,0.2,1) 曲线。 */
-function easeSidebar(t: number): number {
-  let x = t;
-  for (let i = 0; i < 6; i++) {
-    const cx = 3 * 0.2 * (1 - x) * (1 - x) * x + 3 * 0.2 * (1 - x) * x * x + x * x * x;
-    const dx = 3 * 0.2 * (1 - x) * (1 - 2 * x) + 3 * 0.2 * (2 * x - 3 * x * x) + 3 * x * x;
-    if (Math.abs(cx - t) < 1e-4 || Math.abs(dx) < 1e-6) break;
-    x -= (cx - t) / dx;
-    x = Math.max(0, Math.min(1, x));
-  }
-  return 3 * (1 - x) * (1 - x) * x * 0 + 3 * (1 - x) * x * x * 1 + x * x * x;
-}
+import { setOverlayReason } from "./nativeOverlayReasons.js";
 
 export interface SidebarLayoutOptions {
   api: LoopsoarAPI | null;
@@ -35,6 +20,11 @@ export interface SidebarLayoutOptions {
 }
 
 export interface SidebarLayout {
+  /**
+   * 侧栏外框（唯一拥有 width 的节点）：拖拽时由本 hook **直接写它的 style.width**，
+   * 不走 React 状态 —— 见 startResize 里的注释。
+   */
+  sidebarWrapperRef: React.RefObject<HTMLDivElement | null>;
   sidebarWidth: number;
   setSidebarWidth: React.Dispatch<React.SetStateAction<number>>;
   vibeSidebarWidth: number;
@@ -56,10 +46,25 @@ export function useSidebarLayout(options: SidebarLayoutOptions): SidebarLayout {
   const sidebarDraggingRef = useRef(false);
   /** 最近一次逻辑对齐宽度（诊断/动画回退用）。 */
   const nativeSidebarWidthRef = useRef<number | null>(null);
-  /** 渲染层 rAF 驱动的侧栏宽度动画。 */
-  const sidebarRafRef = useRef<number | null>(null);
   /** 原生视图宽度是否已完成启动水合：首次同步瞬时落位，之后才允许过渡。 */
   const nativeSidebarReadyRef = useRef(false);
+  /** 侧栏外框 DOM 引用（拖拽期间直接改它的 width，避免整棵 App 重渲染）。 */
+  const sidebarWrapperRef = useRef<HTMLDivElement | null>(null);
+  /** 拖拽中的实时宽度（null = 非拖拽）。 */
+  const dragWidthRef = useRef<number | null>(null);
+  /** 拖拽绘制的 rAF 句柄（一次鼠标动作可能连发多次 mousemove）。 */
+  const dragRafRef = useRef<number | null>(null);
+
+  /**
+   * 拖拽期间：任何一次 React 重渲染（比如流式输出）都会把 wrapper 的 width 写回**旧状态值**，
+   * 表现为「拖到一半宽度弹回去」。这里在每次渲染后把实时宽度补回去。
+   * 只动一个元素的 style.width，不触发重排风暴，也不会引起额外渲染。
+   */
+  React.useLayoutEffect(() => {
+    const el = sidebarWrapperRef.current;
+    if (!el || dragWidthRef.current === null) return;
+    el.style.width = `${dragWidthRef.current}px`;
+  });
 
   // 侧栏宽度硬约束（ADR-0037）：窗口 resize 与偏好水合后重新夹紧。
   useEffect(() => {
@@ -99,23 +104,44 @@ export function useSidebarLayout(options: SidebarLayoutOptions): SidebarLayout {
         ? Math.min(Math.max(vibe.min, vibeSidebarWidth || vibe.min), vibe.max)
         : sidebarWidth;
       // 拖拽期间隐藏原生 WebContentsView，否则鼠标移入浏览器区后 mousemove 会被它吞掉。
-      void api?.browser.setOverlay({ open: true }).catch(() => {});
+      setOverlayReason(api, "sidebar-resize", true);
       sidebarDraggingRef.current = true;
       setSidebarDragging(true);
+      /**
+       * 拖拽中：**不 setState**。
+       *
+       * 旧实现在每次 mousemove 都 setSidebarWidth —— 那是 App 级状态，一次移动就把
+       * 侧栏 / 消息列表 / 输入区 / 标题栏整棵树重渲染一遍；高刷鼠标一秒能发 100+ 次，
+       * 于是「一拖就卡」。现在只改 wrapper 的 style.width（合成器友好的单属性写入），
+       * 用 rAF 合并多次移动，松手时才提交一次状态。
+       */
       const onMove = (e: MouseEvent): void => {
         const next = Math.max(bounds.min, Math.min(bounds.max, startWidth - (e.clientX - startX)));
-        if (vibeModeActive) setVibeSidebarWidth(next);
-        else setSidebarWidth(next);
+        dragWidthRef.current = next;
+        if (dragRafRef.current !== null) return;
+        dragRafRef.current = requestAnimationFrame(() => {
+          dragRafRef.current = null;
+          const el = sidebarWrapperRef.current;
+          if (el && dragWidthRef.current !== null) el.style.width = `${dragWidthRef.current}px`;
+        });
       };
       const onUp = (e: MouseEvent): void => {
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
         sidebarDraggingRef.current = false;
         setSidebarDragging(false);
+        if (dragRafRef.current !== null) {
+          cancelAnimationFrame(dragRafRef.current);
+          dragRafRef.current = null;
+        }
         const next = Math.max(bounds.min, Math.min(bounds.max, startWidth - (e.clientX - startX)));
+        // 先清掉直接写入的宽度，再交给 React 状态：否则被覆盖的 inline style 会挡住新渲染。
+        const el = sidebarWrapperRef.current;
+        if (el) el.style.width = "";
+        dragWidthRef.current = null;
         if (vibeModeActive) setVibeSidebarWidth(next);
         else setSidebarWidth(next);
-        void api?.browser.setOverlay({ open: false }).catch(() => {});
+        setOverlayReason(api, "sidebar-resize", false);
         // 松手时原生视图宽度直接落位（拖拽过程视图是隐藏的，不需要补动画）。
         void api?.browser.setSidebarWidth({ width: next, animate: false }).catch(() => {});
         if (api && preferences) {
@@ -177,32 +203,16 @@ export function useSidebarLayout(options: SidebarLayoutOptions): SidebarLayout {
       void api.browser.setSidebarWidth({ width: target, animate: false }).catch(() => {});
       return;
     }
-    // 左右同拍：DOM 侧栏 CSS 过渡 320ms；原生网页视图由渲染层 rAF 逐帧驱动。
-    const from = typeof previous === "number" ? previous : target;
-    const startedAt = performance.now();
-    if (sidebarRafRef.current !== null) cancelAnimationFrame(sidebarRafRef.current);
-    const step = (now: number): void => {
-      const t = Math.min(1, (now - startedAt) / SIDEBAR_ANIMATION_MS_UI);
-      const eased = easeSidebar(t);
-      const width = Math.round(from + (target - from) * eased);
-      void api.browser.setSidebarWidth({ width, animate: false }).catch(() => {});
-      if (t < 1) {
-        sidebarRafRef.current = requestAnimationFrame(step);
-      } else {
-        sidebarRafRef.current = null;
-        void api.browser.setSidebarWidth({ width: target, animate: false }).catch(() => {});
-      }
-    };
-    sidebarRafRef.current = requestAnimationFrame(step);
-    return () => {
-      if (sidebarRafRef.current !== null) {
-        cancelAnimationFrame(sidebarRafRef.current);
-        sidebarRafRef.current = null;
-      }
-    };
+    /**
+     * 左右同拍：DOM 侧栏 CSS 过渡 320ms；原生网页视图的宽度动画由主进程自己计时、
+     * 同一条曲线驱动（只接一次 IPC）。不再从渲染层逐帧 IPC：渲染层重排掉帧时
+     * 原生边界反而不受影响，也省掉每帧一次跨进程调用。
+     */
+    void api.browser.setSidebarWidth({ width: target, animate: true }).catch(() => {});
   }, [api, effectiveSidebarWidth, miniWindow, preferences]);
 
   return {
+    sidebarWrapperRef,
     sidebarWidth,
     setSidebarWidth,
     vibeSidebarWidth,

@@ -505,6 +505,7 @@ export class SettingsStore {
         terminal: current.permissions.terminal,
         network: current.permissions.network,
         confirmDangerousAlways: current.permissions.confirmDangerousAlways,
+        ...(current.permissions.mode ? { mode: current.permissions.mode } : {}),
       },
       contextWindow: current.contextWindow,
       maxOutputTokens: current.maxOutputTokens,

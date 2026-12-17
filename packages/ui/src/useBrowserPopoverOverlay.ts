@@ -9,6 +9,14 @@ import type { LoopsoarAPI } from "./types.js";
  * 但「任意菜单打开就隐藏」会让整个网页变空白。这里只在菜单矩形真的与网页列相交时
  * 才隐藏，并在隐藏前抓一张静态底图，让网页内容在菜单打开期间仍然可见。
  *
+ * 为什么必须连续判定（本次修复的核心）：
+ *   旧实现只在 anyPopoverOpen 变化时跑一次判定 —— 而那一刻菜单往往还没完成定位
+ *   （AnchoredPopover 先以 visibility:hidden / top:-9999 渲染去测量尺寸），于是
+ *   要么量到 0x0、要么量到屏幕外的矩形，判定「不相交」→ 原生视图不隐藏 →
+ *   展开的模型列表被网页盖住。菜单是下一帧才定位的，副作用却不会再跑一次，
+ *   所以表现为「时有时无」。现在改为菜单打开期间每 50ms 重新判定一次：
+ *   位置一旦落到网页列上就立刻让位，菜单收起或移开就立刻恢复。
+ *
  * 这是 UI 层唯一的隐藏判定入口：新增菜单仍通过 usePopover 注册，不需要再改 App。
  */
 export interface BrowserPopoverOverlayState {
@@ -33,6 +41,11 @@ export interface NativePageVisibilityInput {
   vibeModeActive: boolean;
 }
 
+/** 判定轮询间隔：50ms 约等于 3 帧，人眼察觉不到，但足以赶在下一帧定位完成后生效。 */
+const OVERLAY_POLL_MS = 50;
+/** 底图抓取兜底：抓图卡住也不能让菜单一直被网页盖住，到点直接让位（只是没有底图）。 */
+const CAPTURE_TIMEOUT_MS = 160;
+
 /**
  * 与 BrowserHost.applyLayout 的原生视图 visible 条件保持同源：
  * 空 URL（搜索主页/新标签页）、加载失败、Vibe 会话不显示原生网页；
@@ -41,6 +54,78 @@ export interface NativePageVisibilityInput {
  */
 export function isNativePageVisible(input: NativePageVisibilityInput): boolean {
   return Boolean(!input.miniWindow && input.currentUrl && !input.loadFailure && !input.vibeModeActive);
+}
+
+interface RectLike {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** 两个矩形是否有真实重叠面积（仅共边不算）。 */
+function overlaps(a: RectLike, b: RectLike): boolean {
+  const width = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+  const height = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+  return width > 0 && height > 0;
+}
+
+/** 判定依赖（注入以便单测：真实路径用 window，测试传假实现）。 */
+export interface OverlayDetectEnv {
+  getComputedStyle(el: HTMLElement): { visibility?: string; display?: string; opacity?: string };
+  viewport?: { width: number; height: number };
+}
+
+/**
+ * 取「真正看得见」的浮层矩形：
+ *   · 定位前的测量态（visibility:hidden / display:none / opacity:0）不算；
+ *   · 0x0（还没渲染内容）不算；
+ *   · 停在屏幕外的矩形（AnchoredPopover 未定位时是 -9999,-9999）不算 ——
+ *     这一步正是旧实现漏判的直接原因。
+ */
+export function visiblePopoverRect(el: HTMLElement, env: OverlayDetectEnv): RectLike | null {
+  const style = env.getComputedStyle(el);
+  if (style.visibility === "hidden" || style.display === "none") return null;
+  const opacity = Number.parseFloat(style.opacity || "1");
+  if (Number.isFinite(opacity) && opacity <= 0.01) return null;
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return null;
+  if (rect.right <= 0 || rect.bottom <= 0) return null;
+  const viewport = env.viewport ?? { width: 0, height: 0 };
+  if (viewport.width > 0 && rect.left >= viewport.width) return null;
+  if (viewport.height > 0 && rect.top >= viewport.height) return null;
+  return rect;
+}
+
+/**
+ * 当前是否有任何可见浮层压在主内容（网页列）上。
+ *
+ * 抽成可注入的纯函数只为一件事：**这条判定必须能被测试钉住**。
+ * 它出错的表现是「菜单被网页盖住」这种时有时无的视觉故障，靠人工回归几乎抓不到。
+ */
+export function detectPopoverOverPage(
+  pageEl: HTMLElement | null,
+  menuEls: readonly HTMLElement[],
+  env: OverlayDetectEnv,
+): boolean {
+  if (!pageEl) return false;
+  const page = pageEl.getBoundingClientRect();
+  if (page.width <= 0 || page.height <= 0) return false;
+  for (const menu of menuEls) {
+    // html/body 若被误打 data-popover（浮层窗口标记泄漏），整页都会算成「浮层」——调用方已过滤。
+    const rect = visiblePopoverRect(menu, env);
+    if (!rect) continue;
+    if (overlaps(rect, page)) return true;
+  }
+  return false;
+}
+
+/** 真实运行环境：window.getComputedStyle + 视口尺寸。 */
+function browserEnv(): OverlayDetectEnv {
+  return {
+    getComputedStyle: (el) => window.getComputedStyle(el),
+    viewport: { width: window.innerWidth || 0, height: window.innerHeight || 0 },
+  };
 }
 
 export function useBrowserPopoverOverlay({
@@ -52,49 +137,81 @@ export function useBrowserPopoverOverlay({
   const [popoverOverPage, setPopoverOverPage] = useState(false);
   const [browserPreview, setBrowserPreview] = useState<string | null>(null);
   const pageColumnRef = useRef<HTMLDivElement | null>(null);
+  /** 已生效的让位状态（比 state 更早更新，避免同一帧重复触发/重复抓图）。 */
+  const overRef = useRef(false);
 
   useEffect(() => {
     if (!api) return;
-    let cancelled = false;
-    const sync = async (): Promise<void> => {
-      let overPage = false;
-      if (anyPopoverOpen && !baseOverlay && nativePageVisible) {
-        // 只认「真正可见」的浮层：DOM 里可能同时存在多个 [data-popover]（关闭态/隐藏测量态），
-        // 旧实现取第一个，拿到 0x0 矩形 → 判定不相交 → 网页不隐藏，展开的列表反而被网页盖住。
-        const menus = Array.from(document.querySelectorAll<HTMLElement>("[data-popover]"));
-        const page = pageColumnRef.current;
-        if (page) {
-          const b = page.getBoundingClientRect();
-          for (const menu of menus) {
-            const a = menu.getBoundingClientRect();
-            if (a.width <= 0 || a.height <= 0) continue;
-            if (a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top) {
-              overPage = true;
-              break;
-            }
-          }
-        }
-      }
-      if (overPage) {
-        // 必须在 setOverlay 之前抓图：视图一旦隐藏，capturePage 只会得到空白。
-        const shot = await api.browser.screenshot({}).catch(() => null);
-        if (cancelled) return;
-        if (shot?.ok && shot.data) {
-          setBrowserPreview(`data:image/png;base64,${shot.data}`);
-          setPopoverOverPage(true);
-        } else {
-          // 抓不到底图就不隐藏视图：宁可菜单暂时被盖住，也不要把网页整块变黑。
-          setPopoverOverPage(false);
-          setBrowserPreview(null);
-        }
-      } else {
-        setPopoverOverPage(false);
-        setBrowserPreview(null);
-      }
+    // 只有「菜单打开 + 没有整页遮罩 + 原生网页在场」时才需要判定。
+    if (!anyPopoverOpen || baseOverlay || !nativePageVisible) {
+      overRef.current = false;
+      setPopoverOverPage(false);
+      setBrowserPreview(null);
+      return;
+    }
+
+    let disposed = false;
+    let capturePending = false;
+    let captured: string | null = null;
+
+    const release = (): void => {
+      overRef.current = false;
+      captured = null;
+      setPopoverOverPage(false);
+      setBrowserPreview(null);
     };
-    void sync();
+
+    /**
+     * 先抓底图再让位：视图一旦隐藏，capturePage 只能得到空白。
+     * 抓不到或超时也要让位（只是没有底图）—— 菜单被网页盖住是更严重的问题。
+     */
+    const applyOver = (): void => {
+      if (disposed || overRef.current) return;
+      overRef.current = true;
+      if (captured) {
+        setBrowserPreview(captured);
+        setPopoverOverPage(true);
+        return;
+      }
+      let settled = false;
+      const finish = (image: string | null): void => {
+        if (settled) return;
+        settled = true;
+        capturePending = false;
+        if (disposed || !overRef.current) return;
+        if (image) captured = image;
+        setBrowserPreview(image);
+        setPopoverOverPage(true);
+      };
+      if (capturePending) return;
+      capturePending = true;
+      const timer = window.setTimeout(() => finish(captured), CAPTURE_TIMEOUT_MS);
+      void api.browser
+        .screenshot({})
+        .then((shot) => {
+          window.clearTimeout(timer);
+          finish(shot?.ok && shot.data ? `data:image/png;base64,${shot.data}` : null);
+        })
+        .catch(() => {
+          window.clearTimeout(timer);
+          finish(null);
+        });
+    };
+
+    const tick = (): void => {
+      if (disposed) return;
+      const menus = Array.from(document.querySelectorAll<HTMLElement>("[data-popover]")).filter(
+        (node) => node !== document.documentElement && node !== document.body,
+      );
+      if (detectPopoverOverPage(pageColumnRef.current, menus, browserEnv())) applyOver();
+      else if (overRef.current) release();
+    };
+
+    tick();
+    const timer = window.setInterval(tick, OVERLAY_POLL_MS);
     return () => {
-      cancelled = true;
+      disposed = true;
+      window.clearInterval(timer);
     };
   }, [api, anyPopoverOpen, baseOverlay, nativePageVisible]);
 

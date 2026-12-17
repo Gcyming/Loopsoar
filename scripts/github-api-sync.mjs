@@ -177,7 +177,10 @@ function readBlob(pathname) {
 }
 
 function changedPaths(parent, commit) {
-  const raw = git(["diff", "--name-only", "-z", parent, commit]);
+  // 重命名检测会把「删除旧路径」折叠成「新增新路径」（--name-only 只输出新路径），
+  // 于是 API 树里旧文件仍在，导致建出的树与本地不一致。这里关闭重命名检测，
+  // 让旧路径作为删除项（sha: null）一并提交。
+  const raw = git(["diff", "--no-renames", "--name-only", "-z", parent, commit]);
   return raw.split("\0").filter(Boolean);
 }
 

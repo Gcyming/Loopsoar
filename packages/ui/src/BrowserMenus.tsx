@@ -14,8 +14,8 @@ import type { DownloadItem, HistoryEntry, LoopsoarAPI } from "./types.js";
 
 /** 下拉菜单的公共视觉（历史/下载/会话列表共用）。 */
 export const menuStyles: Record<string, React.CSSProperties> = {
-  dropTitle: { fontSize: 10.5, color: BRAND.linenFaint, padding: "2px 6px 6px" },
-  dropEmpty: { fontSize: 11.5, color: BRAND.linenFaint, padding: "8px 6px" },
+  dropTitle: { fontSize: 11, color: BRAND.linenFaint, padding: "2px 6px 6px" },
+  dropEmpty: { fontSize: 12, color: BRAND.linenFaint, padding: "8px 6px" },
   dropItem: {
     display: "block",
     width: "100%",
@@ -25,7 +25,7 @@ export const menuStyles: Record<string, React.CSSProperties> = {
     border: "none",
     background: "transparent",
     color: BRAND.linenMuted,
-    fontSize: 11.5,
+    fontSize: 12,
     cursor: "pointer",
     overflow: "hidden",
     textOverflow: "ellipsis",
@@ -159,7 +159,7 @@ const styles: Record<string, React.CSSProperties> = {
     borderBottom: `1px solid ${BRAND.border}`,
   },
   dlMeta: { display: "flex", flexDirection: "column", gap: 2, minWidth: 0 },
-  dlName: { fontSize: 11.5, color: BRAND.linen, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 240 },
-  dlState: { fontSize: 10.5, color: BRAND.linenFaint },
+  dlName: { fontSize: 12, color: BRAND.linen, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 240 },
+  dlState: { fontSize: 11, color: BRAND.linenFaint },
   dlActions: { display: "inline-flex", gap: 2, flexShrink: 0 },
 };

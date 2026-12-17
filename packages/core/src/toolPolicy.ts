@@ -105,6 +105,8 @@ export function decideToolCall(input: ToolPolicyInput): ToolPolicyDecision {
   const category = categoryForToolPermissions(input.toolPermissions);
   const target = toolTargetOf(category, input.args);
   const base = { category, ...(target ? { target } : {}) } as const;
+  /** 权限模式：full=全部放行；auto=工作区内直接放行/越界与异常转确认；manual/custom=按类别策略。 */
+  const mode = input.permissions?.mode ?? "custom";
   const deny = (code: ToolPolicyCode, reason: string, extra: Partial<ToolPolicyDecision> = {}): ToolPolicyDecision => ({
     action: "deny",
     code,
@@ -122,14 +124,26 @@ export function decideToolCall(input: ToolPolicyInput): ToolPolicyDecision {
   if (!input.assembled || !input.sandbox) {
     return deny("not-assembled", "工具执行器未装配（registry/sandbox 缺失）");
   }
-  // ③ 类别策略 deny
+  // ③ 类别策略 deny（完全放行模式不按类别拒绝）
   const policyDecision = input.permissions ? decisionFor(input.permissions, category) : null;
-  if (policyDecision === "deny") {
+  if (mode !== "full" && policyDecision === "deny") {
     return deny("policy-denied", `权限设置拒绝该类别工具（${category}）`);
   }
   // ④ 沙箱 deny
+  //   · full：越界 / 异常检测直接放行（硬规则命令的拦截仍由命令闸门负责）
+  //   · auto：越界 / 异常检测降级为「请求确认」（工作区内续走直接的沙箱结论）
+  //   · manual / custom：维持拒绝
+  let autoConfirmReason: string | null = null;
   if (input.sandbox.action === "deny") {
-    return deny("sandbox-denied", `权限拒绝：${input.sandbox.reason}`);
+    const workspaceOut = input.sandbox.reason === "目标越出工作目录且未授权";
+    const anomaly = input.sandbox.reason.startsWith("异常检测：");
+    if (mode === "full" && (workspaceOut || anomaly)) {
+      // 放行：继续后面的规则 / 未知工具检查
+    } else if (mode === "auto" && (workspaceOut || anomaly)) {
+      autoConfirmReason = `自动放行遇到越界或危险操作，需要确认：${input.sandbox.reason}`;
+    } else {
+      return deny("sandbox-denied", `权限拒绝：${input.sandbox.reason}`);
+    }
   }
   // ⑤ 规则守卫 deny
   if (input.rule && input.rule.action === "deny") {
@@ -142,11 +156,19 @@ export function decideToolCall(input: ToolPolicyInput): ToolPolicyDecision {
   if (!input.known) {
     return deny("unknown-tool", `未知工具 ${input.toolName}（不在注册表）`);
   }
+  // 完全放行模式：不再确认（敏感步骤也一并放行）
+  if (mode === "full") {
+    return { action: "allow", code: "ok", reason: "权限模式：完全放行", ...base, rememberable: true };
+  }
 
   // ⑥ 确认需求：敏感步骤（写死确认）优先于普通确认；二者都只把 allow 升级成 confirm，绝不降级 deny。
   const sensitive = classifySensitiveStep({ toolName: input.toolName, params: input.args });
   const forceSensitiveConfirm = sensitive.sensitive && (input.sensitiveAlwaysConfirm ?? true);
-  const needsConfirm = forceSensitiveConfirm || (input.sandbox.action === "confirm" && policyDecision !== "allow");
+  // 自动放行：工作区内沙箱的 confirm 一律放行，只有越界 / 异常（上方降级）与敏感步骤仍需确认。
+  const sandboxConfirm = mode !== "auto" && input.sandbox.action === "confirm" && policyDecision !== "allow";
+  // 手动放行 / 自定义：类别明确为 confirm 时，即使沙箱放行也要请求确认。
+  const policyConfirm = mode !== "auto" && policyDecision === "confirm";
+  const needsConfirm = forceSensitiveConfirm || autoConfirmReason !== null || sandboxConfirm || policyConfirm;
   if (needsConfirm) {
     if (input.autoConfirm) {
       if (forceSensitiveConfirm) {
@@ -160,8 +182,14 @@ export function decideToolCall(input: ToolPolicyInput): ToolPolicyDecision {
     }
     return {
       action: "confirm",
-      code: forceSensitiveConfirm ? "sensitive-confirm" : input.sandbox.action === "confirm" ? "sandbox-confirm" : "policy-confirm",
-      reason: forceSensitiveConfirm ? (sensitive.reason ?? "敏感步骤，需要确认") : (input.sandbox.reason || "该操作需要确认"),
+      code: forceSensitiveConfirm
+        ? "sensitive-confirm"
+        : autoConfirmReason !== null || sandboxConfirm
+          ? "sandbox-confirm"
+          : "policy-confirm",
+      reason: forceSensitiveConfirm
+        ? (sensitive.reason ?? "敏感步骤，需要确认")
+        : autoConfirmReason ?? (sandboxConfirm ? (input.sandbox.reason || "该操作需要确认") : `权限设置要求确认该类别（${category}）`),
       ...base,
       // 敏感步骤不写会话白名单：allow-session 对敏感动作降级为 allow-once。
       rememberable: !forceSensitiveConfirm,

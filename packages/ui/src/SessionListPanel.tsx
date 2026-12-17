@@ -16,6 +16,8 @@ import { Icon } from "./Icon.js";
 import { useT } from "./i18n.js";
 import type { SessionMeta, WorkspaceRecord } from "./types.js";
 import { sessionMatchScore } from "./sessionSearch.js";
+import { RUN_PHASE_LABEL, type SessionRunMap } from "./sessionRunState.js";
+import HoverMarquee from "./HoverMarquee.js";
 
 export interface SessionListPanelProps {
   sessions: SessionMeta[];
@@ -39,6 +41,11 @@ export interface SessionListPanelProps {
   onAddWorkspace?: () => void;
   /** 内嵌右侧栏（Vibecoding 会话列表）：占满高度、隐藏内部标题/不抢焦点。 */
   inline?: boolean;
+  /**
+   * 每个会话的运行态（呼吸灯）：running/waiting/done/failed。
+   * 缺省 = 不显示灯（测试/嵌入式用法不受影响）。
+   */
+  sessionRunState?: SessionRunMap;
 }
 
 /** 相对时间（参考浏览器会话面板：刚刚/x 分钟前/x 小时前/x 天前，超过 30 天显示日期）。 */
@@ -99,6 +106,7 @@ export default function SessionListPanel({
   onNotice,
   onAddWorkspace,
   inline = false,
+  sessionRunState,
 }: SessionListPanelProps): React.ReactElement {
   const tr = useT();
   const [query, setQuery] = React.useState("");
@@ -216,11 +224,28 @@ export default function SessionListPanel({
       <div key={session.id} style={{ ...styles.row, ...(isActive ? styles.rowActive : {}) }} className="session-item-row" role="treeitem" aria-selected={isActive} data-testid="session-item-row">
         <button
           type="button"
+          className="session-item"
           style={styles.item}
           onClick={() => onSwitchSession(session.id)}
           title={session.preview}
           data-testid="session-item"
         >
+          {/* 固定宽度的呼吸灯槽位：无运行态时也占位，保证所有会话标题的左起点一致。 */}
+          <span className="session-run-slot">
+            {(() => {
+              const run = sessionRunState?.[session.id];
+              if (!run) return null;
+              return (
+                <span
+                  className="session-run-dot"
+                  data-phase={run.phase}
+                  title={RUN_PHASE_LABEL[run.phase]}
+                  aria-label={RUN_PHASE_LABEL[run.phase]}
+                  data-testid="session-run-dot"
+                />
+              );
+            })()}
+          </span>
           {isPinned ? <Icon name="pin" size={11} style={styles.pinMark} /> : null}
           {session.task ? (
             <span className="session-task-badge" title={tr("chat.taskSession")}>
@@ -247,7 +272,7 @@ export default function SessionListPanel({
               autoFocus
             />
           ) : (
-            <span style={styles.itemTitle}>{session.title}</span>
+            <HoverMarquee text={session.title} style={styles.itemTitle} triggerSelector=".session-item-row" title={session.title} />
           )}
         </button>
         <span className="session-item-time" style={styles.itemTime}>{formatTime(session.updatedAt)}</span>
@@ -363,7 +388,7 @@ export default function SessionListPanel({
                         aria-label={tr("chat.renameWorkspace")}
                       />
                     ) : (
-                      <span style={styles.groupName}>{group.name}</span>
+                      <HoverMarquee text={group.name} style={styles.groupName} triggerSelector=".session-workspace-row" title={group.name} />
                     )}
                   </button>
                   <span className="session-group-count" style={styles.groupCount}>{group.sessions.length}</span>
@@ -557,7 +582,7 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: 6,
     background: "transparent",
     color: BRAND.linenMuted,
-    fontSize: 11.5,
+    fontSize: 12,
     cursor: "pointer",
     flex: "none",
   },
@@ -573,9 +598,9 @@ const styles: Record<string, React.CSSProperties> = {
     boxSizing: "border-box",
   },
   searchIcon: { color: BRAND.linenFaint, flex: "none" },
-  searchInput: { flex: 1, minWidth: 0, height: "100%", border: "none", outline: "none", background: "transparent", color: BRAND.linen, fontSize: 11.5 },
+  searchInput: { flex: 1, minWidth: 0, height: "100%", border: "none", outline: "none", background: "transparent", color: BRAND.linen, fontSize: 12 },
   list: { flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 1, paddingRight: 2 },
-  empty: { padding: "14px 8px", fontSize: 11.5, color: BRAND.linenFaint },
+  empty: { padding: "14px 8px", fontSize: 12, color: BRAND.linenFaint },
   group: { display: "flex", flexDirection: "column", gap: 1, marginBottom: 2 },
   groupRow: { position: "relative", display: "flex", alignItems: "center", gap: 2, borderRadius: 6 },
   groupHead: {
@@ -598,6 +623,7 @@ const styles: Record<string, React.CSSProperties> = {
   groupName: { flex: 1, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   row: { position: "relative", display: "flex", alignItems: "center", gap: 6, borderRadius: 7, padding: "0 8px 2px 0", boxSizing: "border-box" },
   rowActive: { background: "rgba(200,118,60,0.14)" },
+  runDot: { flex: "none", marginRight: 2 },
   item: {
     flex: 1,
     display: "flex",
@@ -609,20 +635,20 @@ const styles: Record<string, React.CSSProperties> = {
     border: "none",
     background: "transparent",
     color: BRAND.linenMuted,
-    fontSize: 11.5,
+    fontSize: 12,
     cursor: "pointer",
     textAlign: "left",
   },
   itemNested: { paddingLeft: 22 },
   itemActive: { color: BRAND.ochreHover },
   itemTitle: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: 600 },
-  inlineRename: { flex: 1, minWidth: 0, border: `1px solid ${BRAND.border}`, borderRadius: 4, background: BRAND.inkPanel, color: BRAND.linen, fontSize: 11.5, padding: "2px 4px", outline: "none" },
-  itemTime: { flex: "none", marginLeft: "auto", fontSize: 9.5, color: BRAND.linenFaint, whiteSpace: "nowrap", transition: "opacity 120ms ease" },
+  inlineRename: { flex: 1, minWidth: 0, border: `1px solid ${BRAND.border}`, borderRadius: 4, background: BRAND.inkPanel, color: BRAND.linen, fontSize: 12, padding: "2px 4px", outline: "none" },
+  itemTime: { flex: "none", marginLeft: "auto", fontSize: 10, color: BRAND.linenFaint, whiteSpace: "nowrap", transition: "opacity 120ms ease" },
   pinMark: { flex: "none", color: BRAND.ochreHover },
   /** 悬浮操作：默认透明且不可点，行 hover 时淡入（CSS 见 index.html 的 .session-item-row/.session-workspace-row）。 */
   /** 悬浮操作与时间/数量共用右侧同一位置：绝对定位覆盖，默认透明，hover 时互斥切换。 */
   rowActions: { position: "absolute", right: 6, top: "50%", transform: "translateY(-50%)", display: "inline-flex", alignItems: "center", gap: 1, flex: "none", padding: "0 2px", borderRadius: 6 },
-  groupCount: { flex: "none", marginRight: 10, fontSize: 9.5, color: BRAND.linenFaint, transition: "opacity 120ms ease" },
+  groupCount: { flex: "none", marginRight: 10, fontSize: 10, color: BRAND.linenFaint, transition: "opacity 120ms ease" },
   rowActionBtn: { width: 22, height: 22, flex: "none", borderRadius: 6 },
   rowActionOn: { color: BRAND.ochreHover },
   newBtn: {
@@ -634,7 +660,7 @@ const styles: Record<string, React.CSSProperties> = {
     border: `1px solid ${BRAND.border}`,
     background: "transparent",
     color: BRAND.linenMuted,
-    fontSize: 11.5,
+    fontSize: 12,
     cursor: "pointer",
     flexShrink: 0,
   },

@@ -15,11 +15,59 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { withUnpackedCandidates } from "./packagedPaths.js";
+import {
+  bashEnvExtras,
+  mergePathEntries,
+  resetRealBashProbe,
+  resolveRealBash,
+  type RealBashProbe,
+} from "./lsh/realBash.js";
 
-export type TerminalProfileKey = "cmd" | "powershell" | "gitbash" | "python" | "node" | "cpp";
+/**
+ * lsh 的引导脚本（本模块自己不 import electron，路径从 import.meta.url 还原）。
+ *
+ * 它就是「Loopsoar Shell」的全部运行时：一个 esbuild 出来的 .mjs，由 Electron 以
+ * `ELECTRON_RUN_AS_NODE=1` 执行。没有 MSYS、没有 coreutils 拷贝 —— 零额外磁盘。
+ */
+const lshModuleDir = path.dirname(fileURLToPath(import.meta.url));
+
+export function resolveLshBootPath(): string {
+  const candidates = withUnpackedCandidates([
+    // ① 打包产物（esbuild 单独 bundle，约 97KB）：发布态与 dev 都走这条
+    path.join(lshModuleDir, "lshBoot.mjs"),
+    // ② tsc 输出（pnpm -C packages/shell build 的常规产物）：从源码直接跑应用时用
+    path.join(lshModuleDir, "main", "lsh", "boot.js"),
+    path.join(lshModuleDir, "../dist/main/lsh/boot.js"),
+    // ③ 源码（只有 tsx/vitest 能跑，作为最后的兜底）
+    path.join(lshModuleDir, "../src/main/lsh/boot.ts"),
+    path.join(lshModuleDir, "../../src/main/lsh/boot.ts"),
+  ]);
+  return candidates.find((candidate) => fs.existsSync(candidate)) ?? candidates[0];
+}
+
+/** 以 Node 身份跑 Electron 二进制（打包态与开发态都适用；不占额外磁盘）。 */
+function electronAsNode(command: string, args: string[]): TerminalSpawnSpec {
+  /**
+   * **绝对不要传 --no-sandbox。**
+   *
+   * ELECTRON_RUN_AS_NODE=1 时 Electron 走的是纯 Node 入口，Chromium 的开关一个都不认，
+   * 传了就是 `electron.exe: bad option: --no-sandbox` 然后退出码 9 —— 表现是「终端一打开就退出」。
+   * 这个坑真的发生过（用户截图报障），所以这里只留路径与参数，不加任何开关。
+   */
+  return {
+    command: process.execPath,
+    args: [command, ...args],
+    env: { ELECTRON_RUN_AS_NODE: "1" },
+  };
+}
+
+export type TerminalProfileKey = "lsh" | "cmd" | "powershell" | "gitbash" | "python" | "node" | "cpp";
 
 /** 配置档枚举（与 contracts TerminalProfileKeySchema 同值；参数合法性由契约 zod 再校验一次）。 */
 export const TERMINAL_PROFILE_KEYS: readonly TerminalProfileKey[] = [
+  "lsh",
   "cmd",
   "powershell",
   "gitbash",
@@ -81,6 +129,13 @@ interface ProfileMeta {
 }
 
 const PROFILE_META: Record<TerminalProfileKey, ProfileMeta> = {
+  lsh: {
+    label: "Loopsoar Shell",
+    description:
+      "默认档。**真 bash 优先**：探测到 Git Bash 时把命令原样交给 bash 解析（引号/转义/heredoc/进程替换全部按 bash 语义），没装 bash 的机器回落到内置自研解释器（lsh 子集）",
+    kind: "shell",
+    installHint: "lsh 随应用内置，不应出现不可用状态。",
+  },
   cmd: {
     label: "命令提示符",
     description: "Windows cmd.exe，启动即切 UTF-8 代码页（chcp 65001）",
@@ -137,6 +192,15 @@ type CppToolchain =
   | { kind: "mingw"; compiler: string; version?: string; label: string };
 
 interface ProfileRuntime {
+  /** lsh 永远可用（随应用内置），这里只为保持结构一致。 */
+  lsh: boolean;
+  /**
+   * lsh 档实际会用的真 bash（null = 没装 bash，或 `LOOPSOAR_FORCE_LSH` 强制兜底）。
+   *
+   * 放在运行时里而不是每次现探测：`resolveProfile` 是同步热路径（每条命令执行前都会调），
+   * 探测虽然有缓存，但把结果挂在运行时对象上语义更清楚 —— 「这次用的是谁」一目了然。
+   */
+  realBash: RealBashProbe | null;
   cmd: LocatedExe | null;
   powershell: LocatedExe | null;
   gitbash: LocatedExe | null;
@@ -154,6 +218,8 @@ let syncCache: { at: number; runtime: ProfileRuntime } | null = null;
 export function __resetTerminalProfileCacheForTests(): void {
   detectCache = null;
   syncCache = null;
+  // 真 bash 探测有自己的进程内缓存：一起清掉，测试才能在同一进程里先「真 bash」后「强制兜底」
+  resetRealBashProbe();
 }
 
 /** 运行时类型守卫：IPC 参数虽经契约为枚举，但 manager/tool 也可能被内部直接调用。 */
@@ -241,7 +307,11 @@ const TERMINAL_ENV_ALLOWLIST: readonly string[] = [
   "PROCESSOR_ARCHITECTURE",
   "NUMBER_OF_PROCESSORS",
   "VIRTUAL_ENV",
+  "COMPUTERNAME",
   "PYTHONIOENCODING",
+  // 用户显式设置的 locale 需要穿透白名单交给真 bash；都为空时由 bashEnvExtras 补默认 LANG=C.UTF-8
+  "LANG",
+  "LC_ALL",
 ];
 
 /** 敏感变量名（与白名单叠加使用，双保险）。 */
@@ -305,7 +375,7 @@ function buildPersistentSpec(key: TerminalProfileKey, runtime: ProfileRuntime): 
     case "gitbash":
       // 非交互 bash 从 stdin 读命令；--noprofile --norc 避免用户配置干扰/拖慢启动
       return runtime.gitbash
-        ? { command: runtime.gitbash.path, args: ["--noprofile", "--norc"] }
+        ? { command: runtime.gitbash.path, args: ["--noprofile", "--norc"], env: bashEnvExtras(runtime.gitbash.path) }
         : null;
     case "python":
       return runtime.python
@@ -315,7 +385,60 @@ function buildPersistentSpec(key: TerminalProfileKey, runtime: ProfileRuntime): 
       return runtime.node ? { command: runtime.node.path, args: ["-i"] } : null;
     case "cpp":
       return runtime.cpp ? buildCppPersistent(runtime.cpp, runtime) : null;
+    case "lsh":
+      return buildLshPersistent(runtime);
   }
+}
+
+/**
+ * lsh 档当前实际用哪套实现（真 bash / 自研兜底）。
+ *
+ * 单独导出：诊断页、文档、测试都需要一个「不用构造 spawn 规格就能问清楚」的入口。
+ */
+export function resolveLshRuntime(): { kind: "bash" | "lsh"; bashPath?: string } {
+  const bash = resolveRealBash();
+  return bash ? { kind: "bash", bashPath: bash.path } : { kind: "lsh" };
+}
+
+/**
+ * lsh 的持久（交互）规格。
+ *
+ * 真 bash：`--noprofile --norc` 从 stdin 读命令。
+ *   · 不用 `-i`：本应用的终端面板**不是 PTY**（stdio 是管道），`-i` 只会带来
+ *     「cannot set terminal process group / no job control」两行噪音 + 把每条命令
+ *     回显一遍，而 UI 本来就本地回显（TerminalPanel 的 `$ cmd`），会变成双份；
+ *   · 不用 `-l`：实测 `bash -lc` 首次 1080ms，`--noprofile --norc -c` 只要 60~130ms，
+ *     且用户 `.bash_profile` 可能打印无关输出、把工具输出污染掉。PATH 由
+ *     `bashEnvExtras` 显式补（`Git\usr\bin` + `Git\mingw64\bin`）。
+ */
+function buildLshPersistent(runtime: ProfileRuntime): TerminalSpawnSpec {
+  const bash = runtime.realBash;
+  if (bash) {
+    return { command: bash.path, args: ["--noprofile", "--norc"], env: bashEnvExtras(bash.path) };
+  }
+  // 兜底：交互模式读 stdin 逐行执行（进程常驻 = 保留 cwd/env/历史）
+  return electronAsNode(resolveLshBootPath(), []);
+}
+
+/**
+ * lsh 的一次性执行规格（Agent 的 terminal_run）。
+ *
+ * 命令字符串**原样**放进 argv，不做任何转义/改写/清洗 —— 这正是本次改造要消灭的问题：
+ * 以前是「lsh 自己解析这条字符串」，现在字符串直接交给 bash。实测过 18 组刁钻写法
+ * （引号内反斜杠、尾部反斜杠、`%PATH%`、`!`/`^`、中文/emoji、嵌套 `$( )`、`$'...'`、
+ * here-doc、进程替换、3000 字符脚本）经 Node 的 Windows 参数转义进 MSYS argv 全部保真。
+ */
+function buildLshOneShot(runtime: ProfileRuntime, command: string): TerminalSpawnSpec {
+  const bash = runtime.realBash;
+  if (bash) {
+    return {
+      command: bash.path,
+      args: ["--noprofile", "--norc", "-c", command],
+      env: bashEnvExtras(bash.path),
+    };
+  }
+  // 兜底：lsh 自己解析命令行（内建命令与管道都在它内部完成）
+  return electronAsNode(resolveLshBootPath(), ["-c", command]);
 }
 
 function buildOneShotSpec(
@@ -324,6 +447,8 @@ function buildOneShotSpec(
   command: string,
 ): TerminalSpawnSpec | null {
   switch (key) {
+    case "lsh":
+      return buildLshOneShot(runtime, command);
     case "cmd":
       return runtime.cmd ? { command: runtime.cmd.path, args: ["/d", "/s", "/c", command] } : null;
     case "powershell":
@@ -335,7 +460,11 @@ function buildOneShotSpec(
         : null;
     case "gitbash":
       return runtime.gitbash
-        ? { command: runtime.gitbash.path, args: ["--noprofile", "--norc", "-c", command] }
+        ? {
+            command: runtime.gitbash.path,
+            args: ["--noprofile", "--norc", "-c", command],
+            env: bashEnvExtras(runtime.gitbash.path),
+          }
         : null;
     case "python":
       return runtime.python
@@ -361,7 +490,11 @@ function buildCppPersistent(cpp: CppToolchain, runtime: ProfileRuntime): Termina
   // MinGW：优先 Git Bash（PATH 前缀语义干净），否则 cmd 里把编译器目录塞进 PATH
   const env = { PATH: prependPath(path.dirname(cpp.compiler)) };
   if (runtime.gitbash) {
-    return { command: runtime.gitbash.path, args: ["--noprofile", "--norc"], env };
+    return {
+      command: runtime.gitbash.path,
+      args: ["--noprofile", "--norc"],
+      env: { ...bashEnvExtras(runtime.gitbash.path), ...env },
+    };
   }
   return { command: runtime.cmd?.path ?? "cmd.exe", args: ["/Q", "/K", "chcp 65001>nul"], env };
 }
@@ -379,14 +512,19 @@ function buildCppOneShot(runtime: ProfileRuntime, command: string): TerminalSpaw
   }
   const env = { PATH: prependPath(path.dirname(cpp.compiler)) };
   if (runtime.gitbash) {
-    return { command: runtime.gitbash.path, args: ["--noprofile", "--norc", "-c", command], env };
+    return {
+      command: runtime.gitbash.path,
+      args: ["--noprofile", "--norc", "-c", command],
+      env: { ...bashEnvExtras(runtime.gitbash.path), ...env },
+    };
   }
   return { command: runtime.cmd?.path ?? "cmd.exe", args: ["/d", "/s", "/c", command], env, verbatim: true };
 }
 
 function prependPath(dir: string): string {
-  const base = process.env.PATH ?? "";
-  return base ? `${dir}${path.delimiter}${base}` : dir;
+  const base = process.env.PATH ?? process.env.Path ?? "";
+  // 与 bashEnvExtras 同一套保序去重：前缀目录已在 PATH 里时不重复追加，宿主 PATH 的重复段也一并收敛
+  return mergePathEntries([dir], base, process.platform).join(path.delimiter) || dir;
 }
 
 /* ───────────────────────── 探测实现 ───────────────────────── */
@@ -401,7 +539,7 @@ async function probeRuntimeAsync(): Promise<ProfileRuntime> {
     probeNodeAsync(),
     probeCppAsync(),
   ]);
-  return { cmd, powershell, gitbash, python, node, cpp };
+  return { lsh: true, realBash: resolveRealBash(), cmd, powershell, gitbash, python, node, cpp };
 }
 
 async function probeCmdAsync(): Promise<LocatedExe | null> {
@@ -526,6 +664,9 @@ async function probeCppAsync(): Promise<CppToolchain | null> {
 function syncRuntime(): ProfileRuntime {
   if (syncCache && Date.now() - syncCache.at < CACHE_TTL_MS) return syncCache.runtime;
   const runtime: ProfileRuntime = {
+    lsh: true,
+    // 纯 fs 探测（不问版本），和这里的其它 locate* 同一个成本量级
+    realBash: resolveRealBash(),
     cmd: locateCmd(),
     powershell: locatePowerShell(),
     gitbash: locateGitBash(),
@@ -539,6 +680,9 @@ function syncRuntime(): ProfileRuntime {
 
 function hasRuntimeFor(key: TerminalProfileKey, runtime: ProfileRuntime): boolean {
   switch (key) {
+    case "lsh":
+      // 随应用内置：永远可用（它不需要任何外部依赖）
+      return runtime.lsh;
     case "cmd":
       return runtime.cmd !== null;
     case "powershell":
@@ -570,6 +714,9 @@ function toInfo(key: TerminalProfileKey, runtime: ProfileRuntime): TerminalProfi
 
 function runtimeVersionOf(key: TerminalProfileKey, runtime: ProfileRuntime): string | undefined {
   switch (key) {
+    case "lsh":
+      // 用户/模型都能一眼看出这条命令是谁解析的：真 bash 还是内置兜底
+      return runtime.realBash ? "真 bash（委派）" : "内置解释器（兜底）";
     case "cmd":
       return runtime.cmd?.version;
     case "powershell":

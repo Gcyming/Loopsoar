@@ -14,13 +14,19 @@ function attachmentExt(name: string): string {
   const ext = dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toUpperCase() : "FILE";
   return ext.slice(0, 4);
 }
-import type { PermissionsState, ProviderStatus, WorkspaceRecord } from "./types.js";
+import type { AgentSummary, PermissionsState, ProviderStatus, WorkspaceRecord } from "./types.js";
 import type { ModelGroup } from "./modelGroups.js";
-import { formatContextWindow, supportsImageInput } from "./modelGroups.js";
+import { formatContextWindow, shortModelName, supportsImageInput } from "./modelGroups.js";
 import { usePopover } from "./popover.js";
 import { useLoopsoarApi } from "./useLoopsoarApi.js";
 import { useT, getLanguage, t } from "./i18n.js";
 import Popover from "./AnchoredPopover.js";
+import QuoteChips, { type QuoteChipItem } from "./QuoteChips.js";
+import ExecutorGroup from "./ExecutorGroup.js";
+import ModelMenu from "./ModelMenu.js";
+import { buildQuoteText } from "./quoteSelection.js";
+import { useComposerFileDrop } from "./composerDrop.js";
+import { applyPermissionMode, PERMISSION_MODE_META } from "loopsoar-contracts/schemas";
 
 export interface ComposerProps {
   value: string;
@@ -29,6 +35,8 @@ export interface ComposerProps {
   onSend: (text?: string) => void;
   onStop: () => void;
   busy: boolean;
+  /** 当前轮是否在进行浏览器操作：运行控制条（暂停/终止）仅在此期间显示。 */
+  browserActive?: boolean;
   canSend: boolean;
   mode: "build" | "plan";
   onToggleMode: () => void;
@@ -46,12 +54,26 @@ export interface ComposerProps {
   /** 跨供应商模型清单（按供应商分组）；null = 加载中。 */
   modelGroups: ModelGroup[] | null;
   onChooseModel: (modelId: string, providerId: string) => void;
+  /** 可用智能体（内置 + 外部 CLI）：模型菜单里作为「执行者」分组与供应商并列。 */
+  agents?: AgentSummary[];
+  /** 切换执行者（写默认智能体 + 插入交接提示）。 */
+  onChooseAgent?: (agentId: string) => void;
+  /** 选了某个外部 CLI 的模型：同时切执行者 + 记住该 CLI 的模型。 */
+  onChooseAgentModel?: (agentId: string, modelId: string) => void;
+  /** 菜单里接入新 CLI 后刷新智能体列表（否则新条目要重开菜单才出现）。 */
+  onCliConnected?: () => void;
   effortOptions: string[];
   reasoningEffort: string;
   onReasoningEffortChange: (value: string) => void;
   effortLabel: (value: string) => string;
   permissionLabel: (state: PermissionsState) => string;
   onPickAttachment: () => void;
+  /**
+   * 选中即引用：消息区点了「引用」后由 App 递过来的引用块。
+   * id 变化代表一次新请求（同一段话连点两次也要能再引用一次）。
+   * role 决定胶囊上标「引用自你的提问」还是「引用自回复」。
+   */
+  quoteInsert?: { id: number; text: string; role?: "user" | "assistant" } | null;
   /** 会话级「浏览器控制」开关：关闭（默认）时 browser_* 工具对模型不可见。 */
   browserControl: boolean;
   /** 切换「浏览器控制」（App 落库到会话；草稿态先记待落库标志）。 */
@@ -69,13 +91,12 @@ export interface ComposerProps {
   onAddWorkspace?: () => void;
 }
 
-const PERMISSION_CATEGORIES = [
-  { key: "read", labelKey: "composer.perm.read" },
-  { key: "write", labelKey: "composer.perm.write" },
-  { key: "terminal", labelKey: "composer.perm.terminal" },
-  { key: "browser", labelKey: "composer.perm.browser" },
-  { key: "network", labelKey: "composer.perm.network" },
-] as const;
+/** 权限模式的展示顺序与 i18n key（元信息文案在契约层单一产地）。 */
+const PERMISSION_MODES_UI = PERMISSION_MODE_META.map((item) => ({
+  mode: item.mode,
+  labelKey: `composer.permMode.${item.mode}.label`,
+  descKey: `composer.permMode.${item.mode}.desc`,
+})) as Array<{ mode: (typeof PERMISSION_MODE_META)[number]["mode"]; labelKey: string; descKey: string }>;
 
 interface SlashCommand {
   cmd: string;
@@ -120,6 +141,7 @@ function Composer({
   onSend,
   onStop,
   busy,
+  browserActive = false,
   canSend,
   mode,
   onToggleMode,
@@ -136,12 +158,17 @@ function Composer({
   onCloseModelMenu,
   modelGroups,
   onChooseModel,
+  agents = [],
+  onChooseAgent,
+  onChooseAgentModel,
+  onCliConnected,
   effortOptions,
   reasoningEffort,
   onReasoningEffortChange,
   effortLabel,
   permissionLabel,
   onPickAttachment,
+  quoteInsert,
   browserControl,
   onToggleBrowserControl,
   onCommand,
@@ -260,6 +287,32 @@ function Composer({
   };
 
   /**
+   * 选中即引用：引用块以「胶囊」形式停在输入框上方（不进 textarea 正文）。
+   *
+   * 为什么不直接 insertText 到光标处：那样引用和用户自己打的字长得一模一样，
+   * 用户看不到任何反馈（原始诉求就是「引用后输入框无反馈」），而且想删只能手工选中文本。
+   * 现在：胶囊可单独删除，发送时才序列化成 Markdown 引用块。
+   * 依赖只看 id：同一段话连点两次 = 两条独立引用。
+   */
+  const [quotes, setQuotes] = React.useState<QuoteChipItem[]>([]);
+  /** 刚收到引用时让输入框闪一下强调色边框，把「已经进来了」这个事实说清楚。 */
+  const [quoteFlash, setQuoteFlash] = React.useState(false);
+  const lastQuoteIdRef = React.useRef<number | null>(null);
+  React.useEffect(() => {
+    if (!quoteInsert || lastQuoteIdRef.current === quoteInsert.id) return;
+    lastQuoteIdRef.current = quoteInsert.id;
+    setQuotes((prev) => [...prev, { id: quoteInsert.id, text: quoteInsert.text, role: quoteInsert.role ?? "assistant" }]);
+    setQuoteFlash(true);
+    textareaRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [quoteInsert?.id]);
+  React.useEffect(() => {
+    if (!quoteFlash) return;
+    const timer = window.setTimeout(() => setQuoteFlash(false), 700);
+    return () => window.clearTimeout(timer);
+  }, [quoteFlash]);
+
+  /**
    * 输入框附件：拖入/粘贴/选择后成为 chips（不再往输入框塞路径文本），
    * 发送时才序列化成附件标记（主进程据此读取图片像素 / 文档路径）。
    */
@@ -269,12 +322,19 @@ function Composer({
   const removeAttachment = (path: string): void => {
     setAttachments((prev) => prev.filter((item) => item.path !== path));
   };
+  // 拖放：高亮 + 兜底提示（preload 正常时 markHandled 取消提示，逻辑见 composerDrop.ts）。
+  const fileDrop = useComposerFileDrop({ onUnavailable: () => notify(tr("composer.dropUnavailable")) });
   const addAttachments = (paths: string[]): void => {
     const cleaned = paths.map((value) => value.trim()).filter(Boolean);
     if (cleaned.length === 0) return;
     const known = new Set(attachments.map((item) => item.path));
     const fresh = cleaned.filter((path) => !known.has(path));
-    if (fresh.length === 0) return;
+    // 重复添加（同一次拖放先后走了 preload 与 onDrop）：不重复弹提示，也不重复进 chip。
+    if (fresh.length === 0) {
+      fileDrop.markHandled();
+      return;
+    }
+    fileDrop.markHandled();
     setAttachments((prev) => {
       const seen = new Set(prev.map((item) => item.path));
       const next = [...prev];
@@ -471,22 +531,45 @@ function Composer({
    * 发送入口（Enter 与发送按钮共用）：运行中直接 onSend（App 走 steer 注入，不打断生成）。
    * 「运行中且输入为空」的中断动作由主按钮状态机单独处理（onStop，不经此函数）。
    */
+  /**
+   * 模型胶囊该显示什么。
+   *
+   * 关键：外部 CLI 执行时，真正跑的是**它自己**的模型，不是供应商里那一行。
+   * 以前这里恒显示 provider.model，于是切到 OpenCode 之后胶囊纹丝不动 ——
+   * 用户看到的「模型没变」其实是「显示的东西跟实际执行者无关」。
+   */
+  const activeAgent = agents.find((agent) => agent.isDefault) ?? null;
+  const chipModelLabel = activeAgent?.cliKind
+    ? // 只显示模型名：这一格是「用什么模型」，执行者已经在菜单/状态栏里说过了（用户要求）。
+      shortModelName(activeAgent.cliModel) || tr("composer.executorDefaultModel")
+    : provider?.configured
+      ? (provider.model ?? "")
+      : tr("composer.modelUnconfigured");
+
   const requestSend = (): void => {
-    // 附件序列化为标记放在正文前；只有附件、没有文字时也允许发送。
+    // 顺序：引用块 → 附件标记 → 用户正文。引用在前，模型读到的就是「先看引用、再看问题」；
+    // 只有引用/附件、没有文字时也允许发送（用户可能就是想「就这段你怎么看」）。
     const composed = [
+      ...quotes.map((item) =>
+        buildQuoteText(item, {
+          fromUser: tr("chat.quoteFromUser"),
+          fromAssistant: tr("chat.quoteFromAssistant"),
+        }).trimEnd(),
+      ),
       ...attachments.map((item) => tr("composer.insertAttachment", { path: item.path })),
       value.trim(),
     ]
       .filter(Boolean)
-      .join("\n");
+      .join("\n\n");
     if (!composed) return;
     onSend(composed);
     setAttachments([]);
+    setQuotes([]);
   };
   // 主按钮三态：运行中+空输入 = 中断（不禁用）；运行中+有输入 = 转向发送；
   // 非运行中 = 普通发送（无可发送内容时禁用）。
   const interruptMode = busy && value.trim() === "";
-  const sendDisabled = !busy && !canSend && attachments.length === 0;
+  const sendDisabled = !busy && !canSend && attachments.length === 0 && quotes.length === 0;
   usePopover("composer-perm", openMenu === "perm", (next) => {
     if (!next) setOpenMenu(null);
   });
@@ -518,11 +601,12 @@ function Composer({
     setOpenMenu(null);
     onOpenModelMenu();
   };
-  const adjustPermission = (category: "read" | "write" | "terminal" | "network" | "browser", value: "allow" | "confirm" | "deny"): void => {
+  /** 顶部权限 chip 只切四档模式；细粒度类别仅保留在设置页（自定义）。 */
+  const adjustPermissionMode = (mode: (typeof PERMISSION_MODES_UI)[number]["mode"]): void => {
     if (!permSummary) return;
     onPermissionChange({
       ...permSummary,
-      permissions: { ...permSummary.permissions, [category]: value },
+      permissions: applyPermissionMode(permSummary.permissions, mode),
     });
   };
 
@@ -564,17 +648,11 @@ function Composer({
 
   return (
     <div
-      style={styles.composer}
+      style={fileDrop.dragActive ? { ...styles.composer, ...styles.composerDragActive } : styles.composer}
       data-composer-dropzone="true"
-      onDragOver={(event) => {
-        // 阻止 Chromium 默认的「把文件拖到窗口 = 导航到 file://」行为。
-        if (event.dataTransfer?.types?.includes("Files")) event.preventDefault();
-      }}
-      onDrop={(event) => {
-        if (event.dataTransfer?.types?.includes("Files")) event.preventDefault();
-      }}
+      {...fileDrop.dropProps}
     >
-      {busy ? (
+      {busy && browserActive ? (
         <div style={styles.runBar} data-testid="composer-run-bar">
           <div style={styles.runBarHead}>
             <span style={{ ...styles.runDot, ...(paused ? styles.runDotPaused : {}) }} aria-hidden />
@@ -662,6 +740,7 @@ function Composer({
           <span style={styles.measureChip}>{tr("composer.stop")}</span>
           <span style={styles.measureChip}>{tr("composer.send")}</span>
         </div>
+        <QuoteChips items={quotes} onRemove={(id) => setQuotes((prev) => prev.filter((item) => item.id !== id))} />
         {attachments.length > 0 ? (
           <div style={styles.attachmentRow} data-testid="composer-attachments">
             {attachments.map((item) => (
@@ -692,7 +771,12 @@ function Composer({
           onKeyDown={handleTextareaKeyDown}
           onPaste={handlePaste}
           placeholder={tr("composer.placeholder")}
-          style={styles.textarea}
+          style={{
+            ...styles.textarea,
+            // 刚接到引用时边框闪 700ms：视觉上「引用已经进来了」。
+            ...(quoteFlash ? { boxShadow: `0 0 0 2px ${BRAND.ochreSoft}`, borderRadius: 8 } : {}),
+            transition: "box-shadow 220ms ease",
+          }}
           rows={3}
           aria-label={tr("composer.placeholder")}
         />
@@ -756,33 +840,32 @@ function Composer({
               <Icon name="check" size={13} style={compactUi ? undefined : { marginRight: 4 }} />
               {compactUi ? null : permSummary ? permissionLabel(permSummary) : tr("composer.permissionFallback")}
             </button>
-            <Popover anchorRef={permAnchorRef} open={openMenu === "perm" && Boolean(permSummary)} onClose={() => setOpenMenu(null)} width={260}>
+            <Popover anchorRef={permAnchorRef} open={openMenu === "perm" && Boolean(permSummary)} onClose={() => setOpenMenu(null)} width={280}>
                 <div style={styles.modelMenuHead}>{tr("composer.permMenuTitle")}</div>
-                {PERMISSION_CATEGORIES.map((category) => (
-                  <div key={category.key} style={styles.permRow}>
-                    <span style={styles.permCat}>{tr(category.labelKey)}</span>
-                    <span style={styles.permSeg}>
-                      {(["allow", "confirm", "deny"] as const).map((decision) => (
-                        <button
-                          key={decision}
-                          type="button"
-                          className="perm-seg"
-                          style={{
-                            ...styles.permSegBtn,
-                            ...(permSummary?.permissions[category.key] === decision ? styles.permSegBtnOn : {}),
-                          }}
-                          onClick={() => adjustPermission(category.key, decision)}
-                        >
-                          {decision === "allow"
-                            ? tr("composer.perm.allow")
-                            : decision === "confirm"
-                              ? tr("composer.perm.confirm")
-                              : tr("composer.perm.deny")}
-                        </button>
-                      ))}
-                    </span>
-                  </div>
-                ))}
+                {PERMISSION_MODES_UI.map((item) => {
+                  const active = permSummary?.permissions.mode === item.mode;
+                  return (
+                    <button
+                      key={item.mode}
+                      type="button"
+                      className="perm-mode"
+                      style={{ ...styles.permModeItem, ...(active ? styles.permModeItemOn : {}) }}
+                      aria-pressed={active}
+                      title={tr(item.descKey)}
+                      onClick={() => {
+                        adjustPermissionMode(item.mode);
+                        setOpenMenu(null);
+                      }}
+                    >
+                      <span style={styles.permModeRow}>
+                        <span style={styles.permModeName}>{tr(item.labelKey)}</span>
+                        {active ? <Icon name="check" size={12} /> : null}
+                      </span>
+                      <span style={styles.permModeDesc}>{tr(item.descKey)}</span>
+                    </button>
+                  );
+                })}
+                <div style={styles.permModeNote}>{tr("composer.permModeCustomHint")}</div>
                 <div
                   role="button"
                   tabIndex={0}
@@ -801,7 +884,7 @@ function Composer({
                 >
                   {tr("composer.permOpenFull")}
                 </div>
-              </Popover>
+            </Popover>
           </span>
 
           <span ref={modelAnchorRef} style={styles.anchor} data-popover-trigger>
@@ -809,100 +892,33 @@ function Composer({
               type="button"
               className="chip"
               style={{ ...styles.chip, ...(compactUi ? styles.chipCompact : {}) }}
-              title={tr("composer.modelChipTitle", {
-                model: `${provider?.configured ? (provider.model ?? "") : tr("composer.modelUnconfigured")}${compactUi ? tr("composer.compactHint") : ""}`,
-              })}
-              aria-label={tr("composer.modelChipTitle", { model: provider?.configured ? (provider.model ?? "") : tr("composer.modelUnconfigured") })}
+              title={tr("composer.modelChipTitle", { model: chipModelLabel })}
+              aria-label={tr("composer.modelChipTitle", { model: chipModelLabel })}
               onClick={openModelMenuSafely}
             >
               <Icon name="cloud-upload" size={13} style={compactUi ? undefined : { marginRight: 4 }} />
-              {compactUi ? null : provider?.configured ? (provider.model ?? "") : tr("composer.modelUnconfigured")}
+              {compactUi ? null : chipModelLabel}
             </button>
             <Popover anchorRef={modelAnchorRef} open={modelMenuOpen} onClose={onCloseModelMenu} width={340}>
-              <div style={styles.modelMenuHead}>{tr("composer.modelMenuTitle")}</div>
-              {effortOptions.length > 0 ? (
-                <div style={styles.effortSection}>
-                  <div style={styles.modelMenuHead}>{tr("composer.effortSection")}</div>
-                  <div style={styles.effortRow}>
-                    {["", ...effortOptions].map((effort) => (
-                      <button
-                        key={effort || "off"}
-                        type="button"
-                        className="chip"
-                        style={{ ...styles.chip, ...(reasoningEffort === effort ? styles.chipActive : {}) }}
-                        onClick={() => onReasoningEffortChange(effort)}
-                        title={effort || tr("composer.effortOff")}
-                      >
-                        {effortLabel(effort).replace(/^(推理：|Reasoning:\s*)/i, "")}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : null}
-              {modelGroups === null ? (
-                <div style={styles.modelMenuItem}>{tr("composer.modelMenuLoading")}</div>
-              ) : modelGroups.length === 0 ? (
-                <div style={styles.modelMenuItem}>{tr("composer.modelMenuEmpty")}</div>
-              ) : (
-                modelGroups.map((group) => (
-                  <div key={group.providerId} style={styles.modelGroup}>
-                    <div style={styles.modelGroupHead}>
-                      <span style={styles.modelGroupName}>{group.provider}</span>
-                      {group.plan ? (
-                        <span style={styles.modelGroupBadge}>
-                          {tr(group.plan === "go" ? "composer.modelPlanGo" : "composer.modelPlanPayg")}
-                        </span>
-                      ) : null}
-                      {group.active ? <span style={styles.modelGroupBadge}>{tr("composer.modelCurrent")}</span> : null}
-                      <span style={styles.modelGroupHost} title={group.baseUrl}>
-                        {group.baseUrl.replace(/^https?:\/\//, "").slice(0, 28)}
-                      </span>
-                    </div>
-                    {group.models.map((model) => {
-                      const current = group.active && model.id === provider?.model;
-                      // 紧凑能力提示：上下文窗口（1M/131K）+ 图片输入徽标；无值不渲染，避免菜单变宽。
-                      const contextLabel = formatContextWindow(model.contextWindow);
-                      const imageInput = supportsImageInput(model.vision, model.inputModalities);
-                      return (
-                        <button
-                          key={`${group.providerId}-${model.id}`}
-                          type="button"
-                          className="model-item"
-                          style={{ ...styles.modelMenuItem, ...(current ? styles.modelMenuItemActive : {}) }}
-                          onClick={() => onChooseModel(model.id, group.providerId)}
-                          title={`${group.provider} · ${model.id}${contextLabel ? ` · ${contextLabel}` : ""}${imageInput ? ` · ${tr("composer.modelBadge.image")}` : ""}${model.thinkingEfforts?.length ? ` · ${model.thinkingEfforts.join("/")}` : ""}`}
-                        >
-                          <span style={styles.modelItemName}>
-                            {model.id}
-                            {contextLabel ? <span style={styles.modelHint}>{contextLabel}</span> : null}
-                            {model.thinking ? <span style={styles.modelBadge}>{tr("composer.modelBadge.thinking")}</span> : null}
-                            {imageInput ? <span style={styles.modelBadge}>{tr("composer.modelBadge.image")}</span> : null}
-                          </span>
-                          {current ? <Icon name="check" size={12} /> : null}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ))
-              )}
-              <div
-                role="button"
-                tabIndex={0}
-                className="model-item"
-                style={{ ...styles.modelMenuItem, ...styles.modelMenuFoot }}
-                onClick={() => {
+              <ModelMenu
+                api={api}
+                agents={agents}
+                modelGroups={modelGroups}
+                provider={provider}
+                effortOptions={effortOptions}
+                reasoningEffort={reasoningEffort}
+                effortLabel={effortLabel}
+                onReasoningEffortChange={onReasoningEffortChange}
+                onChooseModel={onChooseModel}
+                onChooseAgent={onChooseAgent}
+                onChooseAgentModel={onChooseAgentModel}
+                onCliConnected={onCliConnected}
+                onManage={() => {
                   onCloseModelMenu();
                   onOpenSettings("providers");
                 }}
-                onKeyDown={(event) => {
-                  if (event.key !== "Enter" && event.key !== " ") return;
-                  event.preventDefault();
-                  onCloseModelMenu();
-                  onOpenSettings("providers");
-                }}
-              >
-                {tr("composer.modelMenuManage")}
-              </div>
+                styles={styles}
+              />
             </Popover>
           </span>
 
@@ -1039,6 +1055,16 @@ const styles: Record<string, React.CSSProperties> = {
   // 只让「输入框本身」是一个独立色块：外层保持会话栏底色（raised），
   // 卡片下沉到更深的 ink 一档并保留圆角，形成清晰的凹陷输入区，而不是把周围整条涂深。
   composer: { flex: "none", padding: "10px 12px 8px" },
+  /**
+   * 拖入高亮：不改底色（那会让整条会话栏闪一下），只加一圈品牌赭石的虚线与淡色底，
+   * 松手后立即恢复——用现有 BRAND token，不新造颜色。
+   */
+  composerDragActive: {
+    outline: `1px dashed ${BRAND.ochre}`,
+    outlineOffset: -4,
+    borderRadius: 12,
+    background: BRAND.ochreSoft,
+  },
   runBar: {
     marginBottom: 8,
     border: `1px solid ${BRAND.border}`,
@@ -1056,9 +1082,9 @@ const styles: Record<string, React.CSSProperties> = {
     flexShrink: 0,
   },
   runDotPaused: { background: BRAND.ochre, boxShadow: `0 0 8px ${BRAND.ochre}` },
-  runLabel: { fontSize: 11.5, fontWeight: 700, color: BRAND.linen, flexShrink: 0 },
+  runLabel: { fontSize: 12, fontWeight: 700, color: BRAND.linen, flexShrink: 0 },
   runHint: {
-    fontSize: 10.5,
+    fontSize: 11,
     color: BRAND.linenFaint,
     whiteSpace: "nowrap",
     overflow: "hidden",
@@ -1071,7 +1097,7 @@ const styles: Record<string, React.CSSProperties> = {
     color: BRAND.linenMuted,
     borderRadius: 7,
     padding: "3px 10px",
-    fontSize: 11.5,
+    fontSize: 12,
     cursor: "pointer",
     flexShrink: 0,
   },
@@ -1081,7 +1107,7 @@ const styles: Record<string, React.CSSProperties> = {
     color: BRAND.ochreHover,
     borderRadius: 7,
     padding: "3px 10px",
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: 700,
     cursor: "pointer",
     flexShrink: 0,
@@ -1092,7 +1118,7 @@ const styles: Record<string, React.CSSProperties> = {
     color: BRAND.danger,
     borderRadius: 7,
     padding: "3px 10px",
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: 700,
     cursor: "pointer",
     flexShrink: 0,
@@ -1105,7 +1131,7 @@ const styles: Record<string, React.CSSProperties> = {
     flexDirection: "column",
     gap: 6,
   },
-  resumeQuestion: { fontSize: 11.5, color: BRAND.linen, fontWeight: 600 },
+  resumeQuestion: { fontSize: 12, color: BRAND.linen, fontWeight: 600 },
   resumeInput: {
     width: "100%",
     boxSizing: "border-box",
@@ -1125,7 +1151,7 @@ const styles: Record<string, React.CSSProperties> = {
     maxWidth: 240,
     height: 26,
     padding: "0 10px",
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: 600,
     display: "inline-flex",
     alignItems: "center",
@@ -1175,7 +1201,7 @@ const styles: Record<string, React.CSSProperties> = {
   workspaceList: { display: "flex", flexDirection: "column", gap: 1, maxHeight: 240, overflowY: "auto" },
   workspaceItem: { display: "flex", alignItems: "center", gap: 2, width: "100%", padding: "6px 8px", border: "none", borderRadius: 6, background: "transparent", color: BRAND.linen, fontSize: 12, cursor: "pointer", textAlign: "left" },
   workspaceItemName: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
-  workspaceEmpty: { padding: "8px", fontSize: 11.5, color: BRAND.linenFaint },
+  workspaceEmpty: { padding: "8px", fontSize: 12, color: BRAND.linenFaint },
   workspaceDivider: { height: 1, background: BRAND.border, margin: "4px 0" },
   workspaceAdd: { display: "flex", alignItems: "center", width: "100%", padding: "6px 8px", border: "none", borderRadius: 6, background: "transparent", color: BRAND.linenMuted, fontSize: 12, cursor: "pointer", textAlign: "left" },
   composerBox: {
@@ -1268,20 +1294,43 @@ const styles: Record<string, React.CSSProperties> = {
   },
   /** 中断态：运行中且输入为空时，主按钮切换为「停止」动作（红色强调，不禁用）。 */
   sendBtnInterrupt: { background: BRAND.danger },
-  modelMenuHead: { fontSize: 10.5, color: BRAND.linenFaint, padding: "2px 4px 6px" },
-  permRow: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, padding: "3px 4px" },
-  permCat: { fontSize: 11, color: BRAND.linenMuted },
-  permSeg: { display: "inline-flex", gap: 2 },
-  permSegBtn: {
-    padding: "1px 6px",
+  /** 菜单顶部搜索框：与菜单同色，只靠一行细边框区分。 */
+  modelSearch: {
+    width: "100%",
+    boxSizing: "border-box",
+    padding: "7px 10px",
+    margin: "2px 0 4px",
+    border: "1px solid rgba(255,255,255,0.10)",
+    borderRadius: 8,
+    background: "rgba(255,255,255,0.04)",
+    color: "inherit",
+    fontSize: 13,
+    outline: "none",
+  },
+  modelMenuHead: { fontSize: 11, color: BRAND.linenFaint, padding: "2px 4px 6px" },
+  permModeItem: {
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "flex-start",
+    gap: 2,
+    width: "100%",
+    padding: "6px 8px",
     borderRadius: 6,
-    border: `1px solid ${BRAND.border}`,
+    border: `1px solid transparent`,
     background: "transparent",
-    color: BRAND.linenFaint,
-    fontSize: 10.5,
+    color: BRAND.linenMuted,
+    textAlign: "left",
     cursor: "pointer",
   },
-  permSegBtnOn: { color: BRAND.ochreHover, borderColor: BRAND.ochre, background: "rgba(var(--ls-accent-rgb, 200, 118, 60),0.12)" },
+  permModeItemOn: {
+    color: BRAND.ochreHover,
+    borderColor: BRAND.ochre,
+    background: "rgba(var(--ls-accent-rgb, 200, 118, 60),0.12)",
+  },
+  permModeRow: { display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" },
+  permModeName: { fontSize: 12, fontWeight: 600 },
+  permModeDesc: { fontSize: 10, color: BRAND.linenFaint, lineHeight: 1.4 },
+  permModeNote: { fontSize: 10, color: BRAND.linenFaint, padding: "6px 8px 2px", lineHeight: 1.4 },
   modelMenuItem: {
     display: "flex",
     alignItems: "center",
@@ -1292,7 +1341,7 @@ const styles: Record<string, React.CSSProperties> = {
     border: "none",
     background: "transparent",
     color: BRAND.linenMuted,
-    fontSize: 11.5,
+    fontSize: 12,
     cursor: "pointer",
     textAlign: "left",
   },
@@ -1307,21 +1356,24 @@ const styles: Record<string, React.CSSProperties> = {
     flexShrink: 0,
   },
   /** 模型名后的紧凑能力提示（上下文窗口 1M/131K 等），只在有值时渲染。 */
-  modelHint: { fontSize: 9.5, color: BRAND.linenFaint, flexShrink: 0, fontVariantNumeric: "tabular-nums" },
-  modelMenuErr: { fontSize: 10.5, color: "#f0a35e", padding: "4px 6px" },
+  modelHint: { fontSize: 10, color: BRAND.linenFaint, flexShrink: 0, fontVariantNumeric: "tabular-nums" },
+  modelMenuErr: { fontSize: 11, color: "#f0a35e", padding: "4px 6px" },
   effortSection: { borderTop: `1px solid ${BRAND.border}`, marginTop: 6, paddingTop: 4 },
   effortRow: { display: "flex", gap: 4, flexWrap: "wrap", padding: "0 2px" },
   modelGroup: { borderTop: `1px solid ${BRAND.border}`, padding: "4px 0" },
-  modelGroupHead: { display: "flex", alignItems: "center", gap: 6, padding: "3px 6px 4px" },
-  modelGroupName: { fontSize: 11, fontWeight: 650, color: BRAND.linen },
+  // 供应商头一行：名字可收缩（省略号），徽标不收缩。min-width:0 是省略号生效的前提，
+  // nowrap 保证徽标永远不会被挤到第二行（用户 2026-12-13 反馈的错位）。
+  modelGroupHead: { display: "flex", alignItems: "center", gap: 6, padding: "3px 6px 4px", minWidth: 0, flexWrap: "nowrap", overflow: "hidden" },
+  modelGroupName: { fontSize: 11, fontWeight: 650, color: BRAND.linen, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   modelGroupBadge: {
     fontSize: 9,
     padding: "0 4px",
     borderRadius: 999,
     color: BRAND.ochreHover,
     border: `1px solid ${BRAND.ochre}`,
+    flexShrink: 0,
+    whiteSpace: "nowrap",
   },
-  modelGroupHost: { marginLeft: "auto", fontSize: 9.5, color: BRAND.linenFaint, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
   modelMenuFoot: {
     width: "100%",
     marginTop: 6,

@@ -96,4 +96,8 @@ export class MockLlmClient implements LlmClient {
 export { createOpenAiClient, normalizeUsage } from "./openai.js";
 export type { OpenAiClientOptions, NormalizedUsage } from "./openai.js";
 
+// 加密/不透明推理的识别（`rt1.0.<base64url>`）：LLM 客户端与输出管道共用同一判据。
+export { createOpaqueReasoningGuard, isOpaqueReasoning } from "./opaqueReasoning.js";
+export type { OpaqueReasoningGuard } from "./opaqueReasoning.js";
+
 export * from "./anthropic.js";

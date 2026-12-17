@@ -45,6 +45,30 @@ import {
   type SessionStreamMeta,
 } from "./chatStreamState.js";
 import { nextId } from "./ids.js";
+import { KERNEL_RESUME_WINDOW_LIMIT, resumeFromKernelWindow } from "./kernelReplayMerge.js";
+import type { KernelWireEvent } from "./kernelStreamState.js";
+
+/**
+ * 拉一次内核事件窗口（重进续读的数据来源）。
+ *
+ * 为什么在恢复路径里单独拉一次：进行中的这一轮**还没落库**（`sessions.append` 要等本轮结束），
+ * `chat.history` 里根本没有它；内核事件日志是唯一带正文的事实源。拉不到（旧壳层未登记、
+ * 会话不存在、主进程日志已裁）就返回空数组，保持纯 chat:history 的行为，绝不清空已有消息。
+ */
+async function fetchKernelWindow(api: LoopsoarAPI, sessionId: string): Promise<KernelWireEvent[]> {
+  try {
+    const events = api.kernel?.events;
+    if (typeof events !== "function") return [];
+    const result = await events.call(api.kernel, {
+      cursor: 0,
+      sessionId,
+      limit: KERNEL_RESUME_WINDOW_LIMIT,
+    });
+    return Array.isArray(result?.events) ? (result.events as KernelWireEvent[]) : [];
+  } catch {
+    return [];
+  }
+}
 
 /** 最小 ref 形状（只要 current 可读写；避免依赖 React 版本里的 RefObject 命名差异）。 */
 interface MutableRef<T> {
@@ -129,12 +153,24 @@ export function useBootstrapData(options: BootstrapDataOptions): void {
         // 恢复上次会话（设置 · 通用 · 恢复上次会话）
         if (prefs.restoreSession) {
           const history = await api.chat.history().catch(() => null);
-          if (history?.session?.messages?.length) {
-            sessionIdRef.current = history.session.sessionId;
-            const restored = restoreMessages(history.session.messages, nextId);
+          const session = history?.session ?? null;
+          if (session?.sessionId) {
+            sessionIdRef.current = session.sessionId;
+            const restored = restoreMessages(session.messages, nextId);
+            // 重进续读：history 里没有"进行中的这一轮"，从内核事件窗口把已生成的正文补回来。
+            // 与历史在**同一拍**合并（不再等另一个 hook 异步重放）：否则两边各自 setMessages
+            // 会互相覆盖，界面刷新一下又回到"只有呼吸灯"。
+            const events = await fetchKernelWindow(api, session.sessionId);
+            const merged = resumeFromKernelWindow(restored, events).messages;
             // 只在界面仍为空时恢复：避免异步历史把用户刚发出的消息覆盖掉（曾导致"回复消失"）
-            setMessages((prev) => (prev.length === 0 ? restored : prev));
-            sessionCacheRef.current.set(history.session.sessionId, restored);
+            setMessages((prev) => (prev.length === 0 ? merged : prev));
+            // 缓存必须同步写：后续 chat:stream / kernel:push 的增量都经 updateSessionMessages
+            // 读缓存再累加。续读钩子可能已先写入一部分，取更长的那份（两边都按文本去重，不会双份）。
+            const cached = sessionCacheRef.current.get(session.sessionId) ?? [];
+            sessionCacheRef.current.set(
+              session.sessionId,
+              cached.length > merged.length ? cached : merged,
+            );
           }
         }
       }
@@ -545,7 +581,12 @@ export function useChatStreamEvents(options: ChatStreamEventOptions): void {
           return api.on("chat:running", (payload) => {
             const list = (payload as { sessionIds?: string[] } | null)?.sessionIds;
             const sid = sessionIdRef.current;
-            if (Array.isArray(list)) setBusy(Boolean(sid && list.includes(sid)));
+            // 只提升，不降级。
+            //
+            // 这条通道是「渲染器重载后补推」的恢复信号，快照可能比当前真实状态旧半拍：
+            // 一旦拿它把 busy 置回 false，界面就会出现「正在输出…69s」但按钮变回发送、
+            // 停止键点了没反应（用户实际遇到的就是这个）。收尾只由 done/error 负责。
+            if (Array.isArray(list) && sid && list.includes(sid)) setBusy(true);
           });
         } catch {
           return () => {};

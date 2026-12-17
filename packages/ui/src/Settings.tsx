@@ -1,17 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { LAYOUT } from "loopsoar-contracts/layout";
+import { applyPermissionMode, PERMISSION_MODE_META } from "loopsoar-contracts/schemas";
 import { BADGE } from "./theme.js";
 import BrandWordmark from "./BrandWordmark.js";
-import { Area, Btn, CategoryCombo, Combo, Field, Head, In, Kv, S, SaveBtn, Seg, Stat, Toggle } from "./settingsUi.js";
+import { Area, Btn, CategoryCombo, Combo, Field, Head, In, Kv, ProviderToast, S, SaveBtn, Seg, Stat, Toggle } from "./settingsUi.js";
 import {
   HEADER_TEMPLATE_VARIABLES,
 } from "loopsoar-contracts/headerTemplate";
-import { formatHeaderLines, localized, parseHeaderLines } from "./settingsModel.js";
+import { formatHeaderLines, localized, parseHeaderLines, SEARCH_ENGINE_OPTIONS } from "./settingsModel.js";
 import { formatModalities, mergeFetchedProviderModels, modalitiesToInput, openCodePlanLabel, parseModalitiesInput, parseProviderTokenInput, PROVIDER_MODEL_TOKEN_LIMIT, findProviderTokenLimitIssue, triStateToValue, valueToTriState, type ProviderCapabilityMeta } from "./modelGroups.js";
 import { Icon } from "./Icon.js";
 import AppearanceSettingsSection from "./AppearanceSettingsSection.js";
 import { LoopStudioSection } from "./LoopStudioSection.js";
+import AgentSettingsSection from "./AgentSettingsSection.js";
+import AboutSettingsSection from "./AboutSettingsSection.js";
 import { SchedulesSection } from "./SchedulesSection.js";
 import RulesSettingsSection from "./RulesSettingsSection.js";
 import BrowserExtensionsSection from "./BrowserExtensionsSection.js";
@@ -21,7 +24,7 @@ import TerminalDiagnosticsSection from "./TerminalDiagnosticsSection.js";
 import SkillsSection from "./SkillsSection.js";
 import TraceSection from "./TraceSection.js";
 import MemorySettingsSection from "./MemorySettingsSection.js";
-import { AgentInsightSection } from "./AgentInsightSection.js";
+import { AgentInsightSection } from "./AgentInsightSection.js"; import RemoteDeviceSection from "./RemoteDeviceSection.js";
 import AboutToolsSection from "./AboutToolsSection.js";
 import { setLanguage, useT } from "./i18n.js";
 import type {
@@ -41,13 +44,6 @@ import type {
 import type { SectionId } from "./settingsSections.js";
 import { SettingsNav } from "./SettingsNav.js";
 import { SettingsGeneralExtras } from "./SettingsGeneralExtras.js";
-
-/** 可选搜索引擎（与 Preferences.searchEngine 枚举一致；只保留三家，DuckDuckGo 已下线）。 */
-const SEARCH_ENGINE_OPTIONS: { id: Preferences["searchEngine"]; name: string; host: string }[] = [
-  { id: "bing", name: "Bing", host: "bing.com" },
-  { id: "google", name: "Google", host: "google.com" },
-  { id: "baidu", name: "百度", host: "baidu.com" },
-];
 
 export default function Settings({ api, onClose, onPreferencesSaved, initialSection, onOpenOnboarding, onOpenUrl, fullPage = false }: {
   api: LoopsoarAPI | null; onClose: () => void; onPreferencesSaved?: (p: Preferences) => void; initialSection?: SectionId;
@@ -330,6 +326,9 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
           />
         );
 
+      case "agent":
+        return <AgentSettingsSection api={api} loops={loopInfo?.loops ?? []} onNotice={ok} onError={bad} />;
+
       case "loop":
         return (
           <LoopStudioSection
@@ -421,10 +420,10 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
           <Field anchor="restoreSession" l={tr("settings.general.restoreSession")}><Toggle v={prefs.restoreSession} on={(x) => setPrefs({ ...prefs, restoreSession: x })} /></Field>
           <Field anchor="closeBehavior" l={tr("settings.general.closeBehavior")} h={tr("settings.general.closeBehaviorHint")}>
             <Seg
-              v={prefs.closeBehavior ?? "quit"}
+              v={prefs.closeBehavior ?? "tray"}
               opts={[
-                ["quit", tr("settings.general.closeQuit")],
                 ["tray", tr("settings.general.closeTray")],
+                ["quit", tr("settings.general.closeQuit")],
               ]}
               on={(x) => setPrefs({ ...prefs, closeBehavior: x as "quit" | "tray" })}
             />
@@ -438,9 +437,9 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
           </Field>
           <Field l={tr("settings.general.maxToolCalls")} h={tr("settings.general.maxToolCallsHint")}>
             <In
-              v={String(prefs.agentMaxToolCalls ?? 100)}
-              ph="100"
-              on={(x) => setPrefs({ ...prefs, agentMaxToolCalls: Math.max(1, Math.min(2000, Number(x) || 100)) })}
+              v={String(prefs.agentMaxToolCalls ?? 400)}
+              ph="400"
+              on={(x) => setPrefs({ ...prefs, agentMaxToolCalls: Math.max(1, Math.min(2000, Number(x) || 400)) })}
             />
           </Field>
           <Field l={tr("settings.general.repeatWarn")} h={tr("settings.general.repeatWarnHint")}>
@@ -469,19 +468,29 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
         const catDesc = (c: PermissionCategory): string => localized(tr, `settings.permissions.cat.${c.key}.desc`, c.description);
         return perms ? (<div>
           <Head t={tr("settings.permissions.head")} h={tr("settings.permissions.headHint")} />
-          {perms.categories.map((c) => (
-            <Field key={c.key} l={catLabel(c)} h={catDesc(c)}>
-              <Seg
-                v={perms.permissions[c.key as keyof typeof perms.permissions] as string}
-                opts={[
-                  ["allow", tr("settings.permissions.allow")],
-                  ["confirm", tr("settings.permissions.ask")],
-                  ["deny", tr("settings.permissions.deny")],
-                ]}
-                on={(x) => setPerms({ ...perms, permissions: { ...perms.permissions, [c.key]: x } })}
-              />
-            </Field>
-          ))}
+          <Field l={tr("settings.permissions.mode")} h={tr("settings.permissions.modeHint")}>
+            <Seg
+              v={perms.permissions.mode ?? "manual"}
+              opts={PERMISSION_MODE_META.map((item) => [item.mode, tr(`settings.permissions.mode.${item.mode}`)] as [string, string])}
+              on={(x) => setPerms({ ...perms, permissions: applyPermissionMode(perms.permissions, x as typeof PERMISSION_MODE_META[number]["mode"]) })}
+            />
+          </Field>
+          <div style={S.note}>{tr(`settings.permissions.mode.${perms.permissions.mode ?? "manual"}.desc`)}</div>
+          {(perms.permissions.mode ?? "manual") === "custom"
+            ? perms.categories.map((c) => (
+                <Field key={c.key} l={catLabel(c)} h={catDesc(c)}>
+                  <Seg
+                    v={perms.permissions[c.key as keyof typeof perms.permissions] as string}
+                    opts={[
+                      ["allow", tr("settings.permissions.allow")],
+                      ["confirm", tr("settings.permissions.ask")],
+                      ["deny", tr("settings.permissions.deny")],
+                    ]}
+                    on={(x) => setPerms({ ...perms, permissions: { ...perms.permissions, [c.key]: x } })}
+                  />
+                </Field>
+              ))
+            : null}
           <div style={S.note}>
             {tr("settings.permissions.confirmDangerousFixed")}
           </div>
@@ -1132,7 +1141,7 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
         return <RulesSettingsSection api={api} onNotice={ok} onError={bad} />;
 
       // 引擎：Loopsoar 核心现状 + 小芽现状（同一时刻采样，合成一页看）。
-      case "engine": return <AgentInsightSection api={api} onOpen={setSection} />;
+      case "engine": return <AgentInsightSection api={api} onOpen={setSection} />; case "remote": return <RemoteDeviceSection api={api} />;
       case "memory":
         return (
           <MemorySettingsSection
@@ -1329,25 +1338,9 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
         </div>) : <div style={S.muted}>{tr("settings.readFailed")}</div>;
 
       case "about":
-        return about ? (<div>
-          <Head t={tr("settings.about.head")} h={tr("settings.about.headHint")} />
-          <div style={S.about}><img src="./logo.png" alt="Loopsoar" width={56} height={56} style={{ borderRadius: 10 }} />
-            <div><BrandWordmark size={18} weight={800} /><div style={S.tag}>{tr("settings.about.version", { version: about.version })}</div></div></div>
-          <div style={S.kv}>
-            <Kv k={tr("settings.about.appId")} v={about.appId} /><Kv k={tr("settings.about.protocol")} v={about.protocol} /><Kv k="Electron" v={about.electron} />
-            <Kv k="Node" v={about.node} /><Kv k={tr("settings.about.brand")} v={about.brandAssetSource} />
-          </div>
-          <div style={S.note}>{tr("settings.about.note")}</div>
-          {onOpenOnboarding ? (
-            <div style={S.box}>
-              <div style={S.boxTitle}>{tr("settings.about.onboarding")}</div>
-              <div style={S.note}>{tr("settings.about.onboardingHint")}</div>
-              {/* 先关设置再开向导：向导 z-index 低于设置（从向导跳设置时要能被设置盖住） */}
-              <SaveBtn onClick={() => { onClose(); onOpenOnboarding(); }} label={tr("settings.about.onboarding")} />
-            </div>
-          ) : null}
-          <AboutToolsSection api={api} version={about.version} />
-        </div>) : <div style={S.muted}>{tr("settings.readFailed")}</div>;
+        return about ? (
+          <AboutSettingsSection api={api} about={about} onClose={onClose} onOpenOnboarding={onOpenOnboarding} />
+        ) : <div style={S.muted}>{tr("settings.readFailed")}</div>;
 
       default:
         return null;
@@ -1377,17 +1370,7 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
           </div>
         </div>
       </div>
-      {providerToast ? (
-        <div
-          key={providerToast.key}
-          role="status"
-          aria-live="polite"
-          style={{ ...S.providerToast, ...(providerToast.kind === "ok" ? S.providerToastOk : S.providerToastErr) }}
-        >
-          <Icon name={providerToast.kind === "ok" ? "check" : "warning"} size={13} style={{ marginTop: 2, flex: "none" }} />
-          <span>{providerToast.text}</span>
-        </div>
-      ) : null}
+      {providerToast ? <ProviderToast toast={providerToast} /> : null}
     </div>
   );
 }

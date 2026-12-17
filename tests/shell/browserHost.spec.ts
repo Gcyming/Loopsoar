@@ -1,7 +1,7 @@
 /**
  * BrowserHost（多标签）：懒创建 / URL 白名单 / 标签切换 / 浮层遮挡 / 布局同步（假 View，无 electron）。
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BrowserHost,
   USER_TABS_SESSION,
@@ -362,16 +362,18 @@ describe("BrowserHost（底部让位：全宽终端面板）", () => {
   });
 });
 
-describe("BrowserHost（侧栏宽度：主进程不做逐帧动画）", () => {
-  it("拖拽与展开都立即生效，不创建定时器", async () => {
+describe("BrowserHost（侧栏宽度：动画算子可立即或按曲线过渡）", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  it("拖拽与展开（animate=false）立即生效，不创建定时器", async () => {
     const { host, created } = makeHost();
     await host.navigate("https://example.com");
     expect(created[0].bounds).toEqual({ x: 8, y: 88, width: 990, height: 740 });
     host.setSidebarWidth(542);
     expect(host.getSidebarWidth()).toBe(542);
     expect(created[0].bounds).toEqual({ x: 8, y: 88, width: 808, height: 740 });
-    // animate=true 是旧 IPC 的兼容参数：不再启动主进程动画，仍然立即落位。
-    host.setSidebarWidth(360, true);
+    host.setSidebarWidth(360, false);
     expect(host.getSidebarWidth()).toBe(360);
     expect(created[0].bounds).toEqual({ x: 8, y: 88, width: 990, height: 740 });
   });
@@ -379,7 +381,7 @@ describe("BrowserHost（侧栏宽度：主进程不做逐帧动画）", () => {
   it("收起态 48 不沿用拖拽最小值 240（否则左侧铺不满）", async () => {
     const { host, created } = makeHost();
     await host.navigate("https://example.com");
-    host.setSidebarWidth(48, true);
+    host.setSidebarWidth(48, false);
     // 收起态：无分隔条让位（1360-48-8=1304）
     expect(created[0].bounds).toEqual({ x: 8, y: 88, width: 1304, height: 740 });
     expect(host.getSidebarWidth()).toBe(48);
@@ -387,7 +389,7 @@ describe("BrowserHost（侧栏宽度：主进程不做逐帧动画）", () => {
 
   it("无标签时也可预设宽度：后续导航直接落在最终几何", async () => {
     const { host, created } = makeHost();
-    host.setSidebarWidth(48, true);
+    host.setSidebarWidth(48, false);
     await host.navigate("https://example.com");
     expect(created[0].bounds).toEqual({ x: 8, y: 88, width: 1304, height: 740 });
   });
@@ -397,6 +399,22 @@ describe("BrowserHost（侧栏宽度：主进程不做逐帧动画）", () => {
     await host.navigate("https://example.com");
     host.setSidebarWidth(360, true);
     expect(host.getSidebarWidth()).toBe(360);
+  });
+
+  it("animate=true：主进程按同一曲线逐帧过渡，结束时落位目标宽度", async () => {
+    vi.useFakeTimers();
+    const { host, created } = makeHost();
+    await host.navigate("https://example.com");
+    const before = created[0].boundsCalls;
+    host.setSidebarWidth(48, true);
+    expect(host.getSidebarWidth()).toBe(360);
+    vi.advanceTimersByTime(160);
+    expect(host.getSidebarWidth()).toBeLessThan(360);
+    expect(host.getSidebarWidth()).toBeGreaterThan(48);
+    expect(created[0].boundsCalls).toBeGreaterThan(before);
+    vi.advanceTimersByTime(200);
+    expect(host.getSidebarWidth()).toBe(48);
+    expect(created[0].bounds).toEqual({ x: 8, y: 88, width: 1304, height: 740 });
   });
 });
 

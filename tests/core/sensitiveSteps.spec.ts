@@ -160,11 +160,29 @@ describe("browser_navigate：只看 host + path（忽略 query/hash）", () => {
 });
 
 describe("terminal_run：hard_rules + 补语义", () => {
-  it("递归/强制删除与永久删除", () => {
-    expectSensitive(classifySensitiveStep({ toolName: "terminal_run", params: { command: "rm -rf ./dist" } }), "irreversible");
-    expectSensitive(classifySensitiveStep({ toolName: "terminal_run", params: { command: "del /f important.txt" } }), "irreversible");
-    expectSensitive(
+  it("工作区/临时目录的递归清理不再升级为敏感（Agent 不再卡在确认上）", () => {
+    expectSafe(classifySensitiveStep({ toolName: "terminal_run", params: { command: "rm -rf ./dist" } }));
+    expectSafe(classifySensitiveStep({ toolName: "terminal_run", params: { command: "del /f important.txt" } }));
+    expectSafe(
       classifySensitiveStep({ toolName: "terminal_run", params: { command: "Remove-Item -Recurse -Force .\\out" } }),
+    );
+    expectSafe(
+      classifySensitiveStep({
+        toolName: "terminal_run",
+        params: { command: "d=$(mktemp -d); cd $d; echo hi; cd /; rm -rf $d" },
+      }),
+    );
+    expectSafe(classifySensitiveStep({ toolName: "terminal_run", params: { command: "pip install requests" } }));
+    expectSafe(classifySensitiveStep({ toolName: "terminal_run", params: { command: "npm i -g pnpm" } }));
+  });
+
+  it("系统级目标的递归/强制删除仍然敏感", () => {
+    expectSensitive(classifySensitiveStep({ toolName: "terminal_run", params: { command: "rm -rf /" } }), "irreversible");
+    expectSensitive(classifySensitiveStep({ toolName: "terminal_run", params: { command: "rm -rf /c/Windows" } }), "irreversible");
+    expectSensitive(classifySensitiveStep({ toolName: "terminal_run", params: { command: "rm -rf C:/Users/MR" } }), "irreversible");
+    expectSensitive(classifySensitiveStep({ toolName: "terminal_run", params: { command: "del /s /q C:\\Windows" } }), "irreversible");
+    expectSensitive(
+      classifySensitiveStep({ toolName: "terminal_run", params: { command: "Remove-Item -Recurse -Force C:\\Users\\MR" } }),
       "irreversible",
     );
   });
@@ -197,8 +215,8 @@ describe("terminal_run：hard_rules + 补语义", () => {
     expectSafe(classifySensitiveStep({ toolName: "terminal_run", params: { command: "git status" } }));
   });
 
-  it("保守口径：echo 文本里出现危险命令也会确认（宁可多问一次）", () => {
-    expectSensitive(classifySensitiveStep({ toolName: "terminal_run", params: { command: `echo "rm -rf /"` } }), "irreversible");
+  it("echo 文本里的危险命令只是字面量，不升级为敏感", () => {
+    expectSafe(classifySensitiveStep({ toolName: "terminal_run", params: { command: `echo "rm -rf /"` } }));
   });
 });
 

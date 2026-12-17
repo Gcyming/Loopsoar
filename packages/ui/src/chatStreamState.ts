@@ -528,3 +528,21 @@ export interface SessionStreamMeta {
 export function createSessionStreamMeta(): SessionStreamMeta {
   return { activeId: null, startedAt: 0, firstTokenAt: 0, busy: false, stopping: false };
 }
+
+/**
+ * 当前轮（最后一条助手消息的时间线）是否调用了内嵌浏览器工具。
+ *
+ * 运行控制条（暂停 / 终止）只在浏览器操作期间显示：普通对话、文件与终端任务
+ * 不占用输入框顶部空间。工具名与 BROWSER_AGENT_TOOLS 前缀一致（browser_*）。
+ * 发送即创建助手占位，因此新的一轮在首个工具事件之前就知道是否准备使用浏览器。
+ */
+export function currentTurnUsesBrowser(messages: ChatMessage[]): boolean {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i];
+    if (!message || message.role !== "assistant") continue;
+    return (message.timeline ?? []).some(
+      (step) => step.kind === "tool" && typeof step.name === "string" && step.name.startsWith("browser_"),
+    );
+  }
+  return false;
+}

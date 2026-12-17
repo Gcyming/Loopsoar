@@ -11,12 +11,16 @@
  *      只读工具（browser_snapshot / file_read）永不敏感——否则页面上出现「登录」二字就弹窗。
  *   2. 拉丁词按词边界匹配：`designing` 不算 sign in、`payload` 不算 pay、`rm-notes.txt` 不算 rm。
  *   3. browser_navigate 只看 host + pathname，忽略 query/hash——否则搜索「pay」也会被当成支付。
- *   4. 终端命令复用 hard_rules 的 10 条危险规则，再补「数据删除 / 强制推送 / 系统操作」语义；
- *      单文件 `rm file`（无 -f/-r）与 `npm rm` 这类包管理删除不升级为敏感，避免日常命令全变确认。
+ *   4. 终端命令复用 hard_rules 的危险规则（放行 #7 全局安装的环境洁癖规则），再补
+ *      「数据删除 / 强制推送 / 系统操作」语义；递归/强制删除只有在目标是系统级路径
+ *      （盘符根、/、家目录、Windows/Program Files/Users 等）时才升级为敏感 ——
+ *      `rm -rf ./dist`、`rm -rf $d`（mktemp 临时目录）、`Remove-Item -Recurse .\out`
+ *      这类工作区/临时目录清理不再弹确认，否则 Agent 会卡在确认超时上。
  *   5. 归一化：NFKC（全角→半角）、去零宽字符、折叠空白、小写；中文按归一化后整串包含，
  *      并显式豁免「注册表 / 注册中心 / 密码学」等明显非账号语境的短语，降低误报。
  */
 import { hardRuleCheck } from "./tools/hard_rules.js";
+import { commandHead, parseCommandSegments } from "./tools/command_safety.js";
 
 /** 敏感类别：登录/账号、支付/交易、不可撤销操作。 */
 export type SensitiveCategory = "login" | "payment" | "irreversible";
@@ -286,10 +290,6 @@ function classifyNavigate(input: SensitiveStepInput): SensitiveStepVerdict {
 }
 
 const TERMINAL_RULES: readonly { token: string; re: RegExp }[] = [
-  { token: "rm 递归/强制", re: /\brm\s+(?:-[a-z]*[rf][a-z]*\s+)+/ },
-  { token: "rmdir /s", re: /\brmdir\s+(?:\/[a-z]*s|\/q)/ },
-  { token: "del 永久删除", re: /\bdel\s+(?:\/[a-z]+\s+)*[^\s|&;<>]+/ },
-  { token: "Remove-Item 递归/强制", re: /\b(?:remove-item|ri)\b[^|]*-(?:recurse|force)/ },
   { token: "format 磁盘", re: /\bformat\s+[a-z]:/ },
   { token: "mkfs/diskpart", re: /\b(?:mkfs|diskpart)\b/ },
   { token: "dd 写盘", re: /\bdd\s+if=/ },
@@ -306,7 +306,166 @@ const TERMINAL_RULES: readonly { token: string; re: RegExp }[] = [
   { token: "curl|bash 管道执行", re: /\b(?:curl|wget)\s+[^|]*\|\s*(?:bash|sh|zsh)\b/ },
 ];
 
-/** terminal_run：hard_rules（10 条危险规则）优先，再补语义规则；单文件 rm / npm rm 不升级。 */
+/* ─────────── 递归/强制删除的目标判定：只有系统级目标才升级为敏感 ─────────── */
+
+/** 删除类命令（rm/rmdir/rd/del/erase/PowerShell Remove-Item|ri）。 */
+const DELETE_COMMANDS = new Set(["rm", "rmdir", "rd", "del", "erase", "remove-item", "ri"]);
+
+/** 盘符/系统根下的受保护目录（规范化成正斜杠小写、去掉首尾斜杠后比较）。 */
+const PROTECTED_ROOTS = new Set([
+  "windows",
+  "windows/system32",
+  "program files",
+  "program files (x86)",
+  "programdata",
+  "users",
+  "system volume information",
+  "$recycle.bin",
+  "boot",
+  "recovery",
+]);
+
+/** POSIX 系统目录（/usr /etc /bin … 只要落在这些根下就视为系统级）。 */
+const POSIX_SYSTEM_ROOTS = new Set([
+  "usr",
+  "bin",
+  "sbin",
+  "etc",
+  "boot",
+  "dev",
+  "proc",
+  "sys",
+  "lib",
+  "lib64",
+  "opt",
+  "var",
+  "root",
+  "home",
+  "msys64",
+  "mingw64",
+  "cygdrive",
+]);
+
+interface DeleteCall {
+  recursive: boolean;
+  targets: string[];
+}
+
+function headFromToken(token: string): string {
+  return (token.split(/[\\/]/).pop() ?? token).toLowerCase().replace(/\.exe$/, "");
+}
+
+/** 取命令头之后的实参（跳过赋值前缀与 sudo/env/timeout 等包装，复用 commandHead 的口径）。 */
+function argsAfterHead(argv: string[]): string[] {
+  const head = commandHead(argv);
+  if (!head) return [];
+  for (let i = 0; i < argv.length; i++) {
+    const raw = argv[i]!;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(raw)) continue;
+    if (headFromToken(raw) === head) return argv.slice(i + 1);
+  }
+  return [];
+}
+
+/** 解析一段删除命令的递归/强制标志与目标列表；不是删除命令返回 null。 */
+function parseDeleteCall(argv: string[]): DeleteCall | null {
+  const head = commandHead(argv);
+  if (!DELETE_COMMANDS.has(head)) return null;
+  const args = argsAfterHead(argv);
+  let recursive = false;
+  const targets: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--") continue;
+    if (head === "rm" || head === "rmdir") {
+      if (arg.startsWith("--")) {
+        if (/^--(?:recursive|force)$/i.test(arg)) recursive = true;
+        continue;
+      }
+      if (arg.startsWith("-") && arg.length > 1) {
+        if (/^-[a-z]*[rf][a-z]*$/i.test(arg)) recursive = true;
+        continue;
+      }
+      targets.push(arg);
+      continue;
+    }
+    if (head === "remove-item" || head === "ri") {
+      if (arg.startsWith("-")) {
+        if (/^-(?:recurse|r|rec|force|f)$/i.test(arg)) recursive = true;
+        if (/^-(?:path|literalpath)$/i.test(arg)) {
+          const value = args[++i];
+          if (value) targets.push(value);
+        }
+        continue;
+      }
+      targets.push(arg);
+      continue;
+    }
+    // cmd 的 rd/rmdir/del/erase：开关形如 /s /q /f /a
+    if (/^\/[a-z?]+$/i.test(arg)) {
+      if (/[sr]/i.test(arg)) recursive = true;
+      continue;
+    }
+    if (/^-[sr]$/i.test(arg)) {
+      recursive = true;
+      continue;
+    }
+    targets.push(arg);
+  }
+  if (targets.length === 0) return null;
+  return { recursive, targets };
+}
+
+/** 删除目标是否是系统级/不可逆路径：根、家目录、盘符根、受保护目录、整目录通配。 */
+function isCriticalDeleteTarget(raw: string): boolean {
+  const cleaned = raw.trim().replace(/^["']|["']$/g, "").replace(/\\/g, "/");
+  if (!cleaned) return false;
+  const lower = cleaned.toLowerCase();
+  if (["*", "*.*", "./*", ".", "./", "..", "../"].includes(lower)) return true;
+  if (lower === "~" || lower === "~/" || lower === "~/*") return true;
+  if (/^(?:\$home|\$\{home\}|%userprofile%|\$env:userprofile)$/.test(lower)) return true;
+  // 盘符根 / MSYS 盘符根：/c、/c/、c:、c:/、/cygdrive/c
+  if (/^(?:\/(?:cygdrive\/)?[a-z]|[a-z]:)(?:\/(?:\*)?)?$/.test(lower)) return true;
+
+  let rest: string | null = null;
+  const drive = /^[a-z]:(?:\/|$)/.exec(lower);
+  if (drive) rest = lower.slice(drive[0].length);
+  if (rest === null) {
+    const msysDrive = /^\/(?:cygdrive\/)?[a-z](?:\/|$)/.exec(lower);
+    if (msysDrive) rest = lower.slice(msysDrive[0].length);
+  }
+  if (rest === null && lower.startsWith("/")) rest = lower.slice(1);
+  if (rest === null) return false; // 相对路径 / 变量（如 $d、$(mktemp -d)）→ 工作区/临时目录清理
+  rest = rest.replace(/\/+$/, "");
+  if (rest === "") return true;
+  if (PROTECTED_ROOTS.has(rest)) return true;
+  // 用户主目录本身：users/<name>、home/<name>
+  if (/^(?:users|home)\/[^/]+$/.test(rest)) return true;
+  const first = rest.split("/")[0] ?? "";
+  return POSIX_SYSTEM_ROOTS.has(first);
+}
+
+/** 在整条命令里找「递归/强制删除系统级目标」的调用；返回命中的目标文本或 null。 */
+function findCriticalDelete(command: string): string | null {
+  // 第二遍把 Windows 反斜杠路径换成正斜杠再分词（cmd/PowerShell 路径里反斜杠是分隔符，
+  // 而 POSIX 词法会把 `\` 当转义符吞掉，导致 `C:\Windows` 被解析成 `C:Windows` 漏判）。
+  const passes = [command];
+  if (command.includes("\\")) {
+    passes.push(command.replace(/\\ /g, "\u0000").replace(/\\/g, "/").replace(/\u0000/g, " "));
+  }
+  for (const text of passes) {
+    for (const segment of parseCommandSegments(text)) {
+      const call = parseDeleteCall(segment.argv);
+      if (!call || !call.recursive) continue;
+      for (const target of call.targets) {
+        if (isCriticalDeleteTarget(target)) return `命令删除系统级路径「${target}」`;
+      }
+    }
+  }
+  return null;
+}
+
+/** terminal_run：hard_rules 优先（放行 #7 全局安装），再补语义规则与递归删除目标判定。 */
 function classifyTerminal(params: unknown): SensitiveStepVerdict {
   const rec = asRecord(params);
   const command =
@@ -319,11 +478,17 @@ function classifyTerminal(params: unknown): SensitiveStepVerdict {
   if (!spaced) return { sensitive: false, category: null };
   const hard = hardRuleCheck(spaced);
   if (hard.blocked) {
-    return hit("irreversible", hard.reason ?? "命中危险命令规则");
+    const reason = hard.reason ?? "";
+    // #7 全局安装（pip install / npm i -g）是环境洁癖不是不可逆破坏 —— 与 shell 的
+    // commandGates.evaluateCommandGate 保持同一口径放行，否则 Agent 一装依赖就卡确认。
+    const relaxedGlobalInstall = /#7\b/.test(reason) || reason.includes("全局安装");
+    if (!relaxedGlobalInstall) return hit("irreversible", reason || "命中危险命令规则");
   }
   for (const rule of TERMINAL_RULES) {
     if (rule.re.test(spaced)) return hit("irreversible", `命令匹配「${rule.token}」`);
   }
+  const criticalDelete = findCriticalDelete(spaced);
+  if (criticalDelete) return hit("irreversible", criticalDelete);
   return { sensitive: false, category: null };
 }
 

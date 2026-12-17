@@ -13,6 +13,11 @@ import { SandboxManager } from "loopsoar-core/sandbox";
 import { ChatService, resolveToolSurface } from "loopsoar-services/chat";
 import { createAnthropicClient, createOpenAiClient, inferApiFormat, type LlmClient } from "loopsoar-core/llm";
 import { AgentRegistry, BUILTIN_AGENT } from "loopsoar-core/agent";
+import { createCurrentAgent, externalCliWiring, installAgentsWiring } from "./agentWiring.js";
+import { shutdownPersistentShells } from "./lsh/persistentBash.js";
+import { ExternalSessionStore } from "./externalSessionStore.js";
+import { createWindowControls, resolveCloseBehavior } from "./windowControls.js";
+import { shutdownAcpProcesses } from "./acpRunner.js";
 import { resolveApiKeyFromEnv } from "loopsoar-core/provider";
 import { loadPreferences, loadPermissions } from "./domains/settings.js";
 import { APP_ID, APP_NAME, APP_VERSION, PROTOCOL } from "../shared/brand.js";
@@ -20,6 +25,7 @@ import { type AuditEntry, type TrustedIpcDeps } from "./trustedIpc.js";
 import { createBootTrace, ensureLoopsoarDirs } from "./boot.js";
 import { resolveUiDistDir, uiDistCandidates } from "./uiProtocol.js";
 import { createCoreServices } from "./coreServices.js";
+import { installKernelEventLogPersistence } from "./kernelEventLog.js";
 import { TaskForkCoordinator } from "./taskForks.js";
 import { iconPath, preloadPath, openDirectoryNative } from "./mainPaths.js";
 import { ensureWritableDataDirs } from "./dataDir.js";
@@ -34,10 +40,10 @@ import { ClosedTabStore } from "./closedTabStore.js";
 import { flushBrowserStatesOnExit } from "./browserStateFlush.js";
 import { BrowserHistoryStore } from "./browserHistoryStore.js";
 import type { PersistedBrowserState } from "./browserSessionState.js";
-import { registerRuntimeDomain } from "./domains/runtime.js";
+import { registerRuntimeDomain } from "./domains/runtime.js"; import { registerDeviceDomain } from "./domains/device.js"; import { installRemoteGateway } from "./remoteGateway.js"; import { captureScreenWithElectron } from "./gatewayHost.js"; import { applyLaunchAtLogin as applyLoginItem } from "./loginItem.js";
 import { registerKernelDomain } from "./domains/kernel.js";
 import { registerWorkspaceDomain } from "./domains/workspace.js";
-import { registerAgentsDomain } from "./domains/agents.js";
+
 import { activeChatStreamIds, flushActivePartials, hasActiveStreams, registerChatDomain } from "./domains/chat.js";
 import { registerToastDomain } from "./domains/toast.js";
 import { createToastWindow } from "./toastWindow.js";
@@ -104,10 +110,11 @@ import { createBridgeForSessions } from "./sessionTreeBridge.js";
 import { startKernelBridge } from "./kernelBridge.js";
 import { registerBrowserDataRuntime } from "./browserDataRuntime.js";
 import { instrumentBrowserActivity } from "./browserActivity.js";
+import { pushVisibleTabsSnapshot } from "./browserTabsSnapshot.js";
 import { createCdpBrowserBackendFromEnv, type CdpBrowserBackend } from "./cdpBrowserBackend.js";
 import { registerTerminalTools } from "./terminalTools.js";
-import { registerPlanTools } from "./planTools.js";
-import { registerFileTools } from "./fileTools.js";
+import { registerPlanTools } from "./planTools.js";  import { registerChartTools } from "./chartTools.js";
+import { registerFileTools, registerFileOpsTools } from "./fileTools.js";
 import { closeTurn, createRunStores } from "./runStores.js";
 import { registerTraceTools } from "./traceTools.js";
 import { registerSoulToolsFor } from "./soulToolsRuntime.js";
@@ -125,7 +132,7 @@ import { SubagentTaskStore } from "./subagentTaskStore.js";
 import { createChromePopoverManager } from "./chromePopover.js";
 import { registerChromePopoverDomain } from "./domains/chromePopover.js";
 import { createAgentWindowManager, type AgentWindowManager } from "./agentWindow.js";
-import { createE2eHooks } from "./e2eHooks.js";
+import { createE2eHooks, setE2eTerminals } from "./e2eHooks.js";
 import { createMainWindowWindow } from "./mainWindowFactory.js";
 import { registerAgentWindowDomain } from "./domains/agentWindow.js";
 import { registerBrowserWindowDomain } from "./browserWindow.js";
@@ -166,7 +173,7 @@ protocol.registerSchemesAsPrivileged([
 // 覆盖值必须归一为绝对路径（app.setPath 只接受绝对路径，相对值会启动即报错）。
 const dataDir = configureUserData(app, APP_NAME, process.env.LOOPSOAR_DATA_DIR);
 // Windows 任务栏/通知身份必须与品牌 appId 一致，否则显示 Electron 默认图标且可能错误分组。
-if (process.platform === "win32") app.setAppUserModelId(APP_ID);
+app.setName(APP_NAME); if (process.platform === "win32" && app.isPackaged) app.setAppUserModelId(APP_ID);
 installCrashReporter(crashReporter, APP_NAME, app.isPackaged);
 // 模块顶层工作到此结束（import 图求值 + 协议声明 + userData 落位）；@Xms 即「进程启动→JS 入口就绪」。
 bootTrace.mark("module-eval");
@@ -252,7 +259,6 @@ installQuitGuard({
   isUpdating: () => updaterRef?.isInstalling() ?? false,
 });
 
-
 const e2eHooks = createE2eHooks({
   getBrowserHost: () => browserHost,
   getBrowserExtensionsHost: () => browserExtensionsHost,
@@ -260,6 +266,9 @@ const e2eHooks = createE2eHooks({
   getMainWindow: () => mainWindow,
   pushToRenderer,
 });
+
+/** 关闭策略：任何异常都按托盘处理（实现见 windowControls.ts：resolveCloseBehavior）。 */
+const readCloseBehavior = (): "tray" | "quit" => resolveCloseBehavior(() => loadPreferences(ensureWritableDataDirs(app, { allowCwdFallback: !app.isPackaged }).configDir).closeBehavior);
 
 function createMainWindow(): void {
   mainWindow = createMainWindowWindow({
@@ -278,7 +287,7 @@ function createMainWindow(): void {
     cancelPointerAreaSync: () => schedulePointerAreaSync.cancel(),
     onClosed: () => { mainWindow = null; },
     e2eHooks,
-    getCloseBehavior: () => loadPreferences(ensureWritableDataDirs(app, { allowCwdFallback: !app.isPackaged }).configDir).closeBehavior ?? "quit", onOpenSchedules: () => { pushToRenderer("ui:openSettings", { section: "schedules" }); mainWindow?.show(); mainWindow?.focus(); },
+    getCloseBehavior: readCloseBehavior, onOpenSchedules: () => { pushToRenderer("ui:openSettings", { section: "schedules" }); mainWindow?.show(); mainWindow?.focus(); },
   });
   mainWindow?.webContents.on("did-finish-load", () => { setTimeout(() => { if (mainWindow) replayBrowserState(mainWindow, browserHost, activeChatStreamIds); }, 300); });
 }
@@ -353,8 +362,10 @@ app.whenReady().then(async () => {
   const {
     platform, registry, sandbox, secrets, providers, buildLlmFromActive, memory, askBus, loopRuntime,
     sessions, workspaces, worktreesRoot, bookmarks, shortcuts, resolveSessionRoot, terminals, extensions,
-    skills, subagentTasks, mcp, agents, defaultAgent, kernel, runLog, spills, trees, browserGrants, soulLedger, soulGaps,
-  } = core;
+    skills, subagentTasks, mcp, agents, agentStore, reloadAgentProfiles, defaultAgent, kernel, runLog, spills, trees, browserGrants, soulLedger, soulGaps,
+  } = core; setE2eTerminals(terminals);
+  // 内核事件窗口落盘（重进续读）：<dataDir>/kernel-events/<sessionId>.jsonl，见 kernelEventLog.ts。
+  const kernelEventLog = installKernelEventLogPersistence({ dataDir: dirs.dataDir, log: kernel.log });
   // 扩展富 UI（沙箱 iframe）：协议处理器只读扩展目录，CSP/realpath 在处理器内校验。
   protocol.handle(EXTENSION_UI_SCHEME, makeExtensionProtocolHandler(extensions));
   let workspaceRoot = core.getWorkspaceRoot(), llmRef = buildLlmFromActive();
@@ -439,6 +450,8 @@ app.whenReady().then(async () => {
   const treeHistory = createBridgeForSessions(trees, sessions);
   // 内核事件推送：渲染层按 seq 续读 + 投影复原，刷新/新窗口/移动端都能"接上"而不是"重来"。
   const kernelBridge = startKernelBridge({ log: kernel.log, push: pushToRenderer });
+  const currentAgent = createCurrentAgent({ configDir: dirs.configDir, agents }); // 当前智能体
+  const externalSessions = new ExternalSessionStore(dirs.dataDir); // 外部 CLI 会话 id（重启后续接）
   const chatService = new ChatService({
     kernel,
     spillToolResult: ({ sessionId, toolName, text }) => spills.write({ sessionId, toolName, text }),
@@ -452,18 +465,26 @@ app.whenReady().then(async () => {
     getSoulSignals: readSoulSignals, // 器魂建议：只读积压，不替 Agent 做事
     ...praxisWiring(soulLedger, () => praxisCardsStore(dirs.dataDir).read()), // 外生卡：落盘 + 12h 过期
     ...soulGapsWiring(soulGaps), // 求索闭环：查不到就攒着，查到就关掉
-    agent: defaultAgent ? { name: defaultAgent.name, role: defaultAgent.role } : undefined,
+    agent: (() => {
+      const active = currentAgent();
+      return active ? { name: active.name, role: active.role } : undefined;
+    })(),
     toolAllowlist: defaultAgent?.toolAllowlist,
     readImageAttachment: (filePath: string) => {
       // 隐私开关：关闭后不读取像素（图片只保留路径），避免「用户以为没发、其实已上传」。
       return readImageAttachmentWithPrivacy(filePath, providers.active(), loadPreferences(dirs.configDir).imageInputEnabled !== false);
     },
     // 规则文件（AGENTS.md）：每次 stream 重新读取；项目规则按会话所属工作区解析。
-    getSystemRules: (sessionId?: string) =>
-      currentRulesPrompt(
+    getSystemRules: (sessionId?: string) => {
+      const rules = currentRulesPrompt(
         settingsDeps,
         sessionId ? sessions.get(sessionId)?.workspaceId ?? undefined : undefined,
-      ),
+      );
+      // 智能体的角色提示词（systemPromptAppend）与规则文件同属稳定段：
+      // 顺序是「身份 → 定制指令 → 项目规则」，规则永远最后覆盖，避免定制指令盖住硬约束。
+      const agentPrompt = currentAgent()?.systemPromptAppend?.trim();
+      return agentPrompt ? `${agentPrompt}\n\n${rules}` : rules;
+    },
     // 规则守卫：把「不要修改 dist/」这类可判定的规则编译成执行前的拒绝
     guardToolCall: ({ toolName, args, kind, target, sessionId }) => {
       const workspaceId = sessionId ? sessions.get(sessionId)?.workspaceId ?? undefined : undefined;
@@ -703,7 +724,7 @@ app.whenReady().then(async () => {
   browserHost = createElectronBrowserHost(
     () => mainWindow,
     (url) => {
-      // 只把真实网页转为新标签：about:blank/空地址等（弹窗占位）直接忽略，避免凭空多出「新标签页」
+      // 只把真实网页转新标签：about:blank 等弹窗占位忽略，避免凭空多出「新标签页」。
       if (!/^https?:\/\//i.test(url)) return;
       // 网页按钮可能默认 target=_blank；必须开在“当前可见会话”，否则在搜索页/用户标签里
       // 新页会落进后台 chat 会话组，用户看到的就是点击没反应。
@@ -711,7 +732,8 @@ app.whenReady().then(async () => {
     },
     {
       initialSessionId,
-      devToolsPanel: devToolsPanel ?? undefined,
+      // 白名单根必须与写侧同根（受限会话下 userData 会降级）；devTools 面板一并装配。
+      dataDir: dirs.dataDir, devToolsPanel: devToolsPanel ?? undefined,
       onSessionStateChanged: queueBrowserStateSave,
       onClosedTabsChanged: (entries) => closedTabStore.save(entries),
       // 成功访问（应用内导航/网页内跳转/新标签首屏）→ 追加全局历史
@@ -860,8 +882,8 @@ app.whenReady().then(async () => {
   }, createBrowserPolicySource({ permissions: () => loadPermissions(dirs.configDir), grants: () => browserGrants.policyGrants() }));
   registerTerminalTools(registry, resolveSessionRoot);
   registerBackgroundTerminalTools(registry, backgroundTasks, resolveSessionRoot);
-  registerPlanTools(registry);
-  registerFileTools(registry, resolveSessionRoot, stores.checkpoints);
+  registerPlanTools(registry);  registerFileTools(registry, resolveSessionRoot, stores.checkpoints);  registerChartTools(registry, resolveSessionRoot);
+  registerFileOpsTools(registry, resolveSessionRoot); // 批量读 + 版本校验写
   registerTraceTools(registry, stores.traces);
   registerSoulDomain({ ...deps, soulLedger }); // 小芽账本通道
 
@@ -916,8 +938,8 @@ app.whenReady().then(async () => {
       return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
     },
   });
-  registerAgentsDomain({ ...deps, agents });
-  registerSettingsDomain(settingsDeps);
+  installAgentsWiring({ ...deps, configDir: dirs.configDir, agents, agentStore, reloadAgentProfiles, push: pushToRenderer });
+  registerSettingsDomain(settingsDeps); installRemoteGateway({ dataDir: dirs.dataDir, configDir: dirs.configDir, version: APP_VERSION, sessions, kernel, chat: chatService, captureScreen: captureScreenWithElectron, runLog, providers, workspaces, effort: () => loadPreferences(dirs.configDir).reasoningEffort || null, asks: { list: () => askBus.list(), respond: (input: { requestId: string; answer?: string; selected?: string[] }) => askBus.resolve(input.requestId, { ...(input.answer ? { answer: input.answer } : {}), ...(input.selected && input.selected.length > 0 ? { choices: input.selected } : {}) }) }, applyLaunchAtLogin: (enabled: boolean) => { applyLoginItem(app, enabled, app.isPackaged ? {} : { path: process.execPath, args: ["--no-sandbox", fileURLToPath(import.meta.url)] }); }, allowedRoots: () => { const ws = loadPreferences(dirs.configDir).workspaceRoot; return ws ? [ws] : [dirs.dataDir]; }, prefs: () => loadPreferences(dirs.configDir) });
   const ruleCandidates = new RuleCandidateStore(path.join(dirs.dataDir, "rules", "candidates.json"));
   installSoulSignalsFrom({ rules: ruleCandidates, skills, memory, gaps: soulGaps }); // 建议信号源（store 晚于 ChatService）
   // 引擎总览：机器现状 + 小芽摘要（同一时刻采样；读不到就当没有）。
@@ -939,12 +961,8 @@ app.whenReady().then(async () => {
     push: pushToRenderer,
     memory,
     sessions,
-    ruleLearning: {
-      observe: (input) => ruleCandidates.observe({
-        ...input,
-        evidence: toolEvidence.recentFailures(input.sessionId),
-      }),
-    },
+    ...externalCliWiring({ currentAgent, sessions: externalSessions, resolveCwd: resolveSessionRoot, getHistory: (id) => sessions.loadMessages(id) ?? [] }), // 外部 CLI 执行器
+    ruleLearning: { observe: (input) => ruleCandidates.observe({ ...input, evidence: toolEvidence.recentFailures(input.sessionId) }) },
     shouldAutoCapture: () => loadPreferences(dirs.configDir).memoryAutoCapture,
     getActiveWorkspaceId: () => workspaces.activeId(),
     getDefaultWorkspaceId: () => {
@@ -1009,8 +1027,8 @@ app.whenReady().then(async () => {
       const taskState = isTaskSession && saved
         ? { ...saved, tabs: saved.tabs.filter((tab) => tab.agentBound === true) }
         : undefined;
-      const tabs = await browserHost.switchSession(sessionId, taskState);
-      pushToRenderer("browser:tabs", { tabs, visibleSession: browserHost?.visibleSessionId() });
+      await browserHost.switchSession(sessionId, taskState);
+      pushVisibleTabsSnapshot(browserHost, pushToRenderer);
     },
     onSessionDeleting: async (sessionId) => {
       terminals.closeSession(sessionId);
@@ -1055,7 +1073,7 @@ app.whenReady().then(async () => {
         const nextTask = sessions.isTask(nextSessionId) || nextSaved?.tabs.some((tab) => tab.agentBound === true) ? nextSaved : undefined;
         await browserHost.switchSession(nextSessionId, nextTask).catch(() => undefined);
       }
-      pushToRenderer("browser:tabs", { tabs: browserHost.listTabs(), visibleSession: browserHost.visibleSessionId() });
+      pushVisibleTabsSnapshot(browserHost, pushToRenderer);
     },
   });
   createScheduledTaskRuntime({ dataDir: dirs.dataDir, chatDeps, push: pushToRenderer, notify: notificationRuntime.system }).start();
@@ -1219,7 +1237,7 @@ app.whenReady().then(async () => {
     },
   });
   // 图片域：读取（附件缩略图）+ 剪贴板图片落盘（写 <dataDir>/pasted-images/）
-  registerFsDomain({ ...deps, dataDir: dirs.dataDir });
+  registerFsDomain({ ...deps, dataDir: dirs.dataDir }); registerDeviceDomain({ ...deps, dataDir: dirs.dataDir }); // 远程设备访问（档位/配对/锁定）
   documents.register(deps);
   registerMcpDomain({
     ...deps,
@@ -1228,37 +1246,10 @@ app.whenReady().then(async () => {
     mcpConfigPath: path.join(dirs.dataDir, "mcp.json"),
   });
   // 自动连接启用的 MCP 移到首帧后（connect 会 spawn 子进程并做 stdio 握手，见 runDeferredBootTasks）
+  // 窗口控制（最小化/最大化/关闭 + 托盘策略）见 windowControls.ts：关窗逻辑单独成文件才好钉测试。
   registerWindowDomain({
     ...deps,
-    windowControls: {
-      minimize: () => mainWindow?.minimize(),
-      toggleMaximize: () => {
-        if (!mainWindow) return;
-        if (mainWindow.isMaximized()) mainWindow.unmaximize();
-        else mainWindow.maximize();
-      },
-      close: () => {
-        const win = mainWindow;
-        if (!win || win.isDestroyed()) return;
-        try {
-          win.close();
-        } catch (err) {
-          console.warn("[Loopsoar] 关闭主窗口失败，改为强制销毁：", err instanceof Error ? err.message : err);
-          win.destroy();
-          return;
-        }
-        // 兜底：若某次 close 被渲染层卸载钩子/浮层窗口拖住而未真正销毁，800ms 后强制销毁，
-        // 保证右上角退出键不会「点了没反应」（用户 m05586 反馈的老问题）。
-        setTimeout(() => {
-          if (!win.isDestroyed()) {
-            console.warn("[Loopsoar] 主窗口关闭未生效，强制销毁");
-            win.destroy();
-          }
-        }, 800).unref?.();
-      },
-      isMaximized: () => mainWindow?.isMaximized() ?? false,
-      isFocused: () => mainWindow?.isFocused() ?? false,
-    },
+    windowControls: createWindowControls({ getWindow: () => mainWindow, getCloseBehavior: readCloseBehavior }),
   });
 
   // 退出清理装配（P0）：子进程/终端/落盘/审计全部收尾后再退出
@@ -1272,6 +1263,8 @@ app.whenReady().then(async () => {
           console.warn("[Loopsoar] 退出时保存部分回复失败（已忽略）：", err);
         }
       });
+      // 内核事件窗口的缓冲必须在退出前落盘：否则重进时读不到「最后 100ms 的正文」。
+      kernelEventLog.flushSync();
     },
     saveBrowserStates: saveAllBrowserStates,
     shutdownMcp: () => mcp.shutdown(),
@@ -1283,13 +1276,12 @@ app.whenReady().then(async () => {
       agentWindow?.dispose();
       void remoteBrowserBackend?.close();
     },
-    // app.exit() 不触发 will-quit：后台任务必须在这里杀，否则留孤儿进程。
-    killBackgroundTasks: () => backgroundTasks.killAll(),
+    // app.exit() 不触发 will-quit：后台任务与常驻的 ACP 子进程都必须在这里杀。
+    killBackgroundTasks: () => { backgroundTasks.killAll(); shutdownAcpProcesses(); shutdownPersistentShells(); },
     flushAudit: () => (auditFile ? auditFile.flush() : Promise.resolve()),
   });
 
-  // 自动更新：打包态启用；延迟检查，下载/安装都需用户确认（见 autoUpdate.ts）。
-  updaterRef = installAutoUpdateForApp({
+  updaterRef = installAutoUpdateForApp({ // 自动更新：打包态启用，下载/安装需用户确认
     deps, version: APP_VERSION, isPackaged: app.isPackaged, platform: process.platform,
     push: pushToRenderer, hasActiveStreams, getShutdown: () => shutdownHandler,
     feedUrl: process.env.LOOPSOAR_UPDATE_URL,

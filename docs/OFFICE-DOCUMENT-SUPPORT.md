@@ -18,7 +18,13 @@
 | RTF | `.rtf` | 正文、段落、制表符、`\uN`、GBK/ANSI 字节 | 不读图片/嵌入对象/域结果；复杂表格可能退化为文本 |
 | CSV / TSV | `.csv` `.tsv` | RFC4180 引号/转义/CRLF、BOM、UTF-16 BOM；无 BOM 时 `encoding:auto` 先 UTF-8，失败回退 GBK/GB18030；输出制表符分隔 | 最多 10,000 行；不推断列类型 |
 | PDF | `.pdf` | PDF 文本层，按坐标聚合同行、按字宽补词间距，逐页换行 | 扫描件无文本层时提示 OCR；不还原视觉版面/表格/图片 |
-| 旧版二进制 Office | `.doc` `.xls` `.ppt` | `office_read` 直接读取返回另存提示；`office_convert` 用本机 LibreOffice 转 OOXML 后读取 | 需安装 LibreOffice，且该工具声明 terminal 权限；转换只落临时目录 |
+| Word 97-2003 二进制 | `.doc` `.dot` | OLE 复合文档 → FIB → 表流 → piece table，抽取**主文档正文** | 不读页眉页脚/批注/脚注/域结果；压缩片段按 GBK 优先解码；加密文档报容器错误 |
+| Excel 97-2003 二进制 | `.xls` `.xlt` | OLE → `Workbook`/`Book` 流 → BIFF8 记录：SST 共享字符串、LABEL/LABELSST、NUMBER/RK/MULRK、公式缓存值 | 不读图表/图片/批注；单表 10 万行上限；字符串公式结果标 `[公式]` |
+| PowerPoint 97-2003 二进制 | `.ppt` `.pps` `.pot` | OLE → `PowerPoint Document` 流 → 记录树：Slide/Notes 容器归位，TextCharsAtom(UTF-16)/TextBytesAtom(GBK)/CString | 不读图片与动画；母版/版式/大纲索引与内嵌对象名（Equation/Visio/MathType 等）已过滤；只有图形无文字的页不输出；**部分文件的封面被 PPT 镜像进 Notes 容器，可能标成「（备注）」** |
+| 矢量图元文件 | `.wmf` `.emf` | 元文件记录流里的 `ExtTextOut`/`TextOut` 文字，按坐标重排成阅读顺序；**跟踪字体名**，Symbol 字体自动转希腊字母 | 位图（BMP/TIFF/JPEG）仍无 OCR；PowerPoint 的「14 字节头 + zlib」WMF 变体已适配 |
+
+> 旧版二进制格式由新增的 `officeCfb`（OLE 容器）+ `officePpt` / `officeDoc` / `officeXls` / `officeMetafile` / `officeSymbol` 实现，不依赖 LibreOffice。
+> `office_convert`（LibreOffice 转 OOXML）仍保留，用于需要**版面/图片**而非纯文本的场景。
 
 ## 稳定性边界
 

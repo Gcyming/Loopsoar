@@ -109,7 +109,9 @@ function stageApp() {
   mkdirSync(path.join(APP_DIR, "dist"), { recursive: true });
   // 主进程 bundle + worker
   copyInto(path.join(ROOT, "packages/shell/dist/main.bundle.mjs"), path.join(APP_DIR, "dist/main.bundle.mjs"));
-  for (const worker of ["extensionWorker.mjs", "scriptLoopWorker.mjs"]) {
+  // 独立运行时文件（spawn 子进程用）：扩展/脚本 worker + Loopsoar Shell（lsh）引导脚本。
+  // 白名单漏一个的后果是「界面里一切正常，一开终端就报找不到」——0.0.3 首包就漏过 lshBoot.mjs。
+  for (const worker of ["extensionWorker.mjs", "scriptLoopWorker.mjs", "lshBoot.mjs"]) {
     copyInto(path.join(ROOT, "packages/shell/dist", worker), path.join(APP_DIR, "dist", worker));
   }
   // preload（协议注入 + 浏览器面板）

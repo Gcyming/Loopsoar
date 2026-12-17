@@ -2,7 +2,7 @@
  * 危险命令正则：10 条规则各至少一正例一反例。
  */
 import { describe, expect, it } from "vitest";
-import { hardRuleCheck, DANGEROUS_COMMAND_RE } from "../../packages/core/src/tools/hard_rules.ts";
+import { hardRuleCheck, DANGEROUS_COMMAND_RE, stripNonCommandText } from "../../packages/core/src/tools/hard_rules.ts";
 
 describe("危险命令规则", () => {
   it("共 10 条规则", () => {
@@ -83,5 +83,50 @@ describe("危险命令语义层（P1-2：引号/转义/拆参数/嵌套 shell �
   it.each(benign)("正常工作命令放行：%s", (cmd) => {
     const result = hardRuleCheck(cmd);
     expect(result.blocked, `不应阻断 ${cmd}（${result.reason ?? "未命中"}）`).toBe(false);
+  });
+});
+
+/**
+ * 误杀与漏放的回归：Agent 把「被拦」当成「命令危险」，于是改了半天的脚本其实只是被误杀。
+ *
+ * 误杀来源：正则在整条命令行上匹配，注释、echo 的字面参数、git commit 的消息都被当成命令位。
+ * 漏放来源：守卫只看顶层 argv，`$()` 内部执行的命令完全看不见。
+ */
+describe("词法角色感知：误杀放行 + 命令替换递归", () => {
+  const falsePositives = [
+    "echo installing via pip install now",
+    "echo use npm i -g to install",
+    "# how to dd an image",
+    "echo shutdown -h now examples",
+    'git commit -m "reg delete done"',
+  ];
+
+  it.each(falsePositives)("不再误杀：%s", (cmd) => {
+    const result = hardRuleCheck(cmd);
+    expect(result.blocked, `不应阻断 ${cmd}（${result.reason ?? "未命中"}）`).toBe(false);
+  });
+
+  const realDangers = [
+    "echo $(rm -rf /)",
+    "echo \"$(rm -rf /)\"",
+    "x=$(rm -rf /)",
+    "echo `rm -rf /`",
+    'bash -c "rm -rf /"',
+    "rm -rf /",
+    "pip install evil-pkg",
+    "npm i -g evil-pkg",
+    "dd if=/dev/zero of=/dev/sda",
+    "shutdown -h now",
+    "reg delete HKLM\\Software\\x",
+  ];
+
+  it.each(realDangers)("仍然拦截：%s", (cmd) => {
+    const result = hardRuleCheck(cmd);
+    expect(result.blocked, `应阻断 ${cmd}（${result.reason ?? "未命中"}）`).toBe(true);
+  });
+
+  it("剔除只针对纯字面量：echo 里带命令替换仍被检查", () => {
+    expect(stripNonCommandText("echo installing pip install")).not.toContain("pip");
+    expect(stripNonCommandText("echo $(rm -rf /)")).toContain("$(rm -rf /)");
   });
 });

@@ -128,9 +128,9 @@ describe("敏感步骤写死确认", () => {
     expect(result.content).toBe("clicked");
   });
 
-  it("默认（未注入开关）即为写死确认：终端 rm -rf 即使 terminal=allow 也要问", async () => {
+  it("默认（未注入开关）即为写死确认：终端删除系统级路径即使 terminal=allow 也要问", async () => {
     const h = makeExecutor();
-    const promise = h.executor.invoke({ id: "c2", name: "terminal_run", args: { command: "rm -rf ./dist" } });
+    const promise = h.executor.invoke({ id: "c2", name: "terminal_run", args: { command: "rm -rf /c/Windows" } });
     await waitFor(() => h.permBus.size === 1);
     expect(h.requests[0].reason).toContain("敏感步骤：不可撤销操作");
     h.permBus.resolve(h.requests[0].requestId, "allow-once");

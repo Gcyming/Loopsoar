@@ -6562,3 +6562,284 @@ html, body, #root {
 .page-attach-sheet { height: auto; max-height: 76vh; }
 .page-attach-favicon { padding: 0; }
 
+
+/* ── 数据源（底部抽屉那一行的切换器 + 选择面板）── */
+.drawer-foot-source {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-start;
+}
+.drawer-source-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 46vw;
+}
+.drawer-source-caret {
+  opacity: 0.55;
+  font-size: 12px;
+  line-height: 1;
+}
+.source-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.28);
+  flex: 0 0 auto;
+}
+.source-dot.is-ok {
+  background: #5bd08a;
+}
+.source-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.source-row .sheet-item {
+  flex: 1;
+  min-width: 0;
+}
+.source-remove {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  opacity: 0.55;
+  padding: 8px;
+  font-size: 14px;
+}
+.sheet-item.is-active {
+  background: rgba(255, 255, 255, 0.08);
+}
+.sheet-item-note {
+  margin-left: auto;
+  opacity: 0.5;
+  font-size: 12px;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.source-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 2px 4px;
+}
+.source-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  opacity: 0.85;
+}
+.source-form input {
+  font-size: 14px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+}
+.source-form-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+.source-form-actions button {
+  flex: 1;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font-size: 13px;
+}
+.source-form-actions button.is-primary:not(:disabled) {
+  border-color: transparent;
+  background: var(--ls-accent, #6f8cff);
+  color: #0b0d12;
+  font-weight: 600;
+}
+.source-form-actions button:disabled {
+  opacity: 0.45;
+}
+.source-message {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.6;
+  opacity: 0.85;
+  word-break: break-all;
+}
+
+
+/* ── 桌面对话面板 ── */
+.desktop-chat { display: flex; flex-direction: column; max-height: 78vh; }
+.desktop-chat-title { display: flex; align-items: center; gap: 8px; }
+.desktop-chat-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desktop-chat-body { flex: 1; min-height: 96px; overflow-y: auto; padding: 6px 2px 10px; }
+.desktop-chat-status { font-size: 12px; opacity: 0.65; margin-bottom: 8px; }
+.desktop-chat-text {
+  margin: 0; white-space: pre-wrap; word-break: break-word; font-family: inherit;
+  font-size: 14px; line-height: 1.65; max-height: 46vh; overflow-y: auto;
+}
+.desktop-chat-empty, .desktop-chat-error { font-size: 13px; line-height: 1.6; opacity: 0.8; padding: 8px 0; }
+.desktop-chat-error { color: #f0a1a1; opacity: 1; }
+.desktop-chat-composer {
+  display: flex; gap: 8px; align-items: flex-end; padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.desktop-chat-composer textarea {
+  flex: 1; resize: none; font-size: 14px; font-family: inherit; line-height: 1.5; padding: 10px;
+  border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06); color: inherit;
+}
+.desktop-chat-composer button {
+  flex: 0 0 auto; padding: 10px 16px; border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14); background: rgba(255, 255, 255, 0.06);
+  color: inherit; font-size: 14px;
+}
+.desktop-chat-composer button.is-primary:not(:disabled) {
+  border-color: transparent; background: var(--ls-accent, #6f8cff); color: #0b0d12; font-weight: 600;
+}
+.desktop-chat-composer button:disabled { opacity: 0.45; }
+
+
+/* ── 桌面会话：消息 / 工具卡 / 审批 / 询问 ── */
+.dc-msg { margin: 4px 0 12px; }
+.dc-msg-role { font-size: 11px; opacity: 0.5; margin-bottom: 3px; }
+.dc-msg-text { font-size: 14px; line-height: 1.68; white-space: pre-wrap; word-break: break-word; }
+.dc-msg-user .dc-msg-text { opacity: 0.92; }
+.dc-msg-assistant .dc-msg-text { opacity: 1; }
+.dc-tool {
+  margin: 6px 0 10px; padding: 8px 10px; border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05); border-left: 2px solid rgba(255, 255, 255, 0.18);
+}
+.dc-tool-ok { border-left-color: #5bd08a; }
+.dc-tool-failed { border-left-color: #f08a8a; }
+.dc-tool-running { border-left-color: #d8c25b; }
+.dc-tool-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.dc-tool-dot { width: 6px; height: 6px; border-radius: 50%; background: rgba(255,255,255,0.4); }
+.dc-tool-ok .dc-tool-dot { background: #5bd08a; }
+.dc-tool-failed .dc-tool-dot { background: #f08a8a; }
+.dc-tool-running .dc-tool-dot { background: #d8c25b; }
+.dc-tool-name { font-weight: 600; }
+.dc-tool-status { margin-left: auto; opacity: 0.55; font-size: 11.5px; }
+.dc-tool-args { margin-top: 4px; font-size: 11.5px; opacity: 0.6; word-break: break-all; }
+.dc-tool-content { margin-top: 5px; font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; max-height: 9em; overflow-y: auto; }
+.dc-tool-error { margin-top: 5px; font-size: 12.5px; color: #f0a1a1; }
+.dc-approval {
+  margin: 10px 0; padding: 12px; border-radius: 12px;
+  background: rgba(216, 194, 91, 0.12); border: 1px solid rgba(216, 194, 91, 0.4);
+}
+.dc-approval-head { font-size: 13.5px; font-weight: 600; }
+.dc-approval-target { margin-top: 4px; font-size: 12px; opacity: 0.8; word-break: break-all; }
+.dc-approval-reason { margin-top: 3px; font-size: 12px; opacity: 0.65; }
+.dc-approval-actions { display: flex; gap: 6px; margin-top: 10px; }
+.dc-approval-actions button,
+.dc-ask-options button,
+.dc-ask-free button {
+  flex: 1; padding: 8px 10px; border-radius: 9px; font-size: 12.5px;
+  border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.06); color: inherit;
+}
+.dc-approval-actions button.is-primary {
+  border-color: transparent; background: var(--ls-accent, #6f8cff); color: #0b0d12; font-weight: 600;
+}
+.dc-ask {
+  margin: 10px 0; padding: 12px; border-radius: 12px;
+  background: rgba(111, 140, 255, 0.1); border: 1px solid rgba(111, 140, 255, 0.35);
+}
+.dc-ask-question { font-size: 13.5px; line-height: 1.6; white-space: pre-wrap; }
+.dc-ask-options { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.dc-ask-options button { flex: 0 1 auto; }
+.dc-ask-free { display: flex; gap: 6px; margin-top: 8px; }
+.dc-ask-free input {
+  flex: 1; font-size: 13px; padding: 8px 10px; border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(255, 255, 255, 0.06); color: inherit;
+}
+.dc-ask-free button { flex: 0 0 auto; }
+
+
+/* 数据源按钮：做成一颗药丸，引擎标识 + 名称 + 状态点 + 展开箭头 */
+.drawer-foot-source {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.drawer-foot-source:active { background: rgba(255, 255, 255, 0.1); }
+.drawer-source-body {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.drawer-source-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+
+.source-hint {
+  font-size: 11.5px;
+  line-height: 1.6;
+  opacity: 0.6;
+  padding: 2px 2px 6px;
+}
+
+
+/* 桌面会话：整页（不是弹窗）——它是「在手机上用电脑」，占满屏才合理 */
+.sheet-backdrop:has(> .desktop-chat) {
+  padding: 0 !important;
+  align-items: stretch !important;
+}
+.desktop-chat {
+  width: 100vw !important;
+  max-width: 100vw !important;
+  height: 100vh !important;
+  max-height: 100vh !important;
+  border-radius: 0 !important;
+  padding: 14px 14px 10px !important;
+  box-sizing: border-box;
+}
+.desktop-chat-body { max-height: none !important; }
+
+
+/* 全屏类挂在根节点上（不用 :has——Android WebView 旧版不支持，会导致整页样式失效） */
+.desktop-chat-page {
+  padding: 0 !important;
+  align-items: stretch !important;
+}
+
+
+/* 模型 chip 与就地列表（整页里的一块，不弹第二层窗） */
+.desktop-model-chip {
+  display: inline-flex; align-items: center; gap: 6px; align-self: flex-start;
+  margin: 6px 0 8px; padding: 6px 10px; border-radius: 999px;
+  background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12);
+  color: inherit; font-size: 12.5px;
+}
+.desktop-model-list {
+  max-height: 40vh; overflow-y: auto; margin-bottom: 8px;
+  border: 1px solid rgba(255,255,255,0.1); border-radius: 12px; padding: 6px;
+}
+.desktop-model-group { margin-bottom: 8px; }
+.desktop-model-provider { font-size: 11.5px; opacity: 0.6; padding: 4px 8px; }
+.desktop-model-provider.is-active { opacity: 0.95; font-weight: 600; }
+.desktop-model-item {
+  display: flex; align-items: center; justify-content: space-between; width: 100%;
+  padding: 8px 10px; border: 0; border-radius: 9px; background: transparent; color: inherit; font-size: 13px; text-align: left;
+}
+.desktop-model-item.is-active { background: rgba(111,140,255,0.18); }
+.desktop-model-note { opacity: 0.5; font-size: 11px; }
+

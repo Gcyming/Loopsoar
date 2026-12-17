@@ -96,7 +96,7 @@ export default function ChatMessageView({
   if (m.role === "user") {
     const { body, docs } = splitAttachments(m.text);
     return (
-      <div className="msg-row" style={styles.msgRowUser} data-rail-label={tr("chat.railUser", { text: m.text.slice(0, 24) })} data-rail-role="user">
+      <div className="msg-row" style={styles.msgRowUser} data-rail-label={tr("chat.railUser", { text: m.text.slice(0, 24) })} data-rail-role="user" data-message-id={m.id}>
         <div className="msg-user-bubble" style={styles.userBubble}>
           {docs.length > 0 ? (
             <div style={styles.attachRow}>
@@ -141,6 +141,7 @@ export default function ChatMessageView({
       style={styles.msgRowAssistant}
       data-rail-label={tr("chat.railAssistant", { text: (displayText || tr("chat.replyFallback")).slice(0, 26) })}
       data-rail-role="assistant"
+      data-message-id={m.id}
     >
       <span style={styles.avatar}>L</span>
       <div style={styles.assistantMain}>
@@ -321,10 +322,10 @@ const styles: Record<string, React.CSSProperties> = {
     maxWidth: "min(720px, 100%)",
   },
   noticeMark: { color: BRAND.linenFaint, fontSize: 12, lineHeight: 1.5 },
-  verifyText: { color: BRAND.danger, fontSize: 11.5, lineHeight: 1.5 },
+  verifyText: { color: BRAND.danger, fontSize: 12, lineHeight: 1.5 },
   noticeText: {
     color: BRAND.linenFaint,
-    fontSize: 11.5,
+    fontSize: 12,
     lineHeight: 1.5,
     whiteSpace: "normal",
     wordBreak: "break-word",
@@ -348,7 +349,7 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: "14px 14px 4px 14px",
     background: BRAND.ochre,
     color: "#1a140f",
-    fontSize: 13.5,
+    fontSize: 14,
     lineHeight: 1.55,
     whiteSpace: "pre-wrap",
     wordBreak: "break-word",
@@ -369,7 +370,7 @@ const styles: Record<string, React.CSSProperties> = {
   attachChip: {
     display: "inline-flex",
     alignItems: "center",
-    fontSize: 10.5,
+    fontSize: 11,
     padding: "1px 6px",
     borderRadius: 6,
     background: "rgba(0,0,0,0.16)",
@@ -389,7 +390,7 @@ const styles: Record<string, React.CSSProperties> = {
     overflow: "hidden",
     minHeight: 18,
     margin: "1px 0 6px",
-    fontSize: 10.5,
+    fontSize: 11,
     color: BRAND.linenFaint,
   },
   msgHoverTag: { fontWeight: 600, color: BRAND.linenMuted, flexShrink: 0 },
@@ -455,7 +456,7 @@ const styles: Record<string, React.CSSProperties> = {
     padding: "0 5px",
     borderRadius: 4,
     border: "1px solid rgba(242,184,85,0.5)",
-    fontSize: 9.5,
+    fontSize: 10,
     textTransform: "uppercase",
     letterSpacing: 0.4,
   },

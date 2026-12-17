@@ -152,11 +152,12 @@ describe("模型菜单：模态透传与紧凑能力提示", () => {
   });
 
   it("Composer 模型菜单渲染上下文提示与图片徽标（只在有值时）", () => {
-    const composer = read("packages/ui/src/Composer.tsx");
-    expect(composer).toContain("formatContextWindow(model.contextWindow)");
-    expect(composer).toContain("supportsImageInput(model.vision, model.inputModalities)");
-    expect(composer).toContain('tr("composer.modelBadge.image")');
-    expect(composer).toContain("modelHint");
+    // 菜单里的模型清单已抽成 ProviderModelList（Composer 有行数上限守卫）。
+    const list = read("packages/ui/src/ProviderModelList.tsx");
+    expect(list).toContain("formatContextWindow(model.contextWindow)");
+    expect(list).toContain("supportsImageInput(model.vision, model.inputModalities)");
+    expect(list).toContain('tr("composer.modelBadge.image")');
+    expect(list).toContain("modelHint");
   });
 });
 

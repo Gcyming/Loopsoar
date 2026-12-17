@@ -157,18 +157,22 @@ export function applyFinalTextToMessages(
 ): ChatMessage[] {
   if (!finalText) return messages as ChatMessage[];
   const status = info.status ?? "done";
+  // 内核投影在「还在跑」时 status=running、finalText 已经有半截正文。渲染器重载后
+  // mount 的 view 收敛会把它当终态传进来，旧判定 `status !== done && !== error`
+  // 于是写进 interrupted → 界面出现「RUNNING 本轮已中断:」。running/idle 不是中断。
+  const interrupted = isInterruptedKernelStatus(status);
+  const messageStatus: ChatMessage["status"] =
+    status === "error" ? "error" : status === "running" ? "streaming" : "done";
   const lastIndex = messages.length - 1;
   const last = lastIndex >= 0 ? messages[lastIndex] : undefined;
   if (last && last.role === "assistant") {
-    if (last.text === finalText && last.status !== "streaming") return messages as ChatMessage[];
+    if (last.text === finalText && last.status === messageStatus && !interrupted) return messages as ChatMessage[];
     const next = messages.slice();
     next[lastIndex] = {
       ...last,
       text: finalText,
-      status: status === "error" ? "error" : "done",
-      ...(status !== "done" && status !== "error"
-        ? { interrupted: { status, reason: info.reason ?? "" } }
-        : {}),
+      status: messageStatus,
+      ...(interrupted ? { interrupted: { status, reason: info.reason ?? "" } } : { interrupted: undefined }),
     };
     return next;
   }
@@ -184,8 +188,8 @@ export function applyFinalTextToMessages(
       next[priorIndex] = {
         ...prior,
         text: finalText,
-        status: status === "error" ? "error" : "done",
-        ...(status !== "done" && status !== "error" ? { interrupted: { status, reason: info.reason ?? "" } } : {}),
+        status: messageStatus,
+        ...(interrupted ? { interrupted: { status, reason: info.reason ?? "" } } : { interrupted: undefined }),
       };
       return next;
     }
@@ -197,11 +201,21 @@ export function applyFinalTextToMessages(
       id: info.id ?? `k-final`,
       role: "assistant",
       text: finalText,
-      status: status === "error" ? "error" : "done",
+      status: messageStatus,
       ...(info.createdAt ? { createdAt: info.createdAt } : {}),
-      ...(status !== "done" && status !== "error" ? { interrupted: { status, reason: info.reason ?? "" } } : {}),
+      ...(interrupted ? { interrupted: { status, reason: info.reason ?? "" } } : {}),
     },
   ];
+}
+
+/**
+ * 内核轮次状态里哪些算「中断」。
+ *
+ * 终态语义（core/engine/events.ts projectSession）：done/budget/aborted/silent/no-progress/error。
+ * running / idle 是「还在跑 / 没在跑」，绝不能被 ChatMessageView 画成黄色「本轮已中断」框。
+ */
+export function isInterruptedKernelStatus(status: string): boolean {
+  return status !== "done" && status !== "error" && status !== "running" && status !== "idle";
 }
 
 export function createKernelStreamState(): KernelStreamState {

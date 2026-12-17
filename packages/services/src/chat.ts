@@ -1091,16 +1091,20 @@ export class ChatService {
         : []
       ).filter((tool) => !soulBlocked || !soulBlocked.has(tool.name));
 
-      // 工具面变化写进对话本身（engine/request）：否则同一份 transcript 在不同时刻发出的请求并不相同，
-      // 模型也不知道自己刚失去哪些工具，只能对 unknown-tool 盲重试（长任务里的"莫名退化"）。
+      // 工具面变化写进对话本身（engine/request）：否则模型不知道自己刚失去哪些工具，只能盲重试。
       const surfaceNow = toolList.map((tool) => tool.name);
       const previousSurface = this.toolSurfaces.get(sessionId);
       const surfaceDiff = previousSurface ? diffToolSurface(previousSurface, surfaceNow) : { added: [], removed: [], changed: false };
       const surfaceNote = toolSurfaceNote(surfaceDiff);
       this.toolSurfaces.set(sessionId, surfaceNow);
       if (surfaceDiff.changed) {
+        // 说清是哪几个工具（不只数量）：用户才知道是联网工具被收回还是浏览器关闭
+        const brief = (n: string[]): string => (n.length <= 6 ? n.join("、") : `${n.slice(0, 6).join("、")} 等 ${n.length} 个`);
+        const parts: string[] = [];
+        if (surfaceDiff.removed.length > 0) parts.push(`已收回 ${brief(surfaceDiff.removed)}`);
+        if (surfaceDiff.added.length > 0) parts.push(`新增 ${brief(surfaceDiff.added)}`);
         emit("progress", {
-          note: `工具面变化：-${surfaceDiff.removed.length} +${surfaceDiff.added.length}（已告知模型）`,
+          note: `工具面变化：${parts.join("；")}（已告知模型，本轮起不再声明收回的工具）`,
           toolSurface: { added: surfaceDiff.added, removed: surfaceDiff.removed },
         });
       }

@@ -245,3 +245,47 @@ describe("Agent 标签回环策略（P0：与 web_fetch 的 allowLoopback:false 
     expect(shouldBlockAgentLoopback({ webContentsId: 7, url: "http://127.0.0.1:11434/", allowed: false })).toBe(false);
   });
 });
+
+describe("用户标签放行局域网（172.19.200.2 这类内网站点）", () => {
+  const userPolicy = createBrowserRequestPolicy({ allowPrivateNetwork: true });
+  const agentPolicy = createBrowserRequestPolicy({ allowPrivateNetwork: false });
+
+  it.each([
+    ["http://172.19.200.2/", "allow"],
+    ["http://192.168.1.5/", "allow"],
+    ["http://10.0.0.1/", "allow"],
+    ["http://[fd00::1]/", "allow"],
+    ["http://intranet/", "allow"],
+  ])("用户标签 %s → %s；Agent 标签仍拦私网", (url, expected) => {
+    expect(userPolicy(url).action).toBe(expected);
+    expect(agentPolicy(url).action).toBe("block");
+  });
+
+  it("放行局域网不放行云元数据/CGNAT/链路本地 v4", () => {
+    expect(userPolicy("http://169.254.169.254/latest/meta-data").action).toBe("block");
+    expect(userPolicy("http://100.64.0.1/").action).toBe("block");
+    expect(userPolicy("http://169.254.1.1/").action).toBe("block");
+  });
+
+  it("DNS 层：内网域名解析到 LAN → 用户放行；解析到元数据 → 仍拦", async () => {
+    const check = createBrowserRequestChecker({
+      resolveIps: async () => ["172.19.200.2"],
+      policy: userPolicy,
+    });
+    expect((await check("http://intranet/")).action).toBe("allow");
+
+    const meta = createBrowserRequestChecker({
+      resolveIps: async () => ["169.254.169.254"],
+      policy: userPolicy,
+    });
+    expect((await meta("http://intranet/")).action).toBe("block");
+  });
+
+  it("DNS 层：回环 + LAN 混合对用户标签放行（不再误判为 DNS rebinding）", async () => {
+    const check = createBrowserRequestChecker({
+      resolveIps: async () => ["127.0.0.1", "192.168.1.5"],
+      policy: userPolicy,
+    });
+    expect((await check("http://mixed.example.com/")).action).toBe("allow");
+  });
+});

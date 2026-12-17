@@ -79,14 +79,14 @@ export const NO_DRAG_REGION = { WebkitAppRegion: "no-drag" } as unknown as React
 /** 小徽标样式（设置面板等复用）：soft 主题下自动换成低对比底 + 柔和投影。 */
 export const BADGE: Record<"ok" | "warn" | "neutral", React.CSSProperties> = {
   ok: {
-    fontSize: 10.5,
+    fontSize: 11,
     padding: "2px 7px",
     borderRadius: 999,
     background: BRAND.tealSoft,
     color: BRAND.teal,
   },
   warn: {
-    fontSize: 10.5,
+    fontSize: 11,
     padding: "2px 7px",
     borderRadius: 999,
     background: BRAND.ochreSoft,

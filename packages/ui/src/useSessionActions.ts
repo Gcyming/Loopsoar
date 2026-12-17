@@ -14,6 +14,7 @@ import type { PendingSteer } from "./steerQueue.js";
 import { dismissAllPopovers } from "./popover.js";
 import { getLanguage, t } from "./i18n.js";
 import type { TabMenuAction } from "./BrowserTabs.js";
+import type { StartMode } from "./useTabModes.js";
 
 /** 最小可变 ref 形状（只要求 current 可读写）。 */
 interface MutableRef<T> {
@@ -80,6 +81,20 @@ export interface UseSessionActionsOptions {
   pickedSessionRef: MutableRef<boolean>;
   setBusy: React.Dispatch<React.SetStateAction<boolean>>;
   stop: () => void;
+  /**
+   * 当前活动标签的界面模式（搜索 / Vibecoding）。
+   * 会话切换会把活动标签换成另一个标签组（别的标签）：新标签没有模式记录时
+   * useTabModes 会回落 "search"，于是从 Vibecoding 的会话列表点会话会掉回搜索侧栏
+   * （用户 m09048）。切会话时把当前模式继承写到新的活动标签上。
+   */
+  tabMode: StartMode;
+  /** 给指定标签补记模式（useTabModes.setModeForTab）。 */
+  setModeForTab: (tabId: string | null | undefined, mode: StartMode) => void;
+  /**
+   * 登记一次界面切换期间要继承的模式（useTabModes.beginCarry）：在返回的 finish() 前，
+   * 主进程推来的 browser:tabs 让活动标签变化时，新活动标签直接落到该模式，不闪搜索页。
+   */
+  beginCarry: (mode: StartMode) => () => void;
 }
 
 export interface SessionActions {
@@ -143,6 +158,9 @@ export function useSessionActions(options: UseSessionActionsOptions): SessionAct
     pickedSessionRef,
     setBusy,
     stop,
+    tabMode,
+    setModeForTab,
+    beginCarry,
   } = options;
 
   const changeSearchEngine = useCallback(
@@ -410,43 +428,60 @@ export function useSessionActions(options: UseSessionActionsOptions): SessionAct
     [api, newSession, openSettings, setInput, stop, writeSessionMessages],
   );
 
-  const switchSession = useCallback((sessionId: string): void => {
+  /**
+   * 切会话的实际流程（不带 carry，供 switchSession / openAgentTask 各自由外层登记）。
+   * 主进程在 chat.switchSession 返回前就会先推 browser:tabs（切到新会话的标签组），
+   * 之后这里再 listTabs 一次确认绑定与地址。
+   */
+  const applySessionSwitch = useCallback(async (sessionId: string): Promise<void> => {
     if (!api) return;
     // 切会话属于切换界面：先收起所有展开列表/浮层（用户 m02115 全局规则）。
     dismissAllPopovers();
     const previousSessionId = sessionIdRef.current;
-    void api.chat.switchSession({ sessionId }).then((r) => {
-      if (!r.ok) return;
-      pickedSessionRef.current = true;
-      sessionIdRef.current = sessionId;
-      setCurrentSession(sessionId);
-      // 优先恢复该会话的实时缓存（后台可能仍在跑）；否则用持久化历史
-      const cached = sessionCacheRef.current.get(sessionId);
-      const msgs = cached ?? restoreMessages(r.session?.messages ?? [], nextId);
-      writeSessionMessages(sessionId, msgs);
-      const meta = metaFor(sessionId);
-      setBusy(meta.busy);
-      // 切会话：把该会话自己的待发队列镜像回 UI（每个会话独立排队）
-      setPendingSteers(readPending(sessionId));
-      // 会话隔离：输入草稿跟着会话走（先存旧会话，再恢复新会话）
-      draftRef.current.set(previousSessionId, inputRef.current);
-      setInput(draftRef.current.get(sessionId) ?? "");
-      setNotice("");
-      void api.browser
-        .listTabs()
-        .then((r) => {
-          setTabs(r.tabs);
-          const active = r.tabs.find((tab) => tab.active);
-          // 绑定方向：把「该会话自己的活动标签」记到它名下（而不是把上一個会话的标签改判给新会话）。
-          if (active) tabSessionRef.current.set(active.id, sessionId);
-          const url = active?.url ?? "";
-          lastSyncedUrlRef.current = url;
-          setAddress(url);
-          setCurrentUrl(url);
-        })
-        .catch(() => undefined);
-    });
-  }, [api, metaFor, readPending, writeSessionMessages]);
+    const r = await api.chat.switchSession({ sessionId }).catch(() => null);
+    if (!r?.ok) return;
+    pickedSessionRef.current = true;
+    sessionIdRef.current = sessionId;
+    setCurrentSession(sessionId);
+    // 优先恢复该会话的实时缓存（后台可能仍在跑）；否则用持久化历史
+    const cached = sessionCacheRef.current.get(sessionId);
+    const msgs = cached ?? restoreMessages(r.session?.messages ?? [], nextId);
+    writeSessionMessages(sessionId, msgs);
+    const meta = metaFor(sessionId);
+    setBusy(meta.busy);
+    // 切会话：把该会话自己的待发队列镜像回 UI（每个会话独立排队）
+    setPendingSteers(readPending(sessionId));
+    // 会话隔离：输入草稿跟着会话走（先存旧会话，再恢复新会话）
+    draftRef.current.set(previousSessionId, inputRef.current);
+    setInput(draftRef.current.get(sessionId) ?? "");
+    setNotice("");
+    try {
+      const tabsResult = await api.browser.listTabs();
+      setTabs(tabsResult.tabs);
+      const active = tabsResult.tabs.find((tab) => tab.active);
+      // 绑定方向：把「该会话自己的活动标签」记到它名下（而不是把上一個会话的标签改判给新会话）。
+      if (active) {
+        tabSessionRef.current.set(active.id, sessionId);
+        // 模式随会话切换继承：在 Vibecoding 会话列表里点会话，新活动标签保持
+        // Vibecoding 界面；从搜索侧栏点会话则保持搜索界面（用户 m09048）。
+        setModeForTab(active.id, tabMode);
+      }
+      const url = active?.url ?? "";
+      lastSyncedUrlRef.current = url;
+      setAddress(url);
+      setCurrentUrl(url);
+    } catch {
+      /* 标签快照拉取失败：主进程事件仍会把 tabs 推到界面 */
+    }
+  }, [api, metaFor, readPending, setModeForTab, tabMode, writeSessionMessages]);
+
+  const switchSession = useCallback((sessionId: string): void => {
+    if (!api) return;
+    // carry 从发起一直覆盖到 listTabs 落库：主进程先推的 browser:tabs 事件里活动标签
+    // 变化时同步补记模式，避免新标签先按默认 search 渲染一帧（Vibecoding 闪搜索页）。
+    const finishCarry = beginCarry(tabMode);
+    void applySessionSwitch(sessionId).finally(finishCarry);
+  }, [api, applySessionSwitch, beginCarry, tabMode]);
 
   /**
    * 从某条消息分支：把「到这条为止」的历史复制成新会话并切过去。
@@ -457,18 +492,20 @@ export function useSessionActions(options: UseSessionActionsOptions): SessionAct
   const openAgentTask = useCallback(
     (taskSessionId: string): void => {
       if (!api) return;
-      switchSession(taskSessionId);
-      void api.browser
-        .showTask({ sessionId: taskSessionId })
-        .then((r) => {
+      // 会话切换与工作区显示并行发起，两者都收尾后才撤掉模式继承。
+      const finishCarry = beginCarry(tabMode);
+      void Promise.allSettled([
+        applySessionSwitch(taskSessionId),
+        api.browser.showTask({ sessionId: taskSessionId }).then((r) => {
           setTabs(r.tabs);
           const active = r.tabs.find((tab) => tab.active);
+          if (active) setModeForTab(active.id, tabMode);
           setAddress(active?.url ?? "");
           setCurrentUrl(active?.url ?? "");
-        })
-        .catch(() => undefined);
+        }),
+      ]).finally(finishCarry);
     },
-    [api, switchSession],
+    [api, applySessionSwitch, beginCarry, setModeForTab, tabMode],
   );
 
   // 首次动作结束：任务身份过户给新分支，界面跟着进入该任务的折叠工作区。

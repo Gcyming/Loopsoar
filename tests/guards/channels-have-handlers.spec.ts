@@ -5,6 +5,7 @@
 import { describe, expect, it, beforeEach } from "vitest";
 import { IPC_CHANNELS } from "../../packages/contracts/gen/ipc.ts";
 import { registerRuntimeDomain } from "../../packages/shell/src/main/domains/runtime.ts";
+import { registerDeviceDomain } from "../../packages/shell/src/main/domains/device.ts";
 import { registerKernelDomain } from "../../packages/shell/src/main/domains/kernel.ts";
 import { registerSoulDomain } from "../../packages/shell/src/main/domains/soul.ts";
 import { registerEngineDomain } from "../../packages/shell/src/main/domains/engine.ts";
@@ -103,6 +104,8 @@ function fakeLoopRuntime(): LoopRuntime {
 function assemble(): void {
   const deps = fakeDeps();
   registerRuntimeDomain(deps);
+  // 远程设备访问：档位/配对/锁定的本机动作（只用临时目录，不碰真实数据）。
+  registerDeviceDomain({ ...deps, dataDir: path.join(os.tmpdir(), "loopsoar-guard-device") });
   registerKernelDomain({ ...deps, kernel: new EngineKernel() });
   registerSoulDomain({ ...deps });
   // 引擎总览：守卫只验"通道有 handler"，所以给最小假装配（真数据在 engineDomain.spec.ts 里验）。

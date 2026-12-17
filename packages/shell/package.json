@@ -1,6 +1,6 @@
 {
   "name": "loopsoar-shell",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "type": "module",
   "main": "dist/main/index.js",
@@ -12,6 +12,7 @@
     "better-sqlite3": "^13.0.3",
     "loopsoar-contracts": "workspace:*",
     "loopsoar-core": "workspace:*",
+    "loopsoar-gateway": "workspace:*",
     "loopsoar-services": "workspace:*",
     "pdfjs-dist": "6.5.438",
     "sqlite-vec": "^0.1.9",

@@ -42,7 +42,7 @@ const styles: Record<string, React.CSSProperties> = {
     maskImage: "radial-gradient(ellipse 100% 190% at 50% 50%, #000 58%, rgba(0,0,0,0) 100%)",
     WebkitMaskImage: "radial-gradient(ellipse 100% 190% at 50% 50%, #000 58%, rgba(0,0,0,0) 100%)",
     color: BRAND.linen,
-    fontSize: 12.5,
+    fontSize: 13,
     cursor: "pointer",
     boxShadow: "none",
     whiteSpace: "nowrap",

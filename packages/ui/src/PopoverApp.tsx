@@ -20,6 +20,7 @@
 import * as React from "react";
 import { Icon } from "./Icon.js";
 import DownloadIcon from "./DownloadIcon.js";
+import HoverMarquee from "./HoverMarquee.js";
 import RowContextMenu, { type RowMenuItem } from "./RowContextMenu.js";
 import { useLoopsoarApi } from "./useLoopsoarApi.js";
 import { getLanguage, setLanguage, useT } from "./i18n.js";
@@ -118,58 +119,16 @@ function formatTime(at: number | undefined, lang: "zh-CN" | "en-US"): string {
 }
 
 /**
- * 长文本单元格（用户要求）：未悬停整行时单行省略号；悬停且确实溢出时，按阅读顺序
- * 从右向左循环滚动（读起来是左→右）。只做 transform，不改变布局宽度，所以不会
- * 出现横向滚动条；上下滚动仍由列表容器负责。
+ * 长文本单元格：实现已抽到 HoverMarquee（模型菜单也用它，避免两份行为漂移）。
+ * 这里保留薄包装只为让调用点继续写 `<MarqueeText className="chrome-pop-label" …/>`。
  */
-function MarqueeText({
-  text,
-  className,
-  title,
-  style,
-}: {
+function MarqueeText(props: {
   text: string;
   className?: string;
   title?: string;
   style?: React.CSSProperties;
 }): React.ReactElement {
-  const ref = React.useRef<HTMLSpanElement | null>(null);
-  const [run, setRun] = React.useState<{ active: boolean; distance: number }>({ active: false, distance: 0 });
-  React.useEffect(() => {
-    const el = ref.current;
-    const row = el?.closest<HTMLElement>(".chrome-pop-item");
-    if (!el || !row) return;
-    const enter = (): void => {
-      const distance = Math.max(0, el.scrollWidth - el.clientWidth);
-      if (distance > 1) setRun({ active: true, distance });
-    };
-    const leave = (): void => setRun((prev) => (prev.active ? { active: false, distance: 0 } : prev));
-    row.addEventListener("mouseenter", enter);
-    row.addEventListener("mouseleave", leave);
-    return () => {
-      row.removeEventListener("mouseenter", enter);
-      row.removeEventListener("mouseleave", leave);
-    };
-  }, [text]);
-  const duration = Math.max(2.6, run.distance / 26);
-  return (
-    <span
-      ref={ref}
-      className={`${className ?? ""} chrome-pop-marquee${run.active ? " is-running" : ""}`}
-      title={title}
-      style={{
-        ...(run.active
-          ? ({
-              "--ls-marquee-distance": `${run.distance}px`,
-              "--ls-marquee-duration": `${duration}s`,
-            } as React.CSSProperties)
-          : undefined),
-        ...style,
-      }}
-    >
-      {run.active ? <span className="chrome-pop-marquee-run">{text}</span> : text}
-    </span>
-  );
+  return <HoverMarquee {...props} triggerSelector=".chrome-pop-item" />;
 }
 
 export default function PopoverApp({ kind: kindProp }: PopoverAppProps): React.ReactElement {

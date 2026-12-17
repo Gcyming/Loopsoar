@@ -40,7 +40,9 @@ import type { HostServerFrame, ShellAvailability, TerminalServerFrame } from "./
 import { AppShell } from "./components/AppShell.js";
 import type { AppTab } from "./components/AppShell.js";
 import type { ComposerEngine, ComposerMenuItem } from "./components/Composer.js";
-import { SessionDrawer } from "./components/SessionDrawer.js";
+import { SessionDrawer } from "./components/SessionDrawer.js"; import { SourceSheet } from "./components/SourceSheet.js"; import { DesktopChatSheet } from "./components/DesktopChatSheet.js";
+import { createDesktopSessionsApi, loadConnections, removeConnection, upsertConnection, type DesktopConnection } from "./desktop/connection.js";
+import { useDesktopSource, useDesktopWorkspaceSync } from "./hooks/useDesktopSource.js";
 import { useApprovals } from "./hooks/useApprovals.js";
 import { useAsk } from "./hooks/useAsk.js";
 import { useHealth } from "./hooks/useHealth.js";
@@ -406,6 +408,15 @@ export function App() {
 
   const paired = pairing.phase === "paired";
 
+  // ── 数据源：本机 ／ 已配对的电脑（底部切换器驱动）──
+  const [connections, setConnections] = useState<DesktopConnection[]>(() => loadConnections());
+  const [activeSourceId, setActiveSourceId] = useState<string | null>(null);
+  const [sourceSheetOpen, setSourceSheetOpen] = useState(false);
+  /** 打开的桌面对话（sessionId + 标题）；null = 未打开。 */
+  const [desktopChat, setDesktopChat] = useState<{ id: string; title: string } | null>(null);
+  const [sourceError, setSourceError] = useState<string | null>(null);
+  const { activeConn, desktopSessions } = useDesktopSource(connections, activeSourceId);
+
   const kernel = useKernelSession({
     api: kernelApi,
     sessionId: session.activeId,
@@ -484,21 +495,29 @@ export function App() {
   }, [workspacesApi]);
 
   useEffect(() => {
-    if (!paired) return;
+    // 桌面源不需要本机配对；本机源必须有令牌。
+    if (!paired && !desktopSessions) return;
     let cancelled = false;
     void (async () => {
       try {
-        const list = await sessionsApi.list();
+        const list = desktopSessions ? await desktopSessions.list() : await sessionsApi.list();
         if (!cancelled) dispatchSession({ type: "loaded", sessions: list });
+        if (desktopSessions && !cancelled) setSourceError(null);
       } catch (err) {
-        if (!cancelled) setLoadError(err instanceof Error ? err.message : "会话列表加载失败");
+        if (cancelled) return;
+        // 桌面源失败必须说清原因（连不上/没配对/档位不允许），否则空列表会被误读成"电脑上没有会话"。
+        if (desktopSessions) setSourceError(err instanceof Error ? err.message : "读取电脑会话失败");
+        else setLoadError(err instanceof Error ? err.message : "会话列表加载失败");
       }
     })();
-    void refreshWorkspaces();
+    if (!desktopSessions) void refreshWorkspaces();
     return () => {
       cancelled = true;
     };
-  }, [paired, sessionsApi, refreshWorkspaces]);
+  }, [paired, sessionsApi, refreshWorkspaces, desktopSessions]);
+
+  // 桌面源：用 PC 的工作区名字分组（细节见 hooks/useDesktopSource.ts）
+  useDesktopWorkspaceSync(activeConn, (list) => setWorkspaces(list as unknown as typeof workspaces), () => void refreshWorkspaces());
 
   const loadRuntimes = useCallback(async () => {
     setRuntimesLoading(true);
@@ -553,21 +572,32 @@ export function App() {
     setStack((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
   }, [tab, settingsSection, providerEdit]);
 
-  const selectSession = useCallback((sessionId: string | null) => {
-    dispatchSession({ type: "active_changed", sessionId });
-    setDrawerOpen(false);
-    setEngine("agent");
-    setStack((prev) => (prev[prev.length - 1] === "chat" ? prev : [...prev, "chat"]));
-  }, []);
+  const selectSession = useCallback(
+    (sessionId: string | null) => {
+      setDrawerOpen(false);
+      // 桌面源：不切本机内核页面。那一页围绕 seq/cursor/工具卡写的，桌面源只有"这一轮的投影"，
+      // 硬塞会让两套状态机互相污染；所以交给独立面板。
+      if (activeConn) {
+        // 标题在渲染时从 sessionViews 解析（这里读会与它的声明顺序冲突）。
+        if (sessionId) setDesktopChat({ id: sessionId, title: "" });
+        return;
+      }
+      dispatchSession({ type: "active_changed", sessionId });
+      setEngine("agent");
+      setStack((prev) => (prev[prev.length - 1] === "chat" ? prev : [...prev, "chat"]));
+    },
+    [activeConn],
+  );
 
   const refreshSessions = useCallback(async () => {
     try {
-      const list = await sessionsApi.list();
+      const list = desktopSessions ? await desktopSessions.list() : await sessionsApi.list();
       dispatchSession({ type: "loaded", sessions: list });
-    } catch {
-      // 列表刷新失败不打断会话
+    } catch (err) {
+      // 本机失败不打断会话；桌面源失败要可见。
+      if (desktopSessions) setSourceError(err instanceof Error ? err.message : "读取电脑会话失败");
     }
-  }, [sessionsApi]);
+  }, [sessionsApi, desktopSessions]);
 
   const refreshSessionsRef = useRef(refreshSessions);
   refreshSessionsRef.current = refreshSessions;
@@ -1110,6 +1140,10 @@ export function App() {
           addingWorkspace={addingWorkspace}
           onOpenSettings={() => openTab("settings")}
           onClose={() => setDrawerOpen(false)}
+          sourceLabel={activeConn ? "远端核心 · " + (activeConn.name || "已连接") : "本地引擎"}
+          sourceOk={activeConn ? Boolean(activeConn.token) : Boolean(paired)}
+          sourceRemote={Boolean(activeConn)}
+          onOpenSource={() => setSourceSheetOpen(true)}
         />
       }
     >
@@ -1117,6 +1151,43 @@ export function App() {
         <div className="app-load-error" onClick={() => setLoadError(null)}>
           {loadError}
         </div>
+      ) : null}
+
+      {/* 桌面源的错误必须可见：空列表会被误读成"电脑上没有会话" */}
+      {sourceError ? (
+        <div className="app-load-error" onClick={() => setSourceError(null)}>
+          {sourceError}
+        </div>
+      ) : null}
+
+      {desktopChat && activeConn ? (
+        <DesktopChatSheet
+          conn={activeConn}
+          sessionId={desktopChat.id}
+          title={desktopChat.title || sessionViews.find((row) => row.id === desktopChat.id)?.title || desktopChat.id}
+          onClose={() => {
+            setDesktopChat(null);
+            // 关掉整页后回到会话列表：否则用户会觉得"点一下就什么都没了"。
+            setDrawerOpen(true);
+          }}
+        />
+      ) : null}
+
+      {sourceSheetOpen ? (
+        <SourceSheet
+          connections={connections}
+          activeId={activeSourceId}
+          onSelect={(id) => {
+            setSourceError(null);
+            setActiveSourceId(id);
+          }}
+          onSave={(conn) => setConnections((prev) => upsertConnection(prev, conn))}
+          onRemove={(id) => {
+            setConnections((prev) => removeConnection(prev, id));
+            if (activeSourceId === id) setActiveSourceId(null);
+          }}
+          onClose={() => setSourceSheetOpen(false)}
+        />
       ) : null}
 
       {/* 滑轨：Agent 与浏览器并排，靠 translateX 切换。

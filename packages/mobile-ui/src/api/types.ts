@@ -211,6 +211,8 @@ export interface RuntimesResponse {
 
 export type PermissionDecision = "allow" | "confirm" | "deny";
 export type PermissionKey = "read" | "write" | "terminal" | "network";
+/** 权限模式（与 core/contracts 的 PERMISSION_MODES 保持一致）。 */
+export type PermissionMode = "full" | "auto" | "manual" | "custom";
 
 export interface PermissionSettings {
   read: PermissionDecision;
@@ -218,6 +220,7 @@ export interface PermissionSettings {
   terminal: PermissionDecision;
   network: PermissionDecision;
   confirmDangerousAlways: boolean;
+  mode?: PermissionMode;
 }
 
 /** 单个模型的能力覆盖（对应宿主 ModelProfile）。 */

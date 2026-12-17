@@ -8,7 +8,7 @@ import { useT } from "./i18n.js";
 import type { SkillRecord } from "./types.js";
 
 const S = {
-  note: { fontSize: 11.5, color: BRAND.linenFaint, lineHeight: 1.7, marginBottom: 8 },
+  note: { fontSize: 12, color: BRAND.linenFaint, lineHeight: 1.7, marginBottom: 8 },
   code: { fontFamily: "ui-monospace, Consolas, monospace", fontSize: 11, color: BRAND.linenMuted, marginLeft: 6 },
   btns: { display: "flex", alignItems: "center", gap: 10, paddingTop: 12, flexWrap: "wrap" as const },
   btn: {
@@ -17,20 +17,20 @@ const S = {
     border: `1px solid ${BRAND.borderStrong}`,
     background: "transparent",
     color: BRAND.linenMuted,
-    fontSize: 12.5,
+    fontSize: 13,
     cursor: "pointer",
   },
-  errText: { fontSize: 11.5, color: BRAND.danger, lineHeight: 1.6, marginTop: 4 },
+  errText: { fontSize: 12, color: BRAND.danger, lineHeight: 1.6, marginTop: 4 },
   dashed: { border: `1px dashed ${BRAND.border}`, borderRadius: 10, padding: 20, color: BRAND.linenFaint, fontSize: 12, textAlign: "center" as const },
   card: { border: `1px solid ${BRAND.border}`, borderRadius: 10, padding: 12, marginBottom: 10, background: BRAND.inkPanel },
   rowBetween: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 6 },
   meta: { display: "flex", alignItems: "center", gap: 7, flexWrap: "wrap" as const },
   metaTitle: { fontSize: 13, fontWeight: 700, color: BRAND.linen },
-  tag: { fontSize: 10.5, color: BRAND.linenFaint, border: `1px solid ${BRAND.border}`, borderRadius: 999, padding: "1px 7px" },
+  tag: { fontSize: 11, color: BRAND.linenFaint, border: `1px solid ${BRAND.border}`, borderRadius: 999, padding: "1px 7px" },
   icons: { display: "flex", alignItems: "center", gap: 6 },
   providerVal: { color: BRAND.linen, fontFamily: "ui-monospace, Consolas, monospace", fontSize: 11, wordBreak: "break-all" as const },
   providerRows: { display: "flex", flexDirection: "column" as const, gap: 4, marginTop: 6 },
-  providerRow: { display: "flex", gap: 8, fontSize: 11.5 },
+  providerRow: { display: "flex", gap: 8, fontSize: 12 },
   providerKey: { width: 54, flexShrink: 0, color: BRAND.linenFaint },
   remove: {
     border: "none",

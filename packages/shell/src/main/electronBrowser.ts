@@ -7,7 +7,6 @@
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { lookup } from "node:dns/promises";
 import { app, BrowserWindow, session, shell, WebContentsView } from "electron";
 import { LAYOUT, type BrowserViewBounds } from "loopsoar-contracts/layout";
 import { SESSION_PARTITION } from "../shared/brand.js";
@@ -15,11 +14,23 @@ import { SESSION_PARTITION } from "../shared/brand.js";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 import { BrowserHost, type BrowserVisit, type HostView, type PersistedBrowserState } from "./browserHost.js";
 import {
-  browserRequestHost,
-  createBrowserRequestChecker,
-  createBrowserRequestPolicy,
-  shouldBlockAgentLoopback,
-} from "./browserRequestGuard.js";
+  createWindowOpenHandler,
+  isInTabNavigationAllowed,
+  isNewTabUrlAllowed,
+  isTabNavigationAllowedOrInternal,
+} from "./browserNavigationAllowlist.js";
+import {
+  PREVIEW_PARTITION,
+  decideEarlyRequest,
+  installBrowserRequestGuards,
+  isOwnPreviewFile,
+  markLocalPreview,
+} from "./browserPreviewGuard.js";
+
+// 白名单/守卫的判定函数被单测直接 import 自本模块（历史路径），这里原样转出。
+export { createWindowOpenHandler, isInTabNavigationAllowed, isNewTabUrlAllowed } from "./browserNavigationAllowlist.js";
+export { decideEarlyRequest, isOwnPreviewFile } from "./browserPreviewGuard.js";
+export type { EarlyRequestDecision } from "./browserPreviewGuard.js";
 import { attachPageContextMenu } from "./browserPageContextMenu.js";
 import { officeFileFromUrl } from "./officePreview.js";
 import { browserUserAgent } from "./browserUserAgent.js";
@@ -27,6 +38,14 @@ import { downloadCompatibleReferer, isDownloadHost } from "./browserNavigationSu
 
 export interface ElectronBrowserHostOptions {
   initialSessionId?: string;
+  /**
+   * 数据目录（与应用写 office-preview / local-preview 的一致）。
+   *
+   * 为什么必须显式传：`app.getPath("userData")` 在受限会话里可能被
+   * `ensureWritableDataDirs` 的降级链改成别的位置，靠 basePath 推算会算错，
+   * 于是「自家预览目录」白名单永远命不中，PDF 数据取不到。
+   */
+  dataDir?: string;
   onSessionStateChanged?: (sessionId: string, state: PersistedBrowserState) => void;
   /** 「最近关闭」变化：index 侧防抖落盘（退出后仍保留最近 40 条）。 */
   onClosedTabsChanged?: (entries: { url: string; title: string; sessionId: string; closedAt: number; agentBound?: boolean; pinned?: boolean }[]) => void;
@@ -90,159 +109,6 @@ function installDownloadRefererGuard(browserSession: Electron.Session): void {
   });
 }
 
-/** 默认 DNS 解析：只把地址交给守卫，解析失败返回空数组（守卫按 fail-closed 拦截）。 */
-async function defaultResolveIps(host: string): Promise<string[]> {
-  try {
-    const rows = await lookup(host, { all: true });
-    return rows.map((row) => row.address);
-  } catch {
-    return [];
-  }
-}
-
-/* ───────────────────────── window.open 逃逸防护（可单测） ───────────────────────── */
-
-/**
- * 新标签 URL 白名单：window.open / target=_blank 只允许 http(s)。
- * 为什么必须白名单：网页里的 `window.open("file:///…")`、`javascript:`、`loopsoar://…`
- * 一旦被 Electron 默认处理，就能打开本地文件或应用内页面（浏览器桥逃逸攻击路径之一）。
- */
-export function isNewTabUrlAllowed(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    // 相对地址 / 空串 / 非法串：没有可信协议，一律不放行
-    return false;
-  }
-}
-
-/**
- * 标签页内**允许**主导航的协议：只有网页地址与空白页。
- *
- * 为什么必须显式拦截：页面上一个 `<a href="bitbrowser://…">` 或脚本改 location 到自定义协议时，
- * Chromium 会把请求交给操作系统；Windows 找不到注册程序就弹出「获取打开此'bitbrowser'链接的应用」
- * 系统对话框（用户 m04220 截图）。这类跳转既不是用户要的页面，也把浏览器变成了协议启动器，
- * 有被网页静默唤起本机应用的风险 —— 一律阻止，且不弹任何应用内提示（与 window.open 的处理一致）。
- */
-export function isInTabNavigationAllowed(url: string): boolean {
-  if (!url) return true;
-  if (url === "about:blank") return true;
-  try {
-    const parsed = new URL(url);
-    // blob: 是页面自建内容（PDF 预览/媒体），没有 OS 交互；其余非网页协议一律挡掉。
-    return parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "blob:";
-  } catch {
-    // 非法串交给 Chromium 自己报错，不在这里吞掉。
-    return true;
-  }
-}
-
-/**
- * 可测的 window.open 处理器工厂（抽出纯逻辑，不依赖 electron 实例）：
- *   - 无论 URL 是什么都返回 { action: "deny" }，绝不产生 Electron 独立窗口；
- *   - 仅 http(s) 转成应用内新标签（openInNewTab），其余协议静默忽略。
- */
-export function createWindowOpenHandler(
-  openInNewTab: (url: string) => void,
-): (details: { url: string }) => { action: "deny" } {
-  return ({ url }) => {
-    if (isNewTabUrlAllowed(url)) openInNewTab(url);
-    return { action: "deny" };
-  };
-}
-
-/**
- * 模块级防重复注册：`onBeforeRequest` 是「追加监听」语义，重复注册会让同一个请求被判定多次，
- * 且没有任何 API 能单独移除——所以必须在进程内只装一次。
- */
-let browserRequestGuardInstalled = false;
-/** 已登记的应用内文档预览页（webContentsId）与 URL：只放行这些 file:// 请求。 */
-const localPreviewWebContents = new Set<number>();
-const localPreviewUrls = new Set<string>();
-
-/**
- * 给浏览器 session 装一次出网守卫（两阶段：同步 URL 策略 → 异步 DNS 校验）。
- * 失败路径一律 cancel（fail-closed）；日志只打 host，避免把完整 URL 的敏感查询参数写进日志。
- */
-function installBrowserRequestGuard(partitionSession: Electron.Session, options: ElectronBrowserHostOptions): void {
-  if (browserRequestGuardInstalled) return;
-  browserRequestGuardInstalled = true;
-
-  const policy = createBrowserRequestPolicy({
-    allowLoopback: options.allowLoopback,
-    // 每次请求读最新偏好（设置里关掉广告拦截即时生效）
-    adBlock: () => options.isAdBlockEnabled?.() ?? true,
-  });
-  const check = createBrowserRequestChecker({
-    resolveIps: options.resolveIps ?? defaultResolveIps,
-    policy,
-  });
-
-  partitionSession.webRequest.onBeforeRequest((details, callback) => {
-    // Electron 要求每个请求恰好回调一次：用 finished 守卫防止「resolve 后 catch 又调一次」。
-    let finished = false;
-    const done = (response: { cancel?: boolean }): void => {
-      if (finished) return;
-      finished = true;
-      try {
-        callback(response);
-      } catch {
-        // 请求可能已随标签销毁而结束，忽略
-      }
-    };
-    // 兜底（用户 m04220）：自定义协议（bitbrowser:// 等）一旦交给系统，Windows 会弹
-    // 「没有可打开此链接的应用」。will-navigate 之外再在请求层挡一次，双保险。
-    if (!isInTabNavigationAllowed(details.url) && details.resourceType === "mainFrame") {
-      done({ cancel: true });
-      return;
-    }
-    // 应用内文档预览：只放行我们自己登记过的 webContents 加载其 PDF/加载页。
-    // data: 仅用于同一预览标签的转换占位页；其它网页仍不能借 data: 绕过策略。
-    if (String(details.url).startsWith("file://") || String(details.url).startsWith("data:")) {
-      const preview =
-        localPreviewUrls.has(details.url) &&
-        localPreviewWebContents.has(Number((details as { webContentsId?: number }).webContentsId ?? -1));
-      if (preview) {
-        done({});
-        return;
-      }
-      // Chromium 对网页里拖入的 file:// 可能直接拦在渲染层，完全不给 will-navigate；
-      // 在请求守卫这一层再兜底一次，接管成功后取消原始本地导航。
-      const webContentsId = Number((details as { webContentsId?: number }).webContentsId ?? -1);
-      const handled = options.onLocalFileRequest?.(webContentsId, details.url) === true;
-      if (handled) {
-        done({ cancel: true });
-        return;
-      }
-    }
-    void check(details.url)
-      .then((decision) => {
-        // Agent 标签不得用浏览器绕过 SSRF 策略访问本机/回环服务（web_fetch 侧写死 allowLoopback:false）。
-        // 显式 LOOPSOAR_ALLOW_LOOPBACK=1（E2E/本地开发）才放开；用户自己开的标签照常可以浏览 localhost。
-        if (
-          decision.action === "allow" &&
-          shouldBlockAgentLoopback({
-            webContentsId: (details as { webContentsId?: number }).webContentsId,
-            url: details.url,
-          })
-        ) {
-          console.warn(`[browser-guard] Agent 标签拒绝回环地址 host=${browserRequestHost(details.url)}`);
-          done({ cancel: true });
-          return;
-        }
-        if (decision.action === "allow") {
-          done({});
-          return;
-        }
-        // 日志只打 host（不带完整 URL 的查询参数）；广告拦截单独标注，便于排查误杀
-        const tag = decision.kind === "adblock" ? " [adblock]" : "";
-        console.warn(`[browser-guard]${tag} 拦截请求 host=${browserRequestHost(details.url)} reason=${decision.reason ?? "未说明"}`);
-        done({ cancel: true });
-      })
-      .catch(() => done({ cancel: true }));
-  });
-}
 
 /** favicon 抓取缓存：同站点图标 6 小时内只抓一次；失败也缓存空结果，避免反复请求。 */
 const FAVICON_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -521,7 +387,12 @@ export function createElectronBrowserHost(
   // 否则 CLisk 这类防盗链会对「非浏览器客户端」直接 403。
   partitionSession.setUserAgent(browserUserAgent(), "zh-CN,zh;q=0.9,en;q=0.8");
   installDownloadRefererGuard(partitionSession);
-  installBrowserRequestGuard(partitionSession, options);
+  // 网页分区 + 预览分区（内存态）各装一套守卫：放行范围一致（自家预览目录的 file: +
+  // 自造 data: 页），其余照旧 fail-closed。换分区是为了躲开持久分区的累积污染，
+  // 不是放开安全策略。细节见 browserPreviewGuard.ts。
+  let userDataDir: string | undefined;
+  try { userDataDir = app.getPath("userData"); } catch { /* 未就绪：只靠 dataDir */ }
+  installBrowserRequestGuards({ ...options, ...(userDataDir ? { userDataDir } : {}) }, (partition) => session.fromPartition(partition));
 
   // 原生 WebContentsView 在 Windows 上不会真正裁掉网页内容（setBorderRadius 只影响视图边框），
   // 四角始终是方的。用一个常驻的透明子窗口把四角盖成外壳色，形状用 radial-gradient 的
@@ -627,14 +498,9 @@ export function createElectronBrowserHost(
     onAgentActing: options.onAgentActing,
     onLocalFileDrop: options.onLocalFileDrop,
     onLocalFileRequest: (webContentsId, url) => hostRef?.handleLocalFileRequest(webContentsId, url) ?? false,
+    // 预览页登记表与请求守卫的白名单在同一个模块里维护，避免两处集合各自失配。
     onLocalPreview: (webContentsId, url, active) => {
-      if (active) {
-        localPreviewWebContents.add(webContentsId);
-        localPreviewUrls.add(url);
-      } else {
-        localPreviewWebContents.delete(webContentsId);
-        localPreviewUrls.delete(url);
-      }
+      markLocalPreview(webContentsId, url, active);
       options.onLocalPreview?.(webContentsId, url, active);
     },
     onCornerColor: applyCornerColor,
@@ -646,14 +512,24 @@ export function createElectronBrowserHost(
     ...(options.onBrowserShortcut ? { onShortcut: options.onBrowserShortcut } : {}),
     closeDevToolsPanel: options.devToolsPanel ? () => options.devToolsPanel!.close() : undefined,
     isDevToolsPanelOpen: options.devToolsPanel ? () => options.devToolsPanel!.isOpen() : undefined,
-    createView: (sessionId?: string) => {
+    createView: (sessionId?: string, viewOptions?: { preview?: boolean }) => {
       const browserPreload = browserPreloadPath();
+      const isPreview = viewOptions?.preview === true;
       const view = new WebContentsView({
         webPreferences: {
           sandbox: true,
           contextIsolation: true,
           nodeIntegration: false,
-          partition: SESSION_PARTITION,
+          // 预览标签单独走内存分区：持久分区累积的 PDF 查看器状态坏掉过一次，
+          // 表现是「查看器外壳在、正文全白」，与这份文档本身无关。见 PREVIEW_PARTITION 注释。
+          partition: isPreview ? PREVIEW_PARTITION : SESSION_PARTITION,
+          /**
+           * 必须开 plugins：Chromium 的 PDF 查看器是一个内置扩展（PDFium），
+           * Electron 自 v9 起 `plugins` 默认 false —— 不开的话 PDF 只会走下载/空白，
+           * 文档预览就用不了。其余 web 安全项（sandbox/contextIsolation/nodeIntegration）
+           * 保持不变，开 plugins 不等于放开任意插件：Electron 只内置这一个。
+           */
+          plugins: true,
           // Agent 输入注入必须落在「看起来在后台」的页面上：窗口被遮挡时 Chromium 会把页面
           // 标成 hidden 并丢弃输入事件。关掉 backgroundThrottling 同时关闭基于遮挡的页面隐藏，
           // 这样用户切到别的窗口时 Agent 的点击/按键仍然有效（关闭它只影响本应用内的网页视图）。
@@ -691,7 +567,9 @@ export function createElectronBrowserHost(
       // 自定义协议（bitbrowser://、mailto: 之类）不进系统打开：否则 Windows 会弹「没有可打开此链接的应用」。
       // 只挡页面发起的主导航；应用自己的 loadURL（file:// 预览、about:blank 新标签）不经过 will-navigate。
       const blockForeignProtocol = (event: { preventDefault: () => void }, url: string): void => {
-        if (isInTabNavigationAllowed(url)) return;
+        // Chromium 内部协议（内置 PDF 查看器 chrome-extension:/devtools:/chrome:）放行：
+        // PDFium 用 chrome-extension://<pdf-viewer-id>/<guid> 子框架渲染文档，挡掉它就只剩空壳。
+        if (isTabNavigationAllowedOrInternal(url)) return;
         event.preventDefault();
       };
       view.webContents.on("will-navigate", blockForeignProtocol);
@@ -1350,7 +1228,9 @@ export function openStandaloneBrowserWindow(url: string): { ok: boolean; error?:
   });
   standaloneWindows.add(win);
   win.on("closed", () => standaloneWindows.delete(win));
-  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.setWindowOpenHandler(() => {
+    return { action: "deny" };
+  });
   win.webContents.on("will-navigate", (event, target) => {
     try {
       const next = new URL(target);

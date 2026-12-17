@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isInTabNavigationAllowed } from "../../packages/shell/src/main/electronBrowser.ts";
+import { isTabNavigationAllowedOrInternal } from "../../packages/shell/src/main/browserNavigationAllowlist.ts";
 
 describe("标签页内允许的导航协议", () => {
   it("http/https/空白页放行", () => {
@@ -19,5 +20,18 @@ describe("标签页内允许的导航协议", () => {
   it("空串与非法串不阻断（交给 Chromium 自己报错）", () => {
     expect(isInTabNavigationAllowed("")).toBe(true);
     expect(isInTabNavigationAllowed("不是网址")).toBe(true);
+  });
+
+  it("内置 PDF 查看器的 chrome-extension:// 子框架导航必须放行（否则外壳在、正文空）", () => {
+    const pdfViewerFrame =
+      "chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/a17bea4e-308c-46fb-af70-682cfcdaafa6";
+    expect(isTabNavigationAllowedOrInternal(pdfViewerFrame)).toBe(true);
+    expect(isTabNavigationAllowedOrInternal("devtools://devtools/bundled/inspector.html")).toBe(true);
+    // 普通网页协议与空白页照旧放行；本地文件与自定义协议仍被挡
+    expect(isTabNavigationAllowedOrInternal("https://example.com/")).toBe(true);
+    expect(isTabNavigationAllowedOrInternal("blob:https://a.example/1")).toBe(true);
+    expect(isTabNavigationAllowedOrInternal("file:///C:/Windows/win.ini")).toBe(false);
+    expect(isTabNavigationAllowedOrInternal("bitbrowser://open?id=1")).toBe(false);
+    expect(isTabNavigationAllowedOrInternal("mailto:a@b.c")).toBe(false);
   });
 });

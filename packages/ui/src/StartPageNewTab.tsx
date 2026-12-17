@@ -9,7 +9,7 @@ import { autoGrow, hostOf } from "./startPageModel.js";
 import ShortcutsGrid from "./StartPageShortcuts.js";
 import { useShortcuts } from "./useShortcuts.js";
 import { styles } from "./startPageStyles.js";
-import { VibeControls, VibeWorkspacePicker } from "./VibeControls.js";
+import { VibeBrowserChip, VibeControls, VibeWorkspacePicker } from "./VibeControls.js";
 import type { VibeControlsProps } from "./VibeControls.js";
 import type { StartPageProps } from "./startPageTypes.js";
 
@@ -36,6 +36,9 @@ export default function NewTabPage({
   searchEngine,
   modelLabel,
   modelGroups,
+  agents,
+  onChooseAgent,
+  onChooseAgentModel,
   onChooseModel,
   onOpenUrl,
   effortOptions,
@@ -182,6 +185,9 @@ export default function NewTabPage({
                 onKeyDown={onKeyDown}
                 modelLabel={modelLabel}
                 modelGroups={modelGroups}
+                agents={agents}
+                onChooseAgent={onChooseAgent}
+                onChooseAgentModel={onChooseAgentModel}
                 onChooseModel={onChooseModel}
                 effortOptions={effortOptions}
                 reasoningEffort={reasoningEffort}
@@ -283,18 +289,10 @@ function VibeComposer({
           onOpenWorkspacePanel={controls.onOpenWorkspacePanel}
         />
         {/* 会话级「浏览器控制」开关：与工作区选择同行、位于其右侧；开启时品牌色高亮 */}
-        <button
-          type="button"
-          style={{ ...styles.vibeBrowserChip, ...(controls.browserControl ? styles.vibeBrowserChipOn : null) }}
-          title={tr("composer.browserControlHint")}
-          aria-pressed={controls.browserControl}
-          aria-label={controls.browserControl ? tr("composer.browserControlOn") : tr("composer.browserControl")}
-          data-testid="vibe-browser-chip"
-          onClick={controls.onToggleBrowserControl}
-        >
-          <Icon name="globe" size={11} style={{ marginRight: 4 }} />
-          {tr("composer.browserControl")}
-        </button>
+        <VibeBrowserChip
+          browserControl={controls.browserControl}
+          onToggleBrowserControl={controls.onToggleBrowserControl}
+        />
       </div>
     </>
   );
