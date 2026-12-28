@@ -191,6 +191,7 @@ function assemble(): void {
       status: () => ({ state: "disabled" }),
       check: async () => ({ state: "disabled" }),
       download: async () => ({ state: "disabled" }),
+      cancel: async () => ({ state: "disabled" }),
       install: async () => ({ ok: false, error: "disabled" }),
       isInstalling: () => false,
       scheduleStartupCheck: () => undefined,

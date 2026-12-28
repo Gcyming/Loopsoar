@@ -10,6 +10,8 @@ export type { ExternalCliKind, ExternalCliProbe };
 import type { ScheduleInput, ScheduleListResult, ScheduleRunResult, ScheduleSaveResult, ScheduledTask } from "./scheduleTypes.js";
 import type { KernelDomain } from "./kernelTypes.js";
 import type { BrowserGrantEntryView, BrowserGrantsView } from "./browserGrantTypes.js";
+import type { UpdateInfoView } from "./updateTypes.js";
+export type { UpdateInfoView } from "./updateTypes.js";
 
 export interface LoopsoarDomain {
   [method: string]: (...args: unknown[]) => Promise<unknown>;
@@ -281,15 +283,6 @@ export interface TraceReportView {
   };
   records: TraceRecordView[];
   pricingNote: string;
-}
-
-/** 自动更新状态（与主进程 autoUpdate.ts 的 UpdateSnapshot 对齐）。 */
-export interface UpdateInfoView {
-  state: "disabled" | "idle" | "checking" | "available" | "not-available" | "downloading" | "downloaded" | "installing" | "error";
-  version?: string;
-  percent?: number;
-  error?: string;
-  checkedAt?: string;
 }
 
 /** 数据导出（设置 → 关于）返回；canceled 表示用户取消选择目录。 */
@@ -977,7 +970,8 @@ export interface LoopsoarAPI {
     status(): Promise<UpdateInfoView>;
     check(): Promise<UpdateInfoView>;
     download(): Promise<UpdateInfoView>;
-    install(): Promise<{ ok: boolean; error?: string }>;
+    cancel(): Promise<UpdateInfoView>;
+    install(): Promise<{ ok: boolean; error?: string; errorCode?: string }>;
   };
   /** 应用级提示：主进程透明子窗口（永远压在原生网页之上）。 */
   ui: LoopsoarDomain & {

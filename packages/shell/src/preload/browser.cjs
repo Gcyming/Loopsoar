@@ -254,6 +254,150 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
     }
   }
 
+  function nodeDocument(node) {
+    if (!node) return null;
+    try {
+      return node.nodeType === 9 ? node : node.ownerDocument || null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function nodeWindow(node) {
+    const doc = nodeDocument(node);
+    try {
+      return doc && doc.defaultView ? doc.defaultView : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  /**
+   * 顶层文档 + 所有同源 iframe/frame 文档。
+   * 跨域 frame 的 location / DOM 不可访问，此处直接跳过，不改变既有 origin 隔离边界。
+   */
+  function accessibleDocuments() {
+    const docs = [];
+    function add(doc) {
+      if (!doc || docs.indexOf(doc) >= 0) return;
+      try {
+        if (!doc.documentElement) return;
+        const view = doc.defaultView;
+        if (!view || view.location.origin !== location.origin) return;
+      } catch (e) {
+        return;
+      }
+      docs.push(doc);
+      let frames;
+      try {
+        frames = doc.querySelectorAll("iframe, frame");
+      } catch (e) {
+        frames = [];
+      }
+      for (let i = 0; i < frames.length; i++) {
+        let child = null;
+        try {
+          child = frames[i].contentDocument;
+        } catch (e) {
+          child = null;
+        }
+        if (child) add(child);
+      }
+    }
+    add(document);
+    return docs;
+  }
+
+  function entryElement(entry) {
+    return entry ? entry.passwordInput || entry.usernameInput || entry.usernameProxy || entry.passwordProxy || null : null;
+  }
+
+  function entryDocument(entry) {
+    return nodeDocument(entryElement(entry)) || document;
+  }
+
+  function entryPathname(entry) {
+    try {
+      const view = entryDocument(entry).defaultView;
+      return view && view.location ? view.location.pathname : location.pathname;
+    } catch (e) {
+      return location.pathname;
+    }
+  }
+
+  function entryHref(entry) {
+    try {
+      const view = entryDocument(entry).defaultView;
+      return view && view.location ? view.location.href : location.href;
+    } catch (e) {
+      return location.href;
+    }
+  }
+
+  /** 把同源 iframe 内元素的 rect 换算到顶层视口坐标（浮层挂在顶层文档）。 */
+  function rectInTopFrame(el) {
+    if (!el || !el.isConnected) return null;
+    let rect;
+    try {
+      rect = el.getBoundingClientRect();
+    } catch (e) {
+      return null;
+    }
+    if (!rect || rect.width < 2 || rect.height < 2) return null;
+    let left = rect.left;
+    let top = rect.top;
+    let win = nodeWindow(el);
+    let guard = 0;
+    while (win && win !== window && guard < 8) {
+      let frameEl = null;
+      try {
+        frameEl = win.frameElement;
+      } catch (e) {
+        frameEl = null;
+      }
+      if (!frameEl) break;
+      const frameRect = frameEl.getBoundingClientRect();
+      left += frameRect.left + (frameEl.clientLeft || 0);
+      top += frameRect.top + (frameEl.clientTop || 0);
+      win = nodeWindow(frameEl);
+      guard += 1;
+    }
+    return { left: left, top: top, right: left + rect.width, bottom: top + rect.height, width: rect.width, height: rect.height };
+  }
+
+  /**
+   * 旧式登录页常用 `<input id="password" style="display:none">` 保存值，
+   * 同时用 `<input id="password_text">` 作为可见占位框。两输入通常共享父容器且后者的 id
+   * 是前者加 `_text`；这里按同容器 id 配对，不跨表单/跨块猜测。
+   */
+  function pairedInputOf(input) {
+    if (!input || !input.parentElement) return null;
+    const id = String(input.id || "");
+    if (!id) return null;
+    const base = /_text$/i.test(id) ? id.slice(0, -5) : id;
+    let list;
+    try {
+      list = input.parentElement.querySelectorAll("input");
+    } catch (e) {
+      return null;
+    }
+    for (let i = 0; i < list.length; i++) {
+      const other = list[i];
+      if (other === input) continue;
+      const otherId = String(other.id || "");
+      if (otherId === id + "_text" || otherId === base) return other;
+    }
+    return null;
+  }
+
+  function pairForInput(input) {
+    if (!input) return { real: null, proxy: null };
+    const other = pairedInputOf(input);
+    if (!other) return { real: input, proxy: null };
+    if (/_text$/i.test(String(input.id || ""))) return { real: other, proxy: input };
+    return { real: input, proxy: other };
+  }
+
   function makeEl(tag, css, text) {
     const el = document.createElement(tag);
     if (css) el.style.cssText = css;
@@ -318,7 +462,8 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
     }
     if (!rect || rect.width < 2 || rect.height < 2) return false;
     try {
-      const cs = window.getComputedStyle(el);
+      const view = nodeWindow(el) || window;
+      const cs = view.getComputedStyle(el);
       if (cs) {
         if (cs.visibility === "hidden" || cs.visibility === "collapse" || cs.display === "none") return false;
         if (cs.opacity !== "" && Number(cs.opacity) === 0) return false;
@@ -335,6 +480,7 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
   // 只含"登录动作"语义的词（用于识别合并式「登录 / 注册」按钮）
   const LOGIN_ACTION_LABEL = /(登\s*录|登\s*入|登\s*陆|log\s*in|sign\s*in)/i;
   const SIGNUP_LABEL = /(注册|创建账号|创建账户|新建账号|sign\s*up|create\s*(an\s*)?account|reset\s*password|change\s*password|set\s*password|create\s*password|new\s*password|重置密码|设置密码|找回密码|忘记密码|修改密码|更改密码|创建密码)/i;
+  const SECONDARY_CONTROL = /(remember|forgot|reset|register|sign\s*up|captcha|verify|refresh|show|hide|toggle|close|cancel|faq|download|记住|忘记|重置|注册|验证码|刷新|显示|隐藏|关闭|取消)/i;
 
   function passwordInputsIn(root) {
     let list;
@@ -389,15 +535,20 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
     if (type === "tel") score += 2;
     if (USER_HINT.test(name) || USER_HINT.test(id)) score += 3;
     if (USER_HINT.test(placeholder) || USER_HINT.test(aria)) score += 2;
+    // 真正会随表单提交的字段通常有 name；`foo_text` 往往只是可见占位框。
+    if (name.trim()) score += 1;
+    if (/_text$/i.test(id) && !name.trim()) score -= 2;
     try {
       if (el.compareDocumentPosition(passwordInput) & Node.DOCUMENT_POSITION_FOLLOWING) score += 1;
     } catch (e) {
       // ignore
     }
     // 与密码框在同一个近邻容器里（无 form 的 SPA 登录面板）加分，压过页面远处的搜索框
+    const doc = nodeDocument(el);
+    const root = doc && (doc.body || doc.documentElement);
     let p = passwordInput.parentElement;
     for (let depth = 0; p && depth < 4; depth++, p = p.parentElement) {
-      if (p === document.body || p === document.documentElement) break;
+      if (p === root) break;
       try {
         if (p.contains(el)) {
           score += 2;
@@ -432,9 +583,11 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
   }
 
   function closestCommonBlock(passwordInput, el) {
+    const doc = nodeDocument(passwordInput);
+    const root = doc && (doc.body || doc.documentElement);
     let p = passwordInput && passwordInput.parentElement;
     for (let depth = 0; p && depth < 6; depth++, p = p.parentElement) {
-      if (p === document.body || p === document.documentElement) break;
+      if (p === root) break;
       try {
         if (p.contains(el)) return p;
       } catch (e) {
@@ -447,30 +600,54 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
   function submitLikeButton(btn, entry, inForm) {
     if (!btn || btn.disabled) return false;
     const tag = btn.tagName;
+    let semanticSubmit = false;
+    let buttonLike = false;
     if (tag === "INPUT") {
       const t = inputType(btn);
-      if (t === "submit" || t === "image") return true;
-      if (t !== "button") return false;
+      semanticSubmit = t === "submit" || t === "image";
+      buttonLike = t === "button";
+      if (!semanticSubmit && !buttonLike) return false;
     } else if (tag === "BUTTON") {
       const btnType = String(btn.getAttribute("type") || "").toLowerCase();
-      if (btnType === "submit" || (btnType === "" && inForm)) return true;
-      if (btnType !== "button") return false;
-    } else if (!(btn.getAttribute && btn.getAttribute("role") === "button")) {
+      semanticSubmit = btnType === "submit" || (btnType === "" && inForm);
+      buttonLike = btnType === "button";
+      if (!semanticSubmit && !buttonLike) return false;
+    } else if (tag === "A") {
+      buttonLike = true;
+    } else if (
+      btn.getAttribute &&
+      (btn.getAttribute("role") === "button" || btn.hasAttribute("onclick") || btn.hasAttribute("onmousedown"))
+    ) {
+      buttonLike = true;
+    } else {
       return false;
     }
+    if (semanticSubmit) return true;
+    if (!buttonLike) return false;
     const label = [
       btn.getAttribute("aria-label"),
       btn.getAttribute("value"),
       btn.textContent,
       btn.getAttribute("title"),
+      btn.getAttribute("id"),
+      btn.getAttribute("name"),
+      typeof btn.className === "string" ? btn.className : "",
     ]
       .filter(Boolean)
       .join(" ");
-    return LOGIN_LABEL.test(label);
+    if (SECONDARY_CONTROL.test(label)) return false;
+    if (LOGIN_LABEL.test(label)) return true;
+    // 图片背景按钮 / 纯脚本按钮：同一表单内不能因无文字而漏掉真正的登录动作。
+    if (tag === "A") return false;
+    return Boolean(
+      entry &&
+      entry.passwordInput &&
+      (inForm || closestCommonBlock(entry.passwordInput, btn)),
+    );
   }
 
   function formLooksLikeSignup(anchorInput, form) {
-    const scope = form || document;
+    const scope = form || nodeDocument(anchorInput) || document;
     let btns;
     try {
       btns = scope.querySelectorAll('button, input[type="submit"], input[type="image"]');
@@ -502,27 +679,57 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
 
   function findLoginEntries() {
     if (!document || !document.documentElement) return [];
-    const all = passwordInputsIn(document);
-    const visible = [];
-    for (let i = 0; i < all.length; i++) {
-      if (isUsableInput(all[i])) visible.push(all[i]);
-    }
     const entries = [];
-    for (let k = 0; k < visible.length; k++) {
-      const pwd = visible[k];
-      if (pwd.disabled || pwd.readOnly) continue;
-      const form = pwd.form || null;
-      // 同一作用域只允许一个可见密码框；多密码框 = 注册 / 改密 / 两步输入，跳过
-      let sameScopeCount = 0;
-      for (let m = 0; m < visible.length; m++) {
-        if (form ? visible[m].form === form : !visible[m].form) sameScopeCount++;
+    const docs = accessibleDocuments();
+    for (let d = 0; d < docs.length; d++) {
+      const doc = docs[d];
+      const all = passwordInputsIn(doc);
+      const visible = [];
+      for (let i = 0; i < all.length; i++) {
+        if (isUsableInput(all[i])) visible.push(all[i]);
       }
-      if (sameScopeCount !== 1) continue;
-      if (formLooksLikeSignup(pwd, form)) continue;
-      const usernameInput = pickUsernameInput(pwd, form || document);
-      entries.push({ form: form, passwordInput: pwd, usernameInput: usernameInput });
+      for (let k = 0; k < visible.length; k++) {
+        const pwd = visible[k];
+        if (pwd.disabled || pwd.readOnly) continue;
+        const form = pwd.form || null;
+        // 同一文档/表单只允许一个可见密码框；多密码框 = 注册 / 改密 / 两步输入，跳过
+        let sameScopeCount = 0;
+        for (let m = 0; m < visible.length; m++) {
+          if (form ? visible[m].form === form : !visible[m].form && nodeDocument(visible[m]) === doc) {
+            sameScopeCount++;
+          }
+        }
+        if (sameScopeCount !== 1) continue;
+        if (formLooksLikeSignup(pwd, form)) continue;
+        const passwordPair = pairForInput(pwd);
+        const usernameRaw = pickUsernameInput(passwordPair.real, form || doc);
+        const usernamePair = pairForInput(usernameRaw);
+        entries.push({
+          form: form,
+          passwordInput: passwordPair.real,
+          passwordProxy: passwordPair.proxy,
+          usernameInput: usernamePair.real,
+          usernameProxy: usernamePair.proxy,
+        });
+      }
     }
     return entries;
+  }
+
+  /** 登录失败后旧站点常重新显示「隐藏真实密码框 + 可见占位框」，用于避免误判登录成功。 */
+  function hasHiddenLegacyLoginForm() {
+    const docs = accessibleDocuments();
+    for (let d = 0; d < docs.length; d++) {
+      const all = passwordInputsIn(docs[d]);
+      for (let i = 0; i < all.length; i++) {
+        const pwd = all[i];
+        if (isUsableInput(pwd)) continue;
+        if (formLooksLikeSignup(pwd, pwd.form || null)) continue;
+        const proxy = pairForInput(pwd).proxy;
+        if (proxy && isUsableInput(proxy)) return true;
+      }
+    }
+    return false;
   }
 
   function looksLikeUsernameField(el) {
@@ -556,46 +763,52 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
    */
   function findUsernameOnlyEntries() {
     if (!document || !document.documentElement) return [];
-    let inputs;
-    try {
-      inputs = document.querySelectorAll("input");
-    } catch (e) {
-      return [];
-    }
-    const visiblePasswords = [];
-    for (let i = 0; i < inputs.length; i++) {
-      if (inputType(inputs[i]) === "password" && isUsableInput(inputs[i])) visiblePasswords.push(inputs[i]);
-    }
-    if (visiblePasswords.length) return [];
     const entries = [];
-    const seenScopes = [];
-    for (let i = 0; i < inputs.length; i++) {
-      const input = inputs[i];
-      if (!looksLikeUsernameField(input)) continue;
-      const form = input.form || null;
-      const scope = form || document;
-      if (seenScopes.indexOf(scope) >= 0) continue;
-      if (formLooksLikeSignup(input, form)) continue;
-      let button = null;
-      let buttons = [];
+    const docs = accessibleDocuments();
+    for (let d = 0; d < docs.length; d++) {
+      const doc = docs[d];
+      let inputs;
       try {
-        buttons = scope.querySelectorAll('button, input[type="submit"], input[type="image"], [role="button"]');
+        inputs = doc.querySelectorAll("input");
       } catch (e) {
-        buttons = [];
+        continue;
       }
-      for (let j = 0; j < buttons.length; j++) {
-        const b = buttons[j];
-        if (!b || b.disabled) continue;
-        const inForm = !!(form && (form.contains(b) || b.form === form));
-        if (!inForm && !closestCommonBlock(input, b)) continue;
-        if (submitLikeButton(b, { usernameInput: input, passwordInput: null }, inForm)) {
-          button = b;
-          break;
+      const visiblePasswords = [];
+      for (let i = 0; i < inputs.length; i++) {
+        if (inputType(inputs[i]) === "password" && isUsableInput(inputs[i])) visiblePasswords.push(inputs[i]);
+      }
+      if (visiblePasswords.length) continue;
+      const seenScopes = [];
+      for (let i = 0; i < inputs.length; i++) {
+        const input = inputs[i];
+        if (!looksLikeUsernameField(input)) continue;
+        const form = input.form || null;
+        const scope = form || doc;
+        if (seenScopes.indexOf(scope) >= 0) continue;
+        if (formLooksLikeSignup(input, form)) continue;
+        let button = null;
+        let buttons = [];
+        try {
+          buttons = scope.querySelectorAll(
+            'button, input[type="submit"], input[type="image"], input[type="button"], [role="button"], a, [onclick]',
+          );
+        } catch (e) {
+          buttons = [];
         }
+        for (let j = 0; j < buttons.length; j++) {
+          const b = buttons[j];
+          if (!b || b.disabled) continue;
+          const inForm = !!(form && (form.contains(b) || b.form === form));
+          if (!inForm && !closestCommonBlock(input, b)) continue;
+          if (submitLikeButton(b, { usernameInput: input, passwordInput: null }, inForm)) {
+            button = b;
+            break;
+          }
+        }
+        if (!button) continue;
+        seenScopes.push(scope);
+        entries.push({ form: form, passwordInput: null, usernameInput: input, usernameOnly: true });
       }
-      if (!button) continue;
-      seenScopes.push(scope);
-      entries.push({ form: form, passwordInput: null, usernameInput: input, usernameOnly: true });
     }
     return entries;
   }
@@ -621,7 +834,12 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
       entry = null;
     }
     if (!entry) return null;
-    if (target === entry.usernameInput || target === entry.passwordInput) return entry;
+    if (
+      target === entry.usernameInput ||
+      target === entry.passwordInput ||
+      target === entry.usernameProxy ||
+      target === entry.passwordProxy
+    ) return entry;
     return null;
   }
 
@@ -650,7 +868,7 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
       : "";
     const p = entry && entry.passwordInput;
     return [
-      location.pathname,
+      entryPathname(entry),
       formSig,
       p ? p.id || p.name || "" : "",
       p ? p.getAttribute("autocomplete") || "" : "",
@@ -702,11 +920,19 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
     const sig = username + "\u0000" + password;
     if (state.armed && state.armed.sig === sig && now - state.lastPutAt < 400) {
       state.armed.passwordInput = entry.passwordInput;
+      state.armed.passwordProxy = entry.passwordProxy || null;
       return;
     }
-    state.armed = { passwordInput: entry.passwordInput, at: now, sig: sig, done: false };
+    state.armed = {
+      passwordInput: entry.passwordInput,
+      passwordProxy: entry.passwordProxy || null,
+      at: now,
+      sig: sig,
+      done: false,
+      missingSince: 0,
+    };
     state.lastPutAt = now;
-    ipcRenderer.invoke(CRED.put, { username: username, password: password, url: location.href }).catch(() => {});
+    ipcRenderer.invoke(CRED.put, { username: username, password: password, url: entryHref(entry) }).catch(() => {});
   }
 
   /* ───────────── 面板 UI ───────────── */
@@ -1052,37 +1278,35 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
 
   function anchorRectOf(entry) {
     if (!entry) return null;
-    const el = entry.usernameInput || entry.passwordInput;
-    if (!el || !el.isConnected) return null;
-    let r;
-    try {
-      r = el.getBoundingClientRect();
-    } catch (e) {
-      return null;
+    const candidates = [
+      entry.usernameInput,
+      entry.passwordInput,
+      entry.usernameProxy,
+      entry.passwordProxy,
+    ];
+    for (let i = 0; i < candidates.length; i++) {
+      const rect = rectInTopFrame(candidates[i]);
+      if (rect) return rect;
     }
-    if (!r || (r.width < 2 && r.height < 2)) return null;
-    return r;
+    return null;
   }
 
   function visibleRectOf(el) {
-    if (!el || !el.isConnected) return null;
-    try {
-      const r = el.getBoundingClientRect();
-      if (!r || r.width < 2 || r.height < 2) return null;
-      return r;
-    } catch (e) {
-      return null;
-    }
+    return rectInTopFrame(el);
   }
 
   function findSubmitButtonForEntry(entry) {
-    const anchor = entry && (entry.passwordInput || entry.usernameInput);
+    const anchor = entry && (
+      entry.passwordInput || entry.usernameInput || entry.passwordProxy || entry.usernameProxy
+    );
     if (!anchor) return null;
     const form = entry.form;
-    const scope = form || document;
+    const scope = form || nodeDocument(anchor) || document;
     let list;
     try {
-      list = scope.querySelectorAll('button, input[type="submit"], input[type="image"], [role="button"]');
+      list = scope.querySelectorAll(
+        'button, input[type="submit"], input[type="image"], input[type="button"], [role="button"], a, [onclick]',
+      );
     } catch (e) {
       return null;
     }
@@ -1095,6 +1319,17 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
       return b;
     }
     return null;
+  }
+
+  function revealPairedInput(real, proxy) {
+    if (!real || isUsableInput(real)) return;
+    if (!proxy || !isUsableInput(proxy)) return;
+    state.suppressOfferUntil = Date.now() + 1500;
+    try {
+      proxy.focus();
+    } catch (e) {
+      // 页面可能拒绝程序聚焦；后续仍尝试写入真实字段
+    }
   }
 
   /** 登录块占位（用户名 + 密码 + 登录按钮的并集）：提示卡片要避开它，不能盖住正在操作的输入框和提交按钮。 */
@@ -1186,8 +1421,15 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
   function setInputValue(input, value) {
     if (!input) return;
     let proto = null;
+    const view = nodeWindow(input);
     try {
-      proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      if (view && view.HTMLTextAreaElement && input instanceof view.HTMLTextAreaElement) {
+        proto = view.HTMLTextAreaElement.prototype;
+      } else if (view && view.HTMLInputElement && input instanceof view.HTMLInputElement) {
+        proto = view.HTMLInputElement.prototype;
+      } else {
+        proto = input instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      }
     } catch (e) {
       proto = null;
     }
@@ -1203,7 +1445,8 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
       }
     }
     try {
-      const ev = new InputEvent("input", {
+      const InputEventCtor = (view && view.InputEvent) || InputEvent;
+      const ev = new InputEventCtor("input", {
         bubbles: true,
         cancelable: false,
         composed: true,
@@ -1213,13 +1456,15 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
       input.dispatchEvent(ev);
     } catch (e) {
       try {
-        input.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
+        const EventCtor = (view && view.Event) || Event;
+        input.dispatchEvent(new EventCtor("input", { bubbles: true, composed: true }));
       } catch (e2) {
         // ignore
       }
     }
     try {
-      input.dispatchEvent(new Event("change", { bubbles: true }));
+      const EventCtor = (view && view.Event) || Event;
+      input.dispatchEvent(new EventCtor("change", { bubbles: true }));
     } catch (e) {
       // ignore
     }
@@ -1332,6 +1577,7 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
   /* ───────────── 自动填充提示 ───────────── */
 
   function fillEntry(meta) {
+    const openedForm = ui.form;
     let current = null;
     try {
       current = pickPrimaryLoginForm();
@@ -1340,6 +1586,7 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
     }
     // 两步登录的用户名页只填账号，不解密密码；进入密码页后再按完整表单填入。
     if (current && current.usernameOnly && current.usernameInput) {
+      revealPairedInput(current.usernameInput, current.usernameProxy);
       setInputValue(current.usernameInput, meta && meta.username ? String(meta.username) : "");
       state.suppressOfferUntil = Date.now() + 1500;
       const key = currentOfferKey(current);
@@ -1371,8 +1618,13 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
         } catch (e) {
           cur = null;
         }
-        if (!cur) cur = ui.form;
+        if (openedForm && openedForm.passwordInput && openedForm.passwordInput.isConnected &&
+            (!cur || !cur.passwordInput)) {
+          cur = openedForm;
+        }
+        if (!cur) cur = openedForm;
         if (cur && cur.usernameOnly && cur.usernameInput) {
+          revealPairedInput(cur.usernameInput, cur.usernameProxy);
           setInputValue(cur.usernameInput, res.username || "");
           state.suppressOfferUntil = Date.now() + 1500;
           if (ui.mode === "fill" || ui.mode === "manage") destroyPanel();
@@ -1384,6 +1636,8 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
           return;
         }
         const savedName = res.username || "";
+        revealPairedInput(cur.usernameInput, cur.usernameProxy);
+        revealPairedInput(cur.passwordInput, cur.passwordProxy);
         if (cur.usernameInput && savedName !== "") setInputValue(cur.usernameInput, savedName);
         setInputValue(cur.passwordInput, res.password || "");
         state.lastFilled = { username: savedName, password: res.password || "" };
@@ -1566,122 +1820,160 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
   }
   let offerTimer = null;
 
-  let listenersInstalled = false;
-  function installDocumentListeners() {
-    if (listenersInstalled) return;
-    listenersInstalled = true;
+  function onPointerDown(ev) {
+    if (!ui.panel) return;
+    if (isFromUi(ev)) return;
+    if (ui.mode !== "fill" && ui.mode !== "manage") return;
+    const fieldEntry = isLoginFieldTarget(ev.target);
+    if (fieldEntry) return;
+    dismissAutofill(200);
+  }
 
-    document.addEventListener(
-      "pointerdown",
-      (ev) => {
-        if (!ui.panel) return;
-        if (isFromUi(ev)) return;
-        if (ui.mode !== "fill" && ui.mode !== "manage") return;
-        let entry = null;
-        try {
-          entry = pickPrimaryLoginForm();
-        } catch (e) {
-          entry = null;
-        }
-        // 点在登录输入框上：保留面板继续显示（交给随后的 focusin/click 决定是否重弹）
-        if (entry && (ev.target === entry.usernameInput || ev.target === entry.passwordInput)) return;
-        dismissAutofill(200);
-      },
-      true,
-    );
+  function onFocusIn(ev) {
+    if (!canUseHere() || !ev.isTrusted) return;
+    if (isFromUi(ev)) return;
+    if (ui.mode === "save" && ui.panel) return;
+    if (Date.now() < state.suppressOfferUntil) return;
+    const entry = isLoginFieldTarget(ev.target);
+    if (!entry) return;
+    if (!state.listLoaded) {
+      refreshEntries().then(() => scheduleAutoOffer(0));
+      return;
+    }
+    maybeOfferAutofill(true);
+  }
 
-    document.addEventListener(
-      "focusin",
-      (ev) => {
-        if (!canUseHere() || !ev.isTrusted) return;
-        if (isFromUi(ev)) return;
+  function onClick(ev) {
+    if (!canUseHere()) return;
+    if (isFromUi(ev)) return;
+    const target = ev.target;
+    // A) 点击登录输入框 → 主动弹出已保存账号提示（再次点击已聚焦的输入框也能弹）
+    if (ev.isTrusted && Date.now() >= state.suppressOfferUntil) {
+      const fieldEntry = isLoginFieldTarget(target);
+      if (fieldEntry && !(ui.mode === "save" && ui.panel)) {
+        if (!state.listLoaded) refreshEntries().then(() => scheduleAutoOffer(0));
+        else if (state.entries.length) maybeOfferAutofill(true);
+      }
+    }
+    // B) 登录提交按钮 → 截取本次输入的账号密码为待保存快照
+    if (!ev.isTrusted) return;
+    const btn =
+      target && typeof target.closest === "function"
+        ? target.closest(
+            'button, input[type="submit"], input[type="image"], input[type="button"], [role="button"], a, [onclick]',
+          )
+        : null;
+    if (!btn) return;
+    const entry = loginEntryForButton(btn);
+    if (entry) captureAndArm(entry);
+  }
+
+  function onKeyDown(ev) {
+    if (isFromUi(ev)) return;
+    if (!ev.isTrusted) return;
+    if (ev.key === "Escape" || ev.key === "Esc") {
+      if (ui.panel && (ui.mode === "fill" || ui.mode === "manage")) dismissAutofill(250);
+      return;
+    }
+    if (ev.key === "Enter" || ev.keyCode === 13) {
+      if (ev.isComposing || ev.keyCode === 229) return;
+      const entry = isLoginFieldTarget(ev.target);
+      if (entry) captureAndArm(entry);
+    }
+  }
+
+  function onSubmit(ev) {
+    if (isFromUi(ev) || !ev.isTrusted) return;
+    const form = ev.target;
+    if (!form || !form.tagName || form.tagName !== "FORM") return;
+    let entries;
+    try {
+      entries = findLoginEntries();
+    } catch (e) {
+      return;
+    }
+    for (let i = 0; i < entries.length; i++) {
+      if (entries[i].form === form) {
+        captureAndArm(entries[i]);
+        return;
+      }
+    }
+  }
+
+  const boundDocuments = new WeakSet();
+  const observedDocuments = new WeakSet();
+  const boundFrames = new WeakSet();
+
+  function observeDocument(doc) {
+    try {
+      if (!doc || !doc.documentElement || observedDocuments.has(doc)) return;
+      if (typeof MutationObserver !== "function") return;
+      observedDocuments.add(doc);
+      const obs = new MutationObserver(() => {
+        syncCredentialSurfaces();
         if (ui.mode === "save" && ui.panel) return;
-        if (Date.now() < state.suppressOfferUntil) return;
-        const entry = isLoginFieldTarget(ev.target);
-        if (!entry) return;
-        if (!state.listLoaded) {
-          refreshEntries().then(() => scheduleAutoOffer(0));
-          return;
-        }
-        maybeOfferAutofill(true);
-      },
-      true,
-    );
+        scheduleAutoOffer(ui.mode === "fill" || ui.mode === "manage" ? 250 : 350);
+      });
+      obs.observe(doc.documentElement, { childList: true, subtree: true });
+    } catch (e) {
+      // 跨域或已销毁文档：跳过
+    }
+  }
 
-    document.addEventListener(
-      "click",
-      (ev) => {
-        if (!canUseHere()) return;
-        if (isFromUi(ev)) return;
-        const target = ev.target;
-        // A) 点击登录输入框 → 主动弹出已保存账号提示（再次点击已聚焦的输入框也能弹）
-        if (ev.isTrusted && Date.now() >= state.suppressOfferUntil) {
-          const fieldEntry = isLoginFieldTarget(target);
-          if (fieldEntry && !(ui.mode === "save" && ui.panel)) {
-            if (!state.listLoaded) refreshEntries().then(() => scheduleAutoOffer(0));
-            else if (state.entries.length) maybeOfferAutofill(true);
-          }
+  function bindFrameLoads(doc) {
+    let frames;
+    try {
+      frames = doc.querySelectorAll("iframe, frame");
+    } catch (e) {
+      return;
+    }
+    for (let i = 0; i < frames.length; i++) {
+      const frame = frames[i];
+      if (!frame || boundFrames.has(frame)) continue;
+      boundFrames.add(frame);
+      frame.addEventListener("load", () => {
+        syncCredentialSurfaces();
+        if (!(ui.mode === "save" && ui.panel)) {
+          state.autoOfferedKey = "";
+          state.dismissedKey = "";
         }
-        // B) 登录提交按钮 → 截取本次输入的账号密码为待保存快照
-        if (!ev.isTrusted) return;
-        const btn =
-          target && typeof target.closest === "function"
-            ? target.closest('button, input[type="submit"], input[type="image"], input[type="button"], [role="button"]')
-            : null;
-        if (!btn) return;
-        const entry = loginEntryForButton(btn);
-        if (entry) captureAndArm(entry);
-      },
-      true,
-    );
+        if (!state.listLoaded) refreshEntries().then(() => scheduleAutoOffer(50));
+        else scheduleAutoOffer(50);
+      });
+    }
+  }
 
-    document.addEventListener(
-      "keydown",
-      (ev) => {
-        if (isFromUi(ev)) return;
-        if (!ev.isTrusted) return;
-        if (ev.key === "Escape" || ev.key === "Esc") {
-          if (ui.panel && (ui.mode === "fill" || ui.mode === "manage")) dismissAutofill(250);
-          return;
-        }
-        if (ev.key === "Enter" || ev.keyCode === 13) {
-          if (ev.isComposing || ev.keyCode === 229) return;
-          const entry = isLoginFieldTarget(ev.target);
-          if (entry) captureAndArm(entry);
-        }
-      },
-      true,
-    );
+  function bindDocument(doc) {
+    if (!doc || boundDocuments.has(doc)) return;
+    boundDocuments.add(doc);
+    doc.addEventListener("pointerdown", onPointerDown, true);
+    doc.addEventListener("focusin", onFocusIn, true);
+    doc.addEventListener("click", onClick, true);
+    doc.addEventListener("keydown", onKeyDown, true);
+    doc.addEventListener("submit", onSubmit, true);
+    doc.addEventListener("scroll", queueReposition, true);
+    try {
+      const view = doc.defaultView;
+      if (view) view.addEventListener("resize", queueReposition, true);
+    } catch (e) {
+      // ignore
+    }
+    observeDocument(doc);
+  }
 
-    document.addEventListener(
-      "submit",
-      (ev) => {
-        if (isFromUi(ev) || !ev.isTrusted) return;
-        const form = ev.target;
-        if (!form || !form.tagName || form.tagName !== "FORM") return;
-        let entries;
-        try {
-          entries = findLoginEntries();
-        } catch (e) {
-          return;
-        }
-        for (let i = 0; i < entries.length; i++) {
-          if (entries[i].form === form) {
-            captureAndArm(entries[i]);
-            return;
-          }
-        }
-      },
-      true,
-    );
-
-    document.addEventListener("scroll", queueReposition, true);
-    window.addEventListener("resize", queueReposition, true);
+  function syncCredentialSurfaces() {
+    const docs = accessibleDocuments();
+    for (let i = 0; i < docs.length; i++) {
+      bindDocument(docs[i]);
+      bindFrameLoads(docs[i]);
+    }
+    return docs;
   }
 
   function tick() {
     try {
       if (!canUseHere()) return;
+      syncCredentialSurfaces();
       const now = Date.now();
       const a = state.armed;
       if (a && !a.done) {
@@ -1690,6 +1982,7 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
           const pwd = a.passwordInput;
           const pwdVisible = !!(pwd && pwd.isConnected && isUsableInput(pwd));
           if (pwdVisible) {
+            a.missingSince = 0;
             if (elapsed > 60000) {
               a.done = true;
               state.armed = null;
@@ -1702,8 +1995,20 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
             } catch (e) {
               formStill = null;
             }
-            if (!formStill) {
-              // SPA 登录成功：密码框消失且页面不再有登录表单 → 取走待保存快照并询问
+            if (!formStill && hasHiddenLegacyLoginForm()) formStill = true;
+            if (formStill) {
+              a.missingSince = 0;
+              if (elapsed > 20000) {
+                // 表单被重渲染后仍停留登录界面（多半是登录失败）→ 丢弃本次待保存，避免保存错误密码
+                a.done = true;
+                state.armed = null;
+                clearPendingMemory();
+              }
+            } else if (!a.missingSince) {
+              // 导航/重渲染存在空白窗口：等登录界面连续消失一段时间再确认成功。
+              a.missingSince = now;
+            } else if (now - a.missingSince >= 1500) {
+              // SPA 登录成功：密码框与登录界面持续消失 → 取走待保存快照并询问
               a.done = true;
               state.armed = null;
               ipcRenderer
@@ -1712,11 +2017,6 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
                   if (res && res.ok && res.pending) showSavePrompt(res.pending);
                 })
                 .catch(() => {});
-            } else if (elapsed > 20000) {
-              // 表单被重渲染后仍停留登录界面（多半是登录失败）→ 丢弃本次待保存，避免保存错误密码
-              a.done = true;
-              state.armed = null;
-              clearPendingMemory();
             }
           }
         }
@@ -1731,22 +2031,25 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
       if (ui.panel && (ui.mode === "fill" || ui.mode === "manage")) {
         if (!ui.form || !anchorRectOf(ui.form)) dismissAutofill(0);
       }
+      if (ui.mode === "save" && ui.panel) {
+        let loginReturned = false;
+        try {
+          loginReturned = Boolean(pickPrimaryLoginForm() || hasHiddenLegacyLoginForm());
+        } catch (e) {
+          loginReturned = false;
+        }
+        if (loginReturned) {
+          destroyPanel();
+          clearPendingMemory();
+        }
+      }
     } catch (e) {
       // 轮询异常不影响页面
     }
   }
 
   function startObserver() {
-    try {
-      if (typeof MutationObserver !== "function" || !document.documentElement) return;
-      const obs = new MutationObserver(() => {
-        if (ui.mode === "save" && ui.panel) return;
-        scheduleAutoOffer(ui.mode === "fill" || ui.mode === "manage" ? 250 : 350);
-      });
-      obs.observe(document.documentElement, { childList: true, subtree: true });
-    } catch (e) {
-      // ignore
-    }
+    syncCredentialSurfaces();
   }
 
   function waitForLoginForm(timeoutMs) {
@@ -1775,6 +2078,7 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
 
   function bootstrap() {
     if (!canUseHere()) return;
+    syncCredentialSurfaces();
     state.lastHref = location.href;
     refreshEntries().then(() => {
       if (!canUseHere()) return;
@@ -1798,7 +2102,7 @@ if (ipcRenderer && typeof location !== "undefined" && isWebStoreUrl(location.hre
     setInterval(tick, 600);
   }
 
-  installDocumentListeners();
+  syncCredentialSurfaces();
   if (document.readyState === "loading") {
     document.addEventListener(
       "DOMContentLoaded",

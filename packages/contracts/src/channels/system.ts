@@ -22,6 +22,12 @@ export const systemChannels: Record<string, ChannelBinding> = {
     request: null,
     sensitive: false,
   },
+  "update:cancel": {
+    domain: "update",
+    method: "cancel",
+    request: null,
+    sensitive: false,
+  },
   "update:install": {
     domain: "update",
     method: "install",

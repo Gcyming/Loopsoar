@@ -51,3 +51,39 @@
 - referrer 兜底与宽限期；
 - 跨站保存只能写回原登录 origin，错误 origin / 无授权保存被拒绝；
 - 保存完成或关闭后授权失效。
+
+## 追加修复：同源 iframe 与旧式登录表单（2026-12-28）
+
+### 根因
+
+截图中的校园网自助服务页还有三类旧式结构，前一轮现代登录页验收没有覆盖：
+
+1. 顶层 `/selfservice/` 只放一个同源 iframe；真正登录页经 `entry.jsp` 二次跳到
+   `login_self.jsf`。旧 preload 只在顶层文档扫描，且 event listener 只挂顶层文档，
+   因此 iframe 内的输入与点击完全不可见。
+2. 真实密码框 `#password` 初始为 `display:none`，可见的 `#password_text` 只是占位文本；
+   聚焦占位框后站点 JS 才显示真实密码框并转移焦点。
+3. 登录按钮是无 `value`/文字的 `<input type="button" class="loginButtonHK" onclick="selfLogin()">`
+   并用图片作背景；`selfLogin()` 还直接调用 `form.submit()`（不触发 `submit` 事件），
+   且在提交前把密码字段原地替换为 RSA 密文。
+
+### 修复
+
+- 凭据 preload 现在递归扫描同源 `iframe/frame` 文档，事件监听、MutationObserver、
+  iframe load 与坐标换算全部按同源文档同步；跨域 iframe 仍跳过，安全边界不变。
+- 识别 `realId` 与 `realId + "_text"` 的隐藏真实字段/可见占位框对；填入前先通过聚焦占位框
+  触发站点自己的显示逻辑，再写回真实账号密码字段并派发页面事件。
+- 登录动作识别兼容无文字按钮（结合 `id/name/class/onclick`）、非 `submit` 控件与
+  `form.submit()` 路径；在点击捕获阶段、站点加密之前读取明文密码，只发送到主进程内存待保存区。
+- 登录成功判定要求登录界面连续消失 1.5 秒；登录失败回到隐藏密码框页面时不会误弹保存，
+  已误弹出的保存卡片也会在登录界面重新出现时自动撤掉并清理待保存快照。
+
+### 验收
+
+- 新增真实 Electron 脚本 `scripts/e2e-credentials-legacy.mjs`，覆盖：
+  1. 错误密码返回旧式登录页，1.8 秒内不得出现保存密码卡片；
+  2. 正确登录后 iframe 跳到 `/home`，顶层页面弹出“保存密码？”；
+  3. 保存后的凭据文件不含明文密码；
+  4. 重载后点击可见密码占位框，弹出填入卡片；点击填入后真实账号与密码字段均写回；
+- 原有 `scripts/e2e-credentials.mjs`（现代登录页、跨站 SSO、两步登录）继续通过；
+- `tests/shell/credentialPreloadGuards.spec.ts` 钉住 iframe 遍历、占位框配对、脚本按钮与失败登录保护。

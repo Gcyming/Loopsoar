@@ -15,6 +15,7 @@ export function registerUpdateDomain(deps: UpdateDomainDeps): void {
   handleTrusted(deps, "update:status", () => deps.updater.status());
   handleTrusted(deps, "update:check", () => deps.updater.check());
   handleTrusted(deps, "update:download", () => deps.updater.download());
+  handleTrusted(deps, "update:cancel", () => deps.updater.cancel());
   handleTrusted(deps, "update:install", () => deps.updater.install());
 }
 

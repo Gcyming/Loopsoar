@@ -108,6 +108,7 @@ export const IPC_CHANNELS = {
   "update:status": { domain: "update", method: "status", sensitive: false, hasRequest: false },
   "update:check": { domain: "update", method: "check", sensitive: false, hasRequest: false },
   "update:download": { domain: "update", method: "download", sensitive: false, hasRequest: false },
+  "update:cancel": { domain: "update", method: "cancel", sensitive: false, hasRequest: false },
   "update:install": { domain: "update", method: "install", sensitive: true, hasRequest: false },
   "settings:exportBackup": { domain: "settings", method: "exportBackup", sensitive: true, hasRequest: true },
   "settings:exportDiagnostics": { domain: "settings", method: "exportDiagnostics", sensitive: true, hasRequest: true },

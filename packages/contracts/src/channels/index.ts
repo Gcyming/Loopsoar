@@ -136,6 +136,7 @@ const CHANNEL_ORDER = [
   "update:status",
   "update:check",
   "update:download",
+  "update:cancel",
   "update:install",
   "settings:exportBackup",
   "settings:exportDiagnostics",

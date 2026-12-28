@@ -1181,6 +1181,7 @@ export default function App(): React.JSX.Element {
       </div>
 
       <AppBottomPanels
+        api={api}
         miniWindow={miniWindow}
         terminalOpen={terminalOpen}
         terminalHeight={terminalHeight}
@@ -1194,14 +1195,13 @@ export default function App(): React.JSX.Element {
         mode={mode}
         onCloseTerminal={() => setTerminalOpen(false)}
         onTerminalHeightChange={changeTerminalHeight}
-        onTerminalResizeStart={() => {
-          setOverlayReason(api, "terminal-resize", true);
-        }}
+        onTerminalResizeStart={() => setOverlayReason(api, "terminal-resize", true)}
         onTerminalResizeEnd={() => {
           setOverlayReason(api, "terminal-resize", false);
         }}
         onToggleTerminal={toggleTerminal}
         onToggleDevtools={toggleDevtools}
+        onOpenUpdate={() => openSettings("about")}
       />
 
       <WorkspacePanel

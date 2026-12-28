@@ -687,6 +687,13 @@
       "hasRequest": false
     },
     {
+      "channel": "update:cancel",
+      "domain": "update",
+      "method": "cancel",
+      "sensitive": false,
+      "hasRequest": false
+    },
+    {
       "channel": "update:install",
       "domain": "update",
       "method": "install",

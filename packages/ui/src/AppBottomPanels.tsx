@@ -1,9 +1,11 @@
 import * as React from "react";
 import StatusBar from "./StatusBar.js";
+import type { LoopsoarAPI } from "./types.js";
 
 const TerminalPanel = React.lazy(() => import("./TerminalPanel.js"));
 
 export interface AppBottomPanelsProps {
+  api: LoopsoarAPI | null;
   miniWindow: boolean;
   terminalOpen: boolean;
   terminalHeight: number;
@@ -21,6 +23,7 @@ export interface AppBottomPanelsProps {
   onTerminalResizeEnd: () => void;
   onToggleTerminal: () => void;
   onToggleDevtools: () => void;
+  onOpenUpdate: () => void;
 }
 
 /**
@@ -28,6 +31,7 @@ export interface AppBottomPanelsProps {
  * 纯布局组件；开关/高度/主进程同步由 useBottomDock 负责。
  */
 export default function AppBottomPanels({
+  api,
   miniWindow,
   terminalOpen,
   terminalHeight,
@@ -45,6 +49,7 @@ export default function AppBottomPanels({
   onTerminalResizeEnd,
   onToggleTerminal,
   onToggleDevtools,
+  onOpenUpdate,
 }: AppBottomPanelsProps) {
   return (
     <>
@@ -73,6 +78,7 @@ export default function AppBottomPanels({
 
       {miniWindow ? null : (
         <StatusBar
+          api={api}
           shellStatus={shellStatus}
           agentLabel={agentLabel}
           providerLabel={providerLabel}
@@ -82,6 +88,7 @@ export default function AppBottomPanels({
           onToggleTerminal={onToggleTerminal}
           devtoolsOpen={devtoolsOpen}
           onToggleDevtools={onToggleDevtools}
+          onOpenUpdate={onOpenUpdate}
         />
       )}
 

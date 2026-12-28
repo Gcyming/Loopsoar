@@ -11,6 +11,7 @@ export type UpdateStateName =
   | "available"
   | "not-available"
   | "downloading"
+  | "cancelling"
   | "downloaded"
   | "installing"
   | "error";
@@ -18,6 +19,7 @@ export type UpdateStateName =
 export interface UpdatePolicySnapshot {
   state: UpdateStateName;
   version?: string;
+  errorStage?: "check" | "download" | "install";
 }
 
 export type InstallDecision = { ok: true } | { ok: false; error: string };
@@ -32,9 +34,16 @@ export function canInstallUpdate(snapshot: UpdatePolicySnapshot, hasActiveStream
 
 /** 检查/下载的可用性（UI 按钮禁用逻辑与主进程保持一致）。 */
 export function canCheckForUpdate(snapshot: UpdatePolicySnapshot): boolean {
-  return snapshot.state !== "disabled" && snapshot.state !== "checking" && snapshot.state !== "downloading";
+  if (snapshot.state === "idle" || snapshot.state === "not-available" || snapshot.state === "available") return true;
+  // 安装失败时保留的仍是已下载包；这时重新检查会丢掉可直接重试的安装状态。
+  return snapshot.state === "error" && snapshot.errorStage !== "install";
 }
 
 export function canDownloadUpdate(snapshot: UpdatePolicySnapshot): boolean {
-  return snapshot.state === "available";
+  return snapshot.state === "available" ||
+    (snapshot.state === "error" && snapshot.errorStage === "download" && Boolean(snapshot.version));
+}
+
+export function canCancelUpdate(snapshot: UpdatePolicySnapshot): boolean {
+  return snapshot.state === "downloading";
 }

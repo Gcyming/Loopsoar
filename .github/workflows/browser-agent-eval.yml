@@ -4,6 +4,7 @@ name: browser-agent-eval
 # PR/push 只跑 10 个核心任务，控制反馈时长；30 个全量任务每天定时跑，也可手动触发。
 # 脚本对每个任务的 stream_not_done 重试一次（首轮 90s，重试 30s）；真实 stream_error 不重试。
 # 同一 Electron 进程内跑全部任务已稳定；确认结算事件会清理遮罩层，定位脚本对隐藏标签有超时兜底。
+# 注意：schedule 永远运行默认分支的 workflow；修 CI 前先确保默认分支已合入最新修复，否则旧提交会每天复发。
 on:
   workflow_dispatch:
     inputs:
@@ -53,7 +54,7 @@ concurrency:
 jobs:
   eval:
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
 
@@ -88,18 +89,24 @@ jobs:
 
       - name: Run browser agent eval (10 core tasks)
         if: github.event_name == 'pull_request' || github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.mode != 'full')
-        timeout-minutes: 20
+        timeout-minutes: 16
         env:
-          LOOPSOAR_ELECTRON_ARGS: "--no-sandbox"
+          LOOPSOAR_ELECTRON_ARGS: |
+            --no-sandbox
+            --disable-gpu
+            --disable-dev-shm-usage
           BROWSER_EVAL_TASK_TIMEOUT_MS: "90000"
           BROWSER_EVAL_VERBOSE: "1"
         run: xvfb-run -a node scripts/browser-agent-eval.mjs --core
 
       - name: Run browser agent eval (30 full tasks)
         if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.event.inputs.mode == 'full')
-        timeout-minutes: 30
+        timeout-minutes: 26
         env:
-          LOOPSOAR_ELECTRON_ARGS: "--no-sandbox"
+          LOOPSOAR_ELECTRON_ARGS: |
+            --no-sandbox
+            --disable-gpu
+            --disable-dev-shm-usage
           BROWSER_EVAL_TASK_TIMEOUT_MS: "90000"
           BROWSER_EVAL_VERBOSE: "1"
         run: xvfb-run -a node scripts/browser-agent-eval.mjs --all
