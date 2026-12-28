@@ -11,17 +11,18 @@
  *    不 import zod 运行时代码（下方 `import type` 编译后被擦除），因此不新增依赖、不破坏 web 端；
  *  - **绝不抛错**：未知或畸形 schema 一律降级为 `{type:"object"}` 并记录 warning；
  *    调用方（ToolRegistry）再套一层 fail-closed 回退，保证一轮对话不会因坏 schema 崩溃；
- *  - **工具参数语义**：根必须是 object，`additionalProperties` 恒 false（不鼓励模型塞未声明字段），
+ *  - **工具参数语义**：根必须是 object，默认 `additionalProperties:false`（不鼓励模型塞未声明字段），
+ *    但 `z.object(...).passthrough()` / `catchall()` 的扩展字段语义必须保留，否则会错误剥离/拒绝合法入参。
  *    `required` 只由 `ZodOptional` / `ZodDefault` 决定（`ZodNullable` 仍是必填——必须显式给 null）；
  *  - **只输出稳定关键字**：不输出 `$schema`、`title` 等元信息，避免上游把注解当校验。
  *
  * 支持：ZodObject / ZodString(min,max,length,regex,email,url,uuid,datetime,date,time,ip) /
  * ZodNumber(int,min,max,multipleOf) / ZodBoolean / ZodEnum / ZodLiteral / ZodArray /
- * ZodOptional / ZodDefault / ZodNullable / ZodUnion / ZodRecord / ZodLazy。
+ * ZodOptional / ZodDefault / ZodNullable / ZodUnion / ZodRecord / ZodLazy /
+ * ZodNativeEnum / ZodTuple / ZodIntersection。
  * 额外兼容 ZodEffects（`.refine()/.transform()/.preprocess()` 包裹）：按**输入侧**结构展开
  * （JSON Schema 描述的是入参形状，refine/transform 属于校验与出参变换，不影响形状）。
- * 其余类型（ZodTuple / ZodMap / ZodSet / ZodIntersection / ZodNativeEnum / ZodAny / ZodUnknown …）
- * → 降级 `{type:"object"}` + warning。
+ * 其余类型（ZodMap / ZodSet / ZodAny / ZodUnknown …）→ 降级 `{type:"object"}` + warning。
  */
 import type { ZodTypeAny } from "zod";
 
@@ -88,7 +89,7 @@ interface ZodDefLike {
   typeName?: string;
   description?: string;
   checks?: ZodCheckLike[];
-  values?: string[];
+  values?: string[] | Record<string, unknown> | unknown[];
   value?: unknown;
   type?: ZodTypeAny;
   innerType?: ZodTypeAny;
@@ -97,6 +98,14 @@ interface ZodDefLike {
   valueType?: ZodTypeAny;
   getter?: () => ZodTypeAny;
   schema?: ZodTypeAny;
+  /** ZodTuple：位置元素 schema 列表 */
+  items?: ZodTypeAny[] | null;
+  /** ZodIntersection：左右子 schema */
+  left?: ZodTypeAny;
+  right?: ZodTypeAny;
+  /** ZodObject：未知字段策略与 catchall schema */
+  unknownKeys?: "strip" | "passthrough" | "strict";
+  catchall?: ZodTypeAny;
   shape?: (() => Record<string, ZodTypeAny>) | Record<string, ZodTypeAny>;
   minLength?: { value?: number } | null;
   maxLength?: { value?: number } | null;
@@ -279,7 +288,17 @@ function convertObject(def: ZodDefLike, path: string, depth: number, ctx: Conver
     properties[key] = convertNode(child, childPath, depth + 1, ctx);
     if (isRequiredSchema(child)) required.push(key);
   }
-  const node: JsonSchema = { type: "object", properties, additionalProperties: false };
+  // passthrough/catchall 的未知字段是合法输入，不能一律标成 additionalProperties:false。
+  // Zod 默认 strip 的行为与执行器 validateCall({stripUnknown:true}) 对齐，仍标 false。
+  const unknownKeys = typeof def.unknownKeys === "string" ? def.unknownKeys : "";
+  const catchall = def.catchall;
+  const hasCatchall =
+    isZodLike(catchall) &&
+    !(typeof def.catchall === "object" && catchall !== null && (catchall as { _def?: { typeName?: unknown } })._def?.typeName === "ZodNever");
+  const additionalProperties: boolean | JsonSchema = hasCatchall
+    ? convertNode(catchall as ZodTypeAny, `${path}.*`, depth + 1, ctx)
+    : unknownKeys === "passthrough";
+  const node: JsonSchema = { type: "object", properties, additionalProperties };
   if (required.length > 0) node.required = required;
   return node;
 }
@@ -313,6 +332,106 @@ function convertUnion(def: ZodDefLike, path: string, depth: number, ctx: Convert
   return {
     anyOf: options.map((option, index) => convertNode(option, `${path}|${index + 1}`, depth + 1, ctx)),
   };
+}
+
+function convertNativeEnum(def: ZodDefLike, path: string, ctx: ConvertContext): JsonSchema {
+  const raw = def.values;
+  const values: unknown[] = [];
+  const pushUnique = (value: unknown): void => {
+    if (!values.some((existing) => Object.is(existing, value))) values.push(value);
+  };
+  if (Array.isArray(raw)) {
+    for (const value of raw) pushUnique(value);
+  } else if (raw && typeof raw === "object") {
+    // TypeScript 数字枚举会带反向映射（{0:"A", A:0}），筛掉 reverse 出来的字符串键。
+    const entries = Object.entries(raw);
+    const isNumericEnum = entries.some(([key, value]) => /^\d+$/.test(key) && typeof value === "string");
+    for (const [key, value] of entries) {
+      if (isNumericEnum && typeof value === "string" && /^\d+$/.test(key)) continue;
+      pushUnique(value);
+    }
+  }
+  const primitive = values.filter(
+    (v): v is string | number | boolean => typeof v === "string" || typeof v === "number" || typeof v === "boolean",
+  );
+  if (primitive.length === 0) {
+    return fallbackObject(ctx, path, "ZodNativeEnum", "enum 值为空或非原始类型，已降级为 {type:\"object\"}");
+  }
+  const kinds = new Set(primitive.map((v) => typeof v));
+  const node: JsonSchema = { enum: [...primitive] };
+  if (kinds.size === 1) {
+    const kind = [...kinds][0];
+    node.type = kind === "string" ? "string" : kind === "number" ? "number" : "boolean";
+  }
+  return node;
+}
+
+function convertTuple(def: ZodDefLike, path: string, depth: number, ctx: ConvertContext): JsonSchema {
+  const items = Array.isArray(def.items) ? def.items.filter(isZodLike) : [];
+  if (items.length === 0) {
+    return fallbackObject(ctx, path, "ZodTuple", "tuple 缺少元素 schema，已降级为 {type:\"object\"}");
+  }
+  const converted = items.map((item, index) => convertNode(item, `${path}[${index}]`, depth + 1, ctx));
+  const unique = converted.filter(
+    (item, index) => converted.findIndex((other) => JSON.stringify(other) === JSON.stringify(item)) === index,
+  );
+  const node: JsonSchema = {
+    type: "array",
+    items: unique.length === 1 ? unique[0] : { anyOf: unique },
+    minItems: items.length,
+    maxItems: items.length,
+  };
+  return node;
+}
+
+function convertIntersection(def: ZodDefLike, path: string, depth: number, ctx: ConvertContext): JsonSchema {
+  const left = isZodLike(def.left) ? convertNode(def.left, `${path}.&1`, depth + 1, ctx) : null;
+  const right = isZodLike(def.right) ? convertNode(def.right, `${path}.&2`, depth + 1, ctx) : null;
+  if (left?.type === "object" && right?.type === "object") {
+    if (left.additionalProperties !== undefined && typeof left.additionalProperties !== "boolean") {
+      return fallbackObject(ctx, path, "ZodIntersection", "左侧 additionalProperties 不是布尔值，已降级为 {type:\"object\"}");
+    }
+    if (right.additionalProperties !== undefined && typeof right.additionalProperties !== "boolean") {
+      return fallbackObject(ctx, path, "ZodIntersection", "右侧 additionalProperties 不是布尔值，已降级为 {type:\"object\"}");
+    }
+    const properties: Record<string, JsonSchema> = { ...(left.properties ?? {}) };
+    for (const [key, schema] of Object.entries(right.properties ?? {})) {
+      const existing = properties[key];
+      if (existing !== undefined) {
+        // 同名属性两侧约束不一致时不要静默用右侧覆盖：那会丢掉左侧的约束。
+        // 无法在不引入 allOf 的情况下表达严格交集，降级空 object 并留下 warning。
+        if (JSON.stringify(existing) !== JSON.stringify(schema)) {
+          return fallbackObject(
+            ctx,
+            path,
+            "ZodIntersection",
+            `同名属性 ${key} 两侧约束不一致，已降级为 {type:"object"}`,
+          );
+        }
+        continue;
+      }
+      properties[key] = schema;
+    }
+    const requiredSet = new Set([...(left.required ?? []), ...(right.required ?? [])]);
+    // 交集的额外属性约束取更严格的一侧：任一侧 additionalProperties:false，
+    // 结果都必须是 false（旧实现只在两侧都 false 时才 false，反而放宽了约束）。
+    const additionalProperties = left.additionalProperties === false || right.additionalProperties === false
+      ? false
+      : true;
+    const node: JsonSchema = {
+      type: "object",
+      properties,
+      additionalProperties,
+    };
+    if (requiredSet.size > 0) node.required = [...requiredSet];
+    return node;
+  }
+  return fallbackObject(
+    ctx,
+    path,
+    "ZodIntersection",
+    "仅支持两个 object 的交集展开，已降级为 {type:\"object\"}",
+  );
 }
 
 function convertRecord(def: ZodDefLike, path: string, depth: number, ctx: ConvertContext): JsonSchema {
@@ -410,6 +529,12 @@ function convertByType(
       return convertUnion(def, path, depth, ctx);
     case "ZodRecord":
       return convertRecord(def, path, depth, ctx);
+    case "ZodNativeEnum":
+      return convertNativeEnum(def, path, ctx);
+    case "ZodTuple":
+      return convertTuple(def, path, depth, ctx);
+    case "ZodIntersection":
+      return convertIntersection(def, path, depth, ctx);
     case "ZodLazy":
       return convertLazy(schema, def, path, depth, ctx);
     case "ZodEffects": {
@@ -472,7 +597,7 @@ export function zodToJsonSchema(
     type: "object",
     properties: converted.properties ?? {},
     ...(converted.required && converted.required.length > 0 ? { required: converted.required } : {}),
-    additionalProperties: false,
+    additionalProperties: converted.additionalProperties ?? false,
   };
   if (converted.description) root.description = converted.description;
   return { schema: root, warnings: ctx.warnings };

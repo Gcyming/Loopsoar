@@ -13,7 +13,7 @@ const ROOT = path.resolve(__dirname, "../..");
 const read = (rel: string): string => fs.readFileSync(path.join(ROOT, rel), "utf8");
 
 describe("交互性能守卫", () => {
-  it("侧栏拖拽期间不 setState（只写 DOM 宽度，松手提交）", () => {
+  it("侧栏拖拽期间不 setState、不逐帧改页面宽度（只移动合成层 guide）", () => {
     const text = read("packages/ui/src/useSidebarLayout.ts");
     const start = text.indexOf("const onMove = (e: MouseEvent)");
     const end = text.indexOf("const onUp = (e: MouseEvent)");
@@ -22,7 +22,9 @@ describe("交互性能守卫", () => {
     // 拖拽中常见的写法是 setSidebarWidth(next) —— 一次移动重渲染整棵 App，直接卡死。
     expect(onMove).not.toContain("setSidebarWidth(");
     expect(onMove).not.toContain("setVibeSidebarWidth(");
-    expect(onMove).toContain("style.width");
+    expect(onMove).not.toContain("browser.setSidebarWidth");
+    expect(onMove).toContain("translate3d");
+    expect(onMove).toContain("requestAnimationFrame");
   });
 
   it("卷轴不在每个 scroll 事件里逐节点测量（按内容高度缓存锚点）", () => {

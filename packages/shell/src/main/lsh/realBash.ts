@@ -143,15 +143,21 @@ function gitRootOf(bashPath: string): string {
 }
 
 /** PATH 里的 bash 候选（按 PATH 顺序），排除 WSL 转发器与商店别名。 */
-function findBashOnPath(env: Record<string, string | undefined>, isFile: (p: string) => boolean): string[] {
+function findBashOnPath(
+  env: Record<string, string | undefined>,
+  isFile: (p: string) => boolean,
+  platform: NodeJS.Platform,
+): string[] {
   const raw = env.PATH ?? env.Path ?? "";
-  const dirs = raw.split(path.delimiter).filter((dir) => dir.trim().length > 0);
+  const pathImpl = platform === "win32" ? path.win32 : path.posix;
+  const dirs = raw.split(platform === "win32" ? ";" : ":").filter((dir) => dir.trim().length > 0);
   const found: string[] = [];
+  const executable = platform === "win32" ? "bash.exe" : "bash";
   for (const dir of dirs) {
-    const candidate = path.join(dir.trim(), "bash.exe");
+    const candidate = pathImpl.join(dir.trim(), executable);
     if (!isFile(candidate)) continue;
     if (isWslBashForwarder(candidate, env)) continue;
-    found.push(candidate);
+    found.push(preferDirectGitBash(candidate, isFile, platform));
   }
   return found;
 }
@@ -161,11 +167,15 @@ function findBashOnPath(env: Record<string, string | undefined>, isFile: (p: str
  *
  * 顺序（命中即返回）：
  *   ① `LOOPSOAR_BASH` 显式指定（存在则用；写了不存在的路径会继续往下找，不静默失败）
- *   ② `C:\Program Files\Git\bin\bash.exe`
- *   ③ `C:\Program Files\Git\usr\bin\bash.exe`
- *   ④ `%LOCALAPPDATA%\Programs\Git\bin\bash.exe`
+ *   ② `C:\Program Files\Git\usr\bin\bash.exe`（直接可执行文件）
+ *   ③ `C:\Program Files\Git\bin\bash.exe`（启动器兜底）
+ *   ④ `%LOCALAPPDATA%\Programs\Git\usr\bin\bash.exe` → `Git\bin\bash.exe`
  *   ⑤ PATH 里的 bash（排除 System32 的 WSL 转发器与 WindowsApps 别名）
  *   ⑥ 非 Windows：`/bin/bash`、`/usr/bin/bash`、`/usr/local/bin/bash`、`/opt/homebrew/bin/bash`
+ *
+ * Windows 优先直接文件而不是 `Git\bin\bash.exe`：后者只是启动器，会再拉一个
+ * `usr\bin\bash.exe` 子进程。超时/中止用 taskkill /T 清理时，多一层启动器会放大
+ * 竞态窗口，内层 shell 可能在父进程先退出后被重挂而成为孤儿。
  */
 export function probeRealBash(options: RealBashProbeOptions = {}): RealBashProbe | null {
   const platform = options.platform ?? process.platform;
@@ -181,35 +191,45 @@ export function probeRealBash(options: RealBashProbeOptions = {}): RealBashProbe
     for (const candidate of ["/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash", "/opt/homebrew/bin/bash"]) {
       if (isFile(candidate)) return { path: candidate, source: "posix" };
     }
-    const [onPath] = findBashOnPath(env, isFile);
+    const [onPath] = findBashOnPath(env, isFile, platform);
     return onPath ? { path: onPath, source: "path" } : null;
   }
 
   const programFiles = [env.ProgramFiles, env["ProgramFiles(x86)"], "C:\\Program Files", "C:\\Program Files (x86)"];
-  const gitBinCandidates = programFiles
+  const gitRoots = programFiles
     .filter((base): base is string => typeof base === "string" && base.trim().length > 0)
-    .map((base) => path.join(base, "Git", "bin", "bash.exe"));
-  for (const candidate of gitBinCandidates) {
-    if (isFile(candidate)) return { path: candidate, source: "git-bin" };
-  }
-
-  const gitUsrBinCandidates = programFiles
-    .filter((base): base is string => typeof base === "string" && base.trim().length > 0)
-    .map((base) => path.join(base, "Git", "usr", "bin", "bash.exe"));
-  for (const candidate of gitUsrBinCandidates) {
+    .map((base) => path.join(base, "Git"));
+  for (const root of gitRoots) {
+    const candidate = path.join(root, "usr", "bin", "bash.exe");
     if (isFile(candidate)) return { path: candidate, source: "git-usr-bin" };
+  }
+  for (const root of gitRoots) {
+    const candidate = path.join(root, "bin", "bash.exe");
+    if (isFile(candidate)) return { path: candidate, source: "git-bin" };
   }
 
   const localAppData = env.LOCALAPPDATA;
   if (localAppData) {
-    const candidate = path.join(localAppData, "Programs", "Git", "bin", "bash.exe");
-    if (isFile(candidate)) return { path: candidate, source: "localappdata" };
+    const root = path.join(localAppData, "Programs", "Git");
+    const direct = path.join(root, "usr", "bin", "bash.exe");
+    if (isFile(direct)) return { path: direct, source: "localappdata" };
+    const launcher = path.join(root, "bin", "bash.exe");
+    if (isFile(launcher)) return { path: launcher, source: "localappdata" };
   }
 
-  const [onPath] = findBashOnPath(env, isFile);
+  const [onPath] = findBashOnPath(env, isFile, platform);
   if (onPath) return { path: onPath, source: "path" };
 
   return null;
+}
+
+/** PATH 命中 `...\Git\bin\bash.exe` 时优先换成同目录树的直接 bash。 */
+function preferDirectGitBash(candidate: string, isFile: (path: string) => boolean, platform: NodeJS.Platform): string {
+  if (platform !== "win32") return candidate;
+  const dir = path.win32.dirname(candidate);
+  if (path.win32.basename(dir).toLowerCase() !== "bin") return candidate;
+  const direct = path.win32.join(path.win32.dirname(dir), "usr", "bin", "bash.exe");
+  return isFile(direct) ? direct : candidate;
 }
 
 /**
@@ -312,6 +332,7 @@ export function bashEnvExtras(bashPath: string, options: BashEnvOptions = {}): R
   const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
   const isDir = options.isDir ?? safeIsDir;
+  const gitRoot = platform === "win32" ? gitRootOf(bashPath) : "";
   /**
    * 只有 Windows（Git for Windows）才需要补这两段：MSYS 自带 coreutils 在 `<Git>\usr\bin`，
    * mingw64 下的原生程序在 `<Git>\mingw64\bin`。POSIX 上 bash 自带 /usr/bin，不需要动 PATH
@@ -319,7 +340,7 @@ export function bashEnvExtras(bashPath: string, options: BashEnvOptions = {}): R
    */
   const prefix =
     platform === "win32"
-      ? [path.join(gitRootOf(bashPath), "usr", "bin"), path.join(gitRootOf(bashPath), "mingw64", "bin")].filter(isDir)
+      ? [path.join(gitRoot, "usr", "bin"), path.join(gitRoot, "mingw64", "bin")].filter(isDir)
       : [];
   const hostPath = env.PATH ?? env.Path ?? env.path ?? "";
   const delimiter = platform === "win32" ? ";" : ":";
@@ -332,6 +353,10 @@ export function bashEnvExtras(bashPath: string, options: BashEnvOptions = {}): R
     PS1: LSH_PS1,
   };
   if (platform === "win32") {
+    if (!(env.MSYSTEM ?? "").trim()) {
+      if (isDir(path.join(gitRoot, "mingw64"))) extras.MSYSTEM = "MINGW64";
+      else if (isDir(path.join(gitRoot, "mingw32"))) extras.MSYSTEM = "MINGW32";
+    }
     // shim 通过 BASH_ENV 注入（仅补 bash 选项、PATH 去重、stty/python3/uname 兜底）。
     // 路径转换交给 MSYS 运行时自己完成：之前在这里设 MSYS_NO_PATHCONV / MSYS2_ARG_CONV_EXCL
     // 会屏蔽 argv/env 的自动转换，再靠手写规则去猜，导致 /tmp 两套视图、PYTHONPATH 失效、

@@ -65,6 +65,36 @@ describe("analyzeRun", () => {
     expect(analyzeRun(log.all(), "s1").openToolCalls).toEqual([]);
     expect(analyzeRun(log.all(), "s2").interrupted).toBe(true);
   });
+
+  it("上一轮已收束但缺结果的调用跨 turn 仍要补（不因新 turn/start 丢失）", () => {
+    const log = build([
+      { type: "turn/start", data: { userText: "a" }, meta: { turn: 1 } },
+      { type: "tool/call", data: { toolCallId: "c1", toolName: "write_file" }, meta: { turn: 1, step: 1 } },
+      { type: "turn/end", data: { status: "error", reason: "x", finalText: "", usage: {} }, meta: { turn: 1 } },
+      { type: "turn/start", data: { userText: "b" }, meta: { turn: 2 } },
+      { type: "assistant/delta", data: { text: "继续" }, meta: { turn: 2 } },
+      { type: "turn/end", data: { status: "done", reason: "", finalText: "继续", usage: {} }, meta: { turn: 2 } },
+    ]);
+    const health = analyzeRun(log.all(), "s1");
+    expect(health.interrupted).toBe(false);
+    expect(health.openToolCalls).toEqual([{ toolCallId: "c1", toolName: "write_file", step: 1 }]);
+    expect(recoveryEvents(health).map((p) => p.type)).toEqual(["tool/result"]);
+  });
+
+  it("跨 turn 复用同一调用 id：旧结果不能替新调用作答", () => {
+    const log = build([
+      { type: "turn/start", data: { userText: "a" }, meta: { turn: 1 } },
+      { type: "tool/call", data: { toolCallId: "c1", toolName: "read_file" }, meta: { turn: 1 } },
+      { type: "tool/result", data: { toolCallId: "c1", toolName: "read_file", result: { ok: true } }, meta: { turn: 1 } },
+      { type: "turn/end", data: { status: "done", reason: "", finalText: "", usage: {} }, meta: { turn: 1 } },
+      { type: "turn/start", data: { userText: "b" }, meta: { turn: 2 } },
+      { type: "tool/call", data: { toolCallId: "c1", toolName: "write_file" }, meta: { turn: 2, step: 1 } },
+      { type: "turn/end", data: { status: "done", reason: "", finalText: "", usage: {} }, meta: { turn: 2 } },
+    ]);
+    expect(analyzeRun(log.all(), "s1").openToolCalls).toEqual([
+      { toolCallId: "c1", toolName: "write_file", step: 1 },
+    ]);
+  });
 });
 
 describe("recoveryEvents", () => {

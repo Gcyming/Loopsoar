@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { BookmarkAddSchema, BookmarkRemoveSchema, BookmarkUpdateSchema, BrowserGrantSiteSchema, BrowserRevokeSiteSchema, BrowserBottomInsetSchema, BrowserClosedTabIndexSchema, BrowserCloseTabsSchema, BrowserCornerColorSchema, BrowserDevToolsPanelSchema, BrowserDevToolsSchema, BrowserDownloadActionSchema, BrowserInstallExtensionSchema, BrowserMoveTabSchema, BrowserNavigateSchema, BrowserNewTabSchema, BrowserResolveFaviconSchema, BrowserScreenshotSchema, BrowserSessionIdSchema, BrowserSetOverlaySchema, BrowserSidebarWidthSchema, BrowserTabIdSchema, BrowserTabMuteSchema, BrowserTabPinSchema, BrowserTabRefSchema, SavePageSchema } from "../validators.js";
+import { BookmarkAddSchema, BookmarkRemoveSchema, BookmarkUpdateSchema, BrowserGrantSiteSchema, BrowserRevokeSiteSchema, BrowserBottomInsetSchema, BrowserTopInsetSchema, BrowserClosedTabIndexSchema, BrowserCloseTabsSchema, BrowserCornerColorSchema, BrowserDevToolsPanelSchema, BrowserDevToolsSchema, BrowserDownloadActionSchema, BrowserInstallExtensionSchema, BrowserMoveTabSchema, BrowserNavigateSchema, BrowserNewAgentTabSchema, BrowserNewTabSchema, BrowserResolveFaviconSchema, BrowserScreenshotSchema, BrowserSessionIdSchema, BrowserSetOverlaySchema, BrowserSidebarWidthSchema, BrowserTabIdSchema, BrowserTabMuteSchema, BrowserTabPinSchema, BrowserTabRefSchema, BrowserTabSessionSchema, SavePageSchema } from "../validators.js";
 import type { ChannelBinding } from "../validators.js";
 
 /** 通道 browser 域：按域拆分，键顺序由 ../channels/index.ts 统一恢复。 */
@@ -26,6 +26,12 @@ export const browserChannels: Record<string, ChannelBinding> = {
     domain: "browser",
     method: "newTab",
     request: BrowserNewTabSchema,
+    sensitive: true,
+  },
+  "browser:newAgentTab": {
+    domain: "browser",
+    method: "newAgentTab",
+    request: BrowserNewAgentTabSchema,
     sensitive: true,
   },
   "browser:closeTab": {
@@ -94,6 +100,12 @@ export const browserChannels: Record<string, ChannelBinding> = {
     request: BrowserTabIdSchema,
     sensitive: true,
   },
+  "browser:bindTabSession": {
+    domain: "browser",
+    method: "bindTabSession",
+    request: BrowserTabSessionSchema,
+    sensitive: true,
+  },
   "browser:moveTab": {
     domain: "browser",
     method: "moveTab",
@@ -152,6 +164,12 @@ export const browserChannels: Record<string, ChannelBinding> = {
     domain: "browser",
     method: "setBottomInset",
     request: BrowserBottomInsetSchema,
+    sensitive: true,
+  },
+  "browser:setTopInset": {
+    domain: "browser",
+    method: "setTopInset",
+    request: BrowserTopInsetSchema,
     sensitive: true,
   },
   "browser:back": {

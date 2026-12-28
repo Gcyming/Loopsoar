@@ -6,6 +6,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { evalArithmetic } from "./arithmetic.js";
+
+export { evalArithmetic } from "./arithmetic.js";
 
 /** 展开期间需要的全部上下文（由 exec 的 expandContextFor 构造）。 */
 export interface ExpandContext {
@@ -153,6 +156,32 @@ function patternSource(pattern: string): string {
   let out = "";
   for (let i = 0; i < pattern.length; i += 1) {
     const ch = pattern[i];
+    if ("@+?!*".includes(ch) && pattern[i + 1] === "(") {
+      let depth = 0;
+      let close = -1;
+      let split = -1;
+      for (let j = i + 1; j < pattern.length; j += 1) {
+        if (pattern[j] === "(") depth += 1;
+        else if (pattern[j] === ")") {
+          depth -= 1;
+          if (depth === 0) {
+            close = j;
+            break;
+          }
+        } else if (pattern[j] === "|" && depth === 1 && split < 0) split = j;
+      }
+      if (close > 0) {
+        const inner = pattern.slice(i + 2, close);
+        const alternatives = (split >= 0 ? inner.split("|") : [inner]).map((part) => patternSource(part)).join("|");
+        if (ch === "@") out += `(?:${alternatives})`;
+        else if (ch === "+") out += `(?:${alternatives})+`;
+        else if (ch === "?") out += `(?:${alternatives})?`;
+        else if (ch === "*") out += `(?:${alternatives})*`;
+        else out += `(?!(?:${alternatives})$)[\\s\\S]*`;
+        i = close;
+        continue;
+      }
+    }
     if (ch === "*") {
       out += "[\\s\\S]*";
       continue;
@@ -362,7 +391,15 @@ export function braceExpand(word: string): string[] {
       const start = Number(from);
       const end = Number(to);
       const dir = start <= end ? 1 : -1;
-      for (let value = start; dir > 0 ? value <= end : value >= end; value += step * dir) out.push(String(value));
+      const padded = /^0\d/.test(from) || /^0\d/.test(to);
+      const width = padded ? Math.max(from.replace(/^[+-]/, "").length, to.replace(/^[+-]/, "").length) : 0;
+      for (let value = start; dir > 0 ? value <= end : value >= end; value += step * dir) {
+        if (!width) out.push(String(value));
+        else {
+          const sign = value < 0 ? "-" : "";
+          out.push(sign + String(Math.abs(value)).padStart(width, "0"));
+        }
+      }
     } else {
       const start = from.charCodeAt(0);
       const end = to.charCodeAt(0);
@@ -374,345 +411,6 @@ export function braceExpand(word: string): string[] {
   const parts = inner.split(",");
   if (parts.length < 2) return [word];
   return parts.flatMap((part) => braceExpand(prefix + part + suffix));
-}
-
-/**
- * `$((...))` 算术求值（递归下降，按 bash 的 C 语言优先级）。
- *
- * 一元 + - ! ~ ++ -- → ** → * / % → + - → << >> → 比较 → 相等 → & → ^ → |
- *   → && → || → ?: → 赋值 = += -= *= /= %= <<= >>= &= ^= |=
- *
- * 三个容易写错的地方：
- *   · `&&`/`||`/`?:` 必须短路（`$((0 && 1/0))` 是 0，不能先算右边）；
- *   · 赋值/自增要写回 ctx.env，否则 `((i++))` 只是算了个寂寞；
- *   · `**` 右结合且比一元负号高：`-2**2` 在 bash 里是 -4。
- */
-export function evalArithmetic(expr: string, ctx: ExpandContext): number {
-  const source = expr;
-  let index = 0;
-  const peek = (offset = 0): string => source[index + offset] ?? "";
-  const skip = (): void => {
-    while (/\s/.test(peek())) index += 1;
-  };
-  /** 读一个变量/位置参数的值；非数字则递归当表达式再算（bash 允许 `a="1+2"`）。 */
-  const valueOf = (name: string): number => {
-    const raw = getVar(name, ctx);
-    if (raw === undefined) return 0;
-    const text = raw.trim();
-    if (/^-?\d+$/.test(text)) return Number(text);
-    try {
-      return evalArithmetic(text, ctx);
-    } catch {
-      return 0;
-    }
-  };
-  const assignTo = (name: string, value: number): number => {
-    ctx.env[name] = String(value);
-    return value;
-  };
-  const readName = (): string | null => {
-    skip();
-    const match = /^[A-Za-z_][A-Za-z0-9_]*/.exec(source.slice(index));
-    if (!match) return null;
-    index += match[0].length;
-    return match[0];
-  };
-  const parseAssign = (): number => {
-    const start = index;
-    const name = readName();
-    if (name) {
-      skip();
-      const ops: [string, (a: number, b: number) => number][] = [
-        ["<<=", (a, b) => a << b],
-        [">>=", (a, b) => a >> b],
-        ["+=", (a, b) => a + b],
-        ["-=", (a, b) => a - b],
-        ["*=", (a, b) => a * b],
-        ["/=", (a, b) => (b === 0 ? 0 : Math.trunc(a / b))],
-        ["%=", (a, b) => (b === 0 ? 0 : a % b)],
-        ["&=", (a, b) => a & b],
-        ["^=", (a, b) => a ^ b],
-        ["|=", (a, b) => a | b],
-      ];
-      for (const [op, fn] of ops) {
-        // `!=` / `==` 不是赋值：必须以「不是 op= 的更长形式」为前提
-        if (source.startsWith(op, index) && !source.startsWith(op + "=", index)) {
-          index += op.length;
-          return assignTo(name, fn(valueOf(name), parseAssign()));
-        }
-      }
-      if (peek() === "=" && peek(1) !== "=") {
-        index += 1;
-        return assignTo(name, parseAssign());
-      }
-      index = start;
-    }
-    return parseTernary();
-  };
-  const parseTernary = (): number => {
-    const cond = parseLogicalOr();
-    skip();
-    if (peek() !== "?") return cond;
-    index += 1;
-    const whenTrue = parseAssign();
-    skip();
-    if (peek() === ":") index += 1;
-    const whenFalse = parseAssign();
-    return cond !== 0 ? whenTrue : whenFalse;
-  };
-  const parseLogicalOr = (): number => {
-    let value = parseLogicalAnd();
-    for (;;) {
-      skip();
-      if (!source.startsWith("||", index)) return value;
-      index += 2;
-      const right = parseLogicalAnd();
-      value = value !== 0 || right !== 0 ? 1 : 0;
-    }
-  };
-  const parseLogicalAnd = (): number => {
-    let value = parseBitOr();
-    for (;;) {
-      skip();
-      if (!source.startsWith("&&", index)) return value;
-      index += 2;
-      const right = parseBitOr();
-      value = value !== 0 && right !== 0 ? 1 : 0;
-    }
-  };
-  const parseBitOr = (): number => {
-    let value = parseBitXor();
-    for (;;) {
-      skip();
-      if (peek() !== "|" || peek(1) === "|") return value;
-      index += 1;
-      value |= parseBitXor();
-    }
-  };
-  const parseBitXor = (): number => {
-    let value = parseBitAnd();
-    for (;;) {
-      skip();
-      if (peek() !== "^") return value;
-      index += 1;
-      value ^= parseBitAnd();
-    }
-  };
-  const parseBitAnd = (): number => {
-    let value = parseEquality();
-    for (;;) {
-      skip();
-      if (peek() !== "&" || peek(1) === "&") return value;
-      index += 1;
-      value &= parseEquality();
-    }
-  };
-  const parseEquality = (): number => {
-    let value = parseRelational();
-    for (;;) {
-      skip();
-      if (source.startsWith("==", index)) {
-        index += 2;
-        value = value === parseRelational() ? 1 : 0;
-        continue;
-      }
-      if (source.startsWith("!=", index)) {
-        index += 2;
-        value = value !== parseRelational() ? 1 : 0;
-        continue;
-      }
-      return value;
-    }
-  };
-  const parseRelational = (): number => {
-    let value = parseShift();
-    for (;;) {
-      skip();
-      if (source.startsWith("<=", index)) {
-        index += 2;
-        value = value <= parseShift() ? 1 : 0;
-        continue;
-      }
-      if (source.startsWith(">=", index)) {
-        index += 2;
-        value = value >= parseShift() ? 1 : 0;
-        continue;
-      }
-      if (peek() === "<") {
-        index += 1;
-        value = value < parseShift() ? 1 : 0;
-        continue;
-      }
-      if (peek() === ">") {
-        index += 1;
-        value = value > parseShift() ? 1 : 0;
-        continue;
-      }
-      return value;
-    }
-  };
-  const parseShift = (): number => {
-    let value = parseAdd();
-    for (;;) {
-      skip();
-      if (source.startsWith("<<", index)) {
-        index += 2;
-        value <<= parseAdd();
-        continue;
-      }
-      if (source.startsWith(">>", index)) {
-        index += 2;
-        value >>= parseAdd();
-        continue;
-      }
-      return value;
-    }
-  };
-  const parseAdd = (): number => {
-    let value = parseMul();
-    for (;;) {
-      skip();
-      // `++` / `+=` 不是加法
-      if (peek() === "+" && peek(1) !== "+" && peek(1) !== "=") {
-        index += 1;
-        value += parseMul();
-        continue;
-      }
-      if (peek() === "-" && peek(1) !== "-" && peek(1) !== "=") {
-        index += 1;
-        value -= parseMul();
-        continue;
-      }
-      return value;
-    }
-  };
-  const parseMul = (): number => {
-    let value = parseUnary();
-    for (;;) {
-      skip();
-      // `**` 是幂，不是乘法
-      if (peek() === "*" && peek(1) !== "*") {
-        index += 1;
-        value *= parseUnary();
-        continue;
-      }
-      if (peek() === "/") {
-        index += 1;
-        const divisor = parseUnary();
-        value = divisor === 0 ? 0 : Math.trunc(value / divisor);
-        continue;
-      }
-      if (peek() === "%") {
-        index += 1;
-        const divisor = parseUnary();
-        value = divisor === 0 ? 0 : value % divisor;
-        continue;
-      }
-      return value;
-    }
-  };
-  const parseUnary = (): number => {
-    skip();
-    if (source.startsWith("++", index) || source.startsWith("--", index)) {
-      const delta = source.startsWith("++", index) ? 1 : -1;
-      index += 2;
-      const name = readName();
-      if (name) return assignTo(name, valueOf(name) + delta);
-      return delta > 0 ? parseUnary() : -parseUnary();
-    }
-    if (peek() === "!") {
-      index += 1;
-      return parseUnary() === 0 ? 1 : 0;
-    }
-    if (peek() === "~") {
-      index += 1;
-      return ~parseUnary();
-    }
-    if (peek() === "-") {
-      index += 1;
-      return -parseUnary();
-    }
-    if (peek() === "+") {
-      index += 1;
-      return parseUnary();
-    }
-    return parsePower();
-  };
-  const parsePower = (): number => {
-    const base = parsePrimary();
-    skip();
-    if (source.startsWith("**", index)) {
-      index += 2;
-      // 右结合：2**3**2 = 2**(3**2)
-      return base ** parseUnary();
-    }
-    return base;
-  };
-  const parsePrimary = (): number => {
-    skip();
-    if (peek() === "(") {
-      index += 1;
-      const value = parseAssign();
-      skip();
-      if (peek() === ")") index += 1;
-      return value;
-    }
-    /**
-     * 数字字面量：十六进制 / 八进制 / 十进制。
-     *
-     * `0[0-7]*` 必须排在十进制之前：`Number("010")` 在 JS 里是 10，
-     * 而 bash 按八进制算成 8。这是实测差异（arith-octal）。
-     */
-    const number = /^(0[xX][0-9A-Fa-f]+|0[0-7]*|[1-9][0-9]*)/.exec(source.slice(index));
-    if (number) {
-      const text = number[0];
-      index += text.length;
-      if (/^0[xX]/.test(text)) return parseInt(text.slice(2), 16);
-      if (text.length > 1 && text.startsWith("0")) return parseInt(text.slice(1), 8);
-      return Number(text);
-    }
-    // 算术里的 $ 形式操作数：${name} / $1 / $# 等
-    if (peek() === "$") {
-      index += 1;
-      if (peek() === "{") {
-        const end = source.indexOf("}", index);
-        const inner = source.slice(index + 1, end < 0 ? source.length : end);
-        index = end < 0 ? source.length : end + 1;
-        return valueOf(inner);
-      }
-      const positional = /^[0-9]+/.exec(source.slice(index));
-      if (positional) {
-        index += positional[0].length;
-        return valueOf(positional[0]);
-      }
-      if (/^[#?$!@*-]/.test(source.slice(index))) {
-        const special = source[index];
-        index += 1;
-        return valueOf(special);
-      }
-    }
-    const name = readName();
-    if (name) {
-      skip();
-      // 后缀自增/自减：先返回旧值再写回
-      if (source.startsWith("++", index)) {
-        index += 2;
-        const previous = valueOf(name);
-        assignTo(name, previous + 1);
-        return previous;
-      }
-      if (source.startsWith("--", index)) {
-        index += 2;
-        const previous = valueOf(name);
-        assignTo(name, previous - 1);
-        return previous;
-      }
-      return valueOf(name);
-    }
-    index += 1;
-    return 0;
-  };
-  return parseAssign();
 }
 
 /**
@@ -784,6 +482,20 @@ export function arrayValues(env: Record<string, string>, name: string): string[]
   return values;
 }
 
+/** 数组下标列表：索引数组按数值升序，关联数组保留键；供 `${!a[@]}` 使用。 */
+export function arrayIndices(env: Record<string, string>, name: string): string[] {
+  if (isAssocArray(env, name)) return assocKeys(env, name);
+  const prefix = name + "[";
+  const indices = Object.keys(env)
+    .filter((key) => key.startsWith(prefix) && key.endsWith("]"))
+    .map((key) => key.slice(prefix.length, -1))
+    .filter((key) => /^\d+$/.test(key))
+    .map(Number)
+    .sort((a, b) => a - b);
+  if (env[name] !== undefined && !indices.includes(0)) indices.unshift(0);
+  return indices.map(String);
+}
+
 /** 关联数组的键列表。 */
 export function assocKeys(env: Record<string, string>, name: string): string[] {
   const prefix = name + "[";
@@ -801,12 +513,15 @@ export function isAssocArray(env: Record<string, string>, name: string): boolean
 }
 
 export function assignElement(env: Record<string, string>, name: string, subscript: string, value: string): void {
+  if (env["LSH_ATTR:r:" + name] === "1") throw new LshRuntimeError(`${name}: readonly variable`, 1);
   // `a[0]=x` 同时更新裸变量：`echo $a` 与 `echo ${a[0]}` 在 bash 里是同一个位置
-  if (subscript === "" || subscript === "0") env[name] = value;
+  if (subscript === "" || subscript === "0") setScalarValue(env, name, value, true);
   if (subscript !== "") env[arrayElementKey(name, subscript)] = value;
 }
 
 export function assignArray(env: Record<string, string>, name: string, values: string[]): void {
+  if (env["LSH_ATTR:r:" + name] === "1") throw new LshRuntimeError(`${name}: readonly variable`, 1);
+  env["LSH_DECL:a:" + name] = "1";
   const prefix = name + "[";
   for (const key of Object.keys(env)) {
     if (key.startsWith(prefix) && key.endsWith("]")) delete env[key];
@@ -818,15 +533,59 @@ export function assignArray(env: Record<string, string>, name: string, values: s
   else delete env[name];
 }
 
+/** 写入标量；整数属性在赋值时求值，只读属性拒绝覆盖。 */
+export function setScalarValue(env: Record<string, string>, name: string, value: string, bypassReadonly = false): void {
+  if (!bypassReadonly && env["LSH_ATTR:r:" + name] === "1") throw new LshRuntimeError(`${name}: readonly variable`, 1);
+  env[name] = env["LSH_ATTR:i:" + name] === "1"
+    ? String(evalArithmetic(value, { cwd: process.cwd(), env, lastCode: 0, pid: process.pid }))
+    : value;
+}
+
 export function appendArray(env: Record<string, string>, name: string, values: string[]): void {
   const current = arrayValues(env, name);
   assignArray(env, name, [...current, ...values]);
+}
+
+/**
+ * 数组下标的统一求值路径。
+ *
+ * 关联数组键是字符串（只做 `$var` / `${...}` / 算术替换）；索引数组下标在
+ * Bash 中是算术表达式，`a[i + 1]=x` 与 `${a[i + 1]}` 必须落到同一个键。
+ */
+function expandArraySubscript(name: string, raw: string, ctx: ExpandContext): string {
+  if (raw === "@" || raw === "*") return raw;
+  let expanded = expandString(raw, ctx);
+  let out = "";
+  let cursor = 0;
+  while (cursor < expanded.length) {
+    const start = expanded.indexOf("$((", cursor);
+    if (start < 0) {
+      out += expanded.slice(cursor);
+      break;
+    }
+    out += expanded.slice(cursor, start);
+    const after = findClosing(expanded, start + 1, "(", ")");
+    if (after >= expanded.length && expanded[after - 1] !== ")") {
+      out += expanded.slice(start);
+      break;
+    }
+    const inner = expanded.slice(start + 3, after - 2);
+    out += String(evalArithmetic(expandString(inner, ctx), ctx));
+    cursor = after;
+  }
+  expanded = out;
+  return isAssocArray(ctx.env, name) ? expanded : String(evalArithmetic(expanded, ctx));
 }
 
 /** `"${a[*]}"` 的连接符：IFS 首字符（缺省空格）。 */
 function ifsJoiner(ctx: ExpandContext): string {
   const ifs = ctx.env.IFS;
   return ifs === undefined || ifs.length === 0 ? " " : ifs[0];
+}
+
+function shellQuoteValue(text: string): string {
+  if (!text) return "''";
+  return "'" + text.replace(/'/g, "'\\''") + "'";
 }
 
 /**
@@ -838,6 +597,11 @@ function expandParameter(raw: string, ctx: ExpandContext): string {
   let body = raw;
   let indirect = false;
   if (body.startsWith("!")) {
+    const keyList = /^([A-Za-z_][A-Za-z0-9_]*)\[([@*])\]$/.exec(body.slice(1));
+    if (keyList) {
+      const keys = arrayIndices(ctx.env, keyList[1]!);
+      return keys.join(keyList[2] === "*" ? ifsJoiner(ctx) : " ");
+    }
     indirect = true;
     body = body.slice(1);
   }
@@ -845,17 +609,18 @@ function expandParameter(raw: string, ctx: ExpandContext): string {
   let subscript: string | undefined;
   const bracket = /^([A-Za-z_][A-Za-z0-9_]*|[@*#?$!0-9-])\[([^\]]*)\]/.exec(body);
   if (bracket) {
-    subscript = expandString(bracket[2], ctx);
+    subscript = expandArraySubscript(bracket[1], bracket[2], ctx);
     body = bracket[1] + body.slice(bracket[0].length);
   }
   // 长度：`${#name}` / `${#a[@]}`
   if (body.startsWith("#") && !body.startsWith("#}")) {
     const target = body.slice(1);
+    if (target === "@" || target === "*") return String(ctx.positional?.length ?? 0);
     const lengthBracket = /^([A-Za-z_][A-Za-z0-9_]*)\[([^\]]*)\]$/.exec(target);
     if (lengthBracket) {
       const sub = lengthBracket[2];
       if (sub === "@" || sub === "*") return String(arrayLength(ctx.env, lengthBracket[1]));
-      return String((ctx.env[arrayElementKey(lengthBracket[1], expandString(sub, ctx))] ?? "").length);
+      return String((ctx.env[arrayElementKey(lengthBracket[1], expandArraySubscript(lengthBracket[1], sub, ctx))] ?? "").length);
     }
     return String((getVar(target, ctx) ?? "").length);
   }
@@ -872,6 +637,19 @@ function expandParameter(raw: string, ctx: ExpandContext): string {
   };
   const value = lookup();
   if (indirect) return getVar(value ?? "", ctx) ?? "";
+  if (rest.startsWith("@")) {
+    const operator = rest[1] ?? "";
+    const text = value ?? "";
+    if (operator === "Q") return shellQuoteValue(text);
+    if (operator === "E") return decodeAnsi(text);
+    if (operator === "U") return text.toUpperCase();
+    if (operator === "u") return text ? text[0]!.toUpperCase() + text.slice(1) : text;
+    if (operator === "L") return text.toLowerCase();
+    if (operator === "a") {
+      const attrs = `${isAssocArray(ctx.env, name) ? "A" : isArrayName(ctx.env, name) ? "a" : ""}${ctx.env["LSH_ATTR:r:" + name] ? "r" : ""}${ctx.env["LSH_ATTR:i:" + name] ? "i" : ""}`;
+      return attrs;
+    }
+  }
   // 默认值族：:- := :? :+
   const ops: [string, boolean][] = [
     [":-", false],
@@ -901,13 +679,20 @@ function expandParameter(raw: string, ctx: ExpandContext): string {
   }
   // 替换：/from/to 与 //from/to
   if (rest.startsWith("//") || rest.startsWith("/")) {
+    let anchored: "#" | "%" | null = null;
+    let spec = rest.startsWith("//") ? rest.slice(2) : rest.slice(1);
+    if (!rest.startsWith("//") && (spec.startsWith("#") || spec.startsWith("%"))) {
+      anchored = spec[0] as "#" | "%";
+      spec = spec.slice(1);
+    }
     const global = rest.startsWith("//");
-    const spec = rest.slice(global ? 2 : 1);
     const slash = spec.indexOf("/");
     const from = expandString(slash >= 0 ? spec.slice(0, slash) : spec, ctx);
     const to = slash >= 0 ? expandString(spec.slice(slash + 1), ctx) : "";
     if (!from) return value ?? "";
     const body2 = patternSource(from);
+    if (anchored === "#") return (value ?? "").replace(new RegExp("^" + body2), to);
+    if (anchored === "%") return (value ?? "").replace(new RegExp(body2 + "$"), to);
     return (value ?? "").replace(new RegExp(body2, global ? "g" : ""), to);
   }
   // 大小写转换：^^ ,, ^ ,
@@ -1092,12 +877,15 @@ function readDollar(text: string, i: number): [string, number] {
 
 /** 求值一段 `$...`（先试算术，再试命令替换，最后按普通展开）。 */
 async function evalDollar(raw: string, ctx: ExpandContext): Promise<string> {
-  const arithmetic = await expandArithmeticIn(raw, ctx);
-  if (arithmetic !== raw) return arithmetic;
+  if (raw.startsWith("$((")) return expandArithmeticIn(raw, ctx);
   if (raw.startsWith("$(") && ctx.runSubstitution) {
     const script = raw.slice(2, -1);
     return (await ctx.runSubstitution(script)).replace(/\n+$/, "");
   }
+  // `${a[$((n + 1))]}` first needs its nested arithmetic evaluated, but still
+  // has to go through parameter expansion afterward; returning the rewritten
+  // `${a[1]}` literally was a real compatibility bug.
+  if (raw.startsWith("${")) return expandString(await expandArithmeticIn(raw, ctx), ctx);
   return expandString(raw, ctx);
 }
 
@@ -1163,6 +951,33 @@ async function expandSegments(text: string, quote: Quote, ctx: ExpandContext): P
       });
       i += 2;
       continue;
+    }
+    /**
+     * `"${a[@]}"` / `"${!a[@]}"`：每个元素保持独立 argv，不能先 join 再按空格拆。
+     * 未加引号时每个元素仍各自参与 IFS 分词。
+     */
+    if (ch === "$" && text[i + 1] === "{") {
+      const end = findClosing(text, i + 1, "{", "}");
+      const inner = text.slice(i + 2, end - 1);
+      const list = /^(!?)([A-Za-z_][A-Za-z0-9_]*)\[([@*])\](.*)$/.exec(inner);
+      if (list) {
+        flush();
+        let values = list[1] ? arrayIndices(ctx.env, list[2]!) : arrayValues(ctx.env, list[2]!);
+        const operator = /^(##|#|%%|%)(.*)$/.exec(list[4] ?? "");
+        if (operator) {
+          const pattern = expandString(operator[2]!, ctx);
+          values = values.map((item) => stripPattern(item, pattern, operator[1] as "#" | "##" | "%" | "%%"));
+        }
+        if (list[3] === "*") {
+          pieces.push({ text: values.join(ifsJoiner(ctx)), split: !double });
+        } else {
+          values.forEach((value, index) => {
+            pieces.push({ text: value, split: !double, ...(index > 0 ? { fieldBreak: true } : {}) });
+          });
+        }
+        i = end;
+        continue;
+      }
     }
     if (ch === "$") {
       const [raw, end] = readDollar(text, i);
@@ -1248,7 +1063,8 @@ export async function expandWordArgs(word: Word, ctx: ExpandContext): Promise<st
   const out: string[] = [];
   for (const field of fields) {
     const text = expandTilde(field);
-    for (const candidate of braceExpand(text)) {
+    const braceAllowed = word.segments.some((segment) => segment.quote === "none");
+    for (const candidate of braceAllowed ? braceExpand(text) : [text]) {
       // 赋值右侧 / `[[ ]]` 模式位不做路径通配（`x=a*` 不该被展开成文件名）
       if (ctx.glob === false || !globAllowed(word)) {
         out.push(candidate);
@@ -1283,6 +1099,27 @@ export interface ParsedAssignment {
   values: string[];
   /** 来自 `a=(x y z)`：即使只有一个元素也按数组处理。 */
   arrayLiteral?: boolean;
+  /** `a=([2]=x [5]=y)` 的显式下标项（按字面顺序保存）。 */
+  arrayEntries?: { subscript: string; value: string }[];
+}
+
+/** 从词首去掉已匹配的赋值前缀，保留后续引号/展开段。 */
+function trimWordPrefix(word: Word, chars: number): Word {
+  let remaining = chars;
+  const segments: Word["segments"] = [];
+  for (const segment of word.segments) {
+    if (remaining >= segment.text.length) {
+      remaining -= segment.text.length;
+      continue;
+    }
+    segments.push(
+      remaining > 0
+        ? { ...segment, text: segment.text.slice(remaining) }
+        : segment,
+    );
+    remaining = 0;
+  }
+  return { segments };
 }
 
 /**
@@ -1299,14 +1136,15 @@ export async function parseAssignment(
   const first = words[0];
   const head = first?.segments[0];
   if (!first || !head || head.quote !== "none") return null;
-  const match = /^([A-Za-z_][A-Za-z0-9_]*)(?:\[([^\]]*)\])?(\+?)=/.exec(head.text);
+  const assignmentText = first.segments.map((segment) => segment.text).join("");
+  const match = /^([A-Za-z_][A-Za-z0-9_]*)(?:\[([^\]]*)\])?(\+?)=/.exec(assignmentText);
   if (!match) return null;
   const name = match[1];
-  const subscript = match[2] === undefined ? undefined : expandString(match[2], ctx);
+  const subscript = match[2] === undefined ? undefined : expandArraySubscript(name, match[2], ctx);
   const append = match[3] === "+";
   const base = { name, ...(subscript === undefined ? {} : { subscript }), append };
   // 去掉 `NAME=` 前缀，剩余部分既可能是标量值，也可能是数组字面量的开头
-  const restFirst: Word = { segments: [{ ...head, text: head.text.slice(match[0].length) }, ...first.segments.slice(1)] };
+  const restFirst = trimWordPrefix(first, match[0].length);
   const literalHead = restFirst.segments.map((segment) => segment.text).join("");
   if (!literalHead.startsWith("(")) {
     const value = await expandWordAssignment(restFirst, ctx);
@@ -1334,10 +1172,25 @@ export async function parseAssignment(
     current = words[index];
   }
   const values: string[] = [];
+  const entries: { subscript: string; value: string }[] = [];
+  let nextIndex = 0;
   for (const item of items) {
-    values.push(...(await expandWordArgs({ segments: [{ text: item, quote: "none" }] }, { ...ctx, glob: false })));
+    const keyed = /^\[([^\]]+)\]=(.*)$/s.exec(item);
+    if (keyed) {
+      const subscript = expandArraySubscript(name, keyed[1]!, ctx);
+      const value = await expandWordAssignment({ segments: [{ text: keyed[2]!, quote: "none" }] }, ctx);
+      entries.push({ subscript, value });
+      values.push(value);
+      if (/^\d+$/.test(subscript)) nextIndex = Math.max(nextIndex, Number(subscript) + 1);
+      continue;
+    }
+    const expanded = await expandWordArgs({ segments: [{ text: item, quote: "none" }] }, { ...ctx, glob: false });
+    for (const value of expanded) {
+      entries.push({ subscript: String(nextIndex++), value });
+      values.push(value);
+    }
   }
-  return { assignment: { ...base, values, arrayLiteral: true }, consumed: closed ? index : words.length };
+  return { assignment: { ...base, values, arrayEntries: entries, arrayLiteral: true }, consumed: closed ? index : words.length };
 }
 
 /** 把解析好的赋值写进环境（标量 / 元素 / 数组 / 追加）。 */
@@ -1353,10 +1206,26 @@ export function applyAssignment(env: Record<string, string>, assignment: ParsedA
     return;
   }
   if (values.length > 1 || assignment.arrayLiteral) {
-    assignArray(env, name, values);
+    if (assignment.arrayEntries) {
+      if (env["LSH_ATTR:r:" + name] === "1") throw new LshRuntimeError(`${name}: readonly variable`, 1);
+      env["LSH_DECL:a:" + name] = "1";
+      const prefix = name + "[";
+      for (const key of Object.keys(env)) {
+        if (key.startsWith(prefix) && key.endsWith("]")) delete env[key];
+      }
+      for (const entry of assignment.arrayEntries) {
+        env[arrayElementKey(name, entry.subscript)] = entry.value;
+        if (entry.subscript === "0") setScalarValue(env, name, entry.value, true);
+      }
+      const first = assignment.arrayEntries.find((entry) => entry.subscript === "0");
+      if (first) env[name] = first.value;
+      else delete env[name];
+    } else {
+      assignArray(env, name, values);
+    }
     return;
   }
-  env[name] = values[0] ?? "";
+  setScalarValue(env, name, values[0] ?? "");
 }
 
 /**

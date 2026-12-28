@@ -13,6 +13,7 @@ import { restoreMessages, type ChatMessage, type SessionStreamMeta } from "./cha
 import type { PendingSteer } from "./steerQueue.js";
 import { dismissAllPopovers } from "./popover.js";
 import { getLanguage, t } from "./i18n.js";
+import { inputDraftKey } from "./tabSessionState.js";
 import type { TabMenuAction } from "./BrowserTabs.js";
 import type { StartMode } from "./useTabModes.js";
 
@@ -27,6 +28,8 @@ export interface CreateFreshOptions {
   notice?: string;
   reset?: "search" | "keep";
   newBlankTab?: boolean;
+  forceNewTab?: boolean;
+  keepTargetTabMode?: boolean;
 }
 
 /**
@@ -42,6 +45,8 @@ export interface UseSessionActionsOptions {
   preferences: Preferences | null;
   setPreferences: React.Dispatch<React.SetStateAction<Preferences | null>>;
   setSessions: React.Dispatch<React.SetStateAction<SessionMeta[]>>;
+  sessions: SessionMeta[];
+  activeWorkspaceId: string | null;
   setCurrentSession: React.Dispatch<React.SetStateAction<string | null>>;
   setNotice: (value: string) => void;
   setSessionOpen: React.Dispatch<React.SetStateAction<boolean>>;
@@ -58,6 +63,10 @@ export interface UseSessionActionsOptions {
   selectTab: (tabId: string) => void;
   closeTab: (tabId: string) => void;
   tabAction: (action: TabMenuAction, tabId: string) => void;
+  /** 退出 Agent 工作区（保留任务与绑定页，只切回普通用户标签/草稿）。 */
+  exitAgentWorkspace: () => void;
+  /** 关闭指定任务的全部绑定页并清除任务标记。 */
+  closeAgentWorkspace: (sessionId?: string) => void;
   bindWorkspaceToCurrentSession: (workspaceId: string) => void;
   addWorkspaceForChat: () => void;
   changeSidebarMode: (next: SidebarModeAction) => void;
@@ -72,8 +81,8 @@ export interface UseSessionActionsOptions {
   sessionCacheRef: MutableRef<Map<string, ChatMessage[]>>;
   inputRef: MutableRef<string>;
   draftRef: MutableRef<Map<string, string>>;
+  activeTabId: string | null;
   lastSyncedUrlRef: MutableRef<string>;
-  tabSessionRef: MutableRef<Map<string, string>>;
   writeSessionMessages: (sessionId: string, next: ChatMessage[]) => void;
   metaFor: (sessionId: string) => SessionStreamMeta;
   readPending: (sessionId: string) => PendingSteer[];
@@ -106,7 +115,9 @@ export interface SessionActions {
   newSession: () => void;
   handleSlashCommand: (command: string) => void;
   switchSession: (sessionId: string) => void;
-  openAgentTask: (taskSessionId: string) => void;
+  openAgentTask: (taskSessionId: string, preferredTabId?: string) => void;
+  newAgentTab: (taskSessionId: string) => void;
+  newTaskWorkspace: () => void;
   renameSession: (targetId: string, title: string) => void;
   forkSessionById: (targetId: string, keepCount: number) => void;
   forkFrom: (targetId: string) => void;
@@ -122,6 +133,8 @@ export function useSessionActions(options: UseSessionActionsOptions): SessionAct
     preferences,
     setPreferences,
     setSessions,
+    sessions,
+    activeWorkspaceId,
     setCurrentSession,
     setNotice,
     setSessionOpen,
@@ -137,6 +150,8 @@ export function useSessionActions(options: UseSessionActionsOptions): SessionAct
     selectTab,
     closeTab,
     tabAction,
+    exitAgentWorkspace,
+    closeAgentWorkspace,
     changeSidebarMode,
     createFreshSessionAndTab,
     openSettings,
@@ -149,8 +164,8 @@ export function useSessionActions(options: UseSessionActionsOptions): SessionAct
     sessionCacheRef,
     inputRef,
     draftRef,
+    activeTabId,
     lastSyncedUrlRef,
-    tabSessionRef,
     writeSessionMessages,
     metaFor,
     readPending,
@@ -183,6 +198,9 @@ export function useSessionActions(options: UseSessionActionsOptions): SessionAct
   // 浮层动作 effect 只订阅一次：openChromePage 会随标签列表重建，用 ref 取最新实现（避免旧闭包重复开标签）。
   const openChromePageRef = React.useRef(openChromePage);
   openChromePageRef.current = openChromePage;
+  const openAgentTaskRef = React.useRef<SessionActions["openAgentTask"]>(() => undefined);
+  const newAgentTabRef = React.useRef<SessionActions["newAgentTab"]>(() => undefined);
+  const newTaskWorkspaceRef = React.useRef<SessionActions["newTaskWorkspace"]>(() => undefined);
   // 工具栏浮层（独立子窗口）的「点击列表外收起」：主窗口内任何非触发按钮的按下都关闭它。
   // 触发按钮自己负责原子 toggle（ui:togglePopover），这里跳过，避免 pointerdown 先关、click 又开导致连闪。
   React.useEffect(() => {
@@ -278,6 +296,27 @@ export function useSessionActions(options: UseSessionActionsOptions): SessionAct
         closeTab(p.payload.tabId);
         return;
       }
+      if (p?.action === "openTask" && p.payload?.sessionId) {
+        openAgentTaskRef.current(p.payload.sessionId, p.payload.tabId);
+        return;
+      }
+      if (p?.action === "newAgentTab" && p.payload?.sessionId) {
+        newAgentTabRef.current(p.payload.sessionId);
+        return;
+      }
+      if (p?.action === "newTaskWorkspace") {
+        newTaskWorkspaceRef.current();
+        return;
+      }
+      if (p?.action === "closeTaskWorkspace" && p.payload?.sessionId) {
+        closeAgentWorkspace(p.payload.sessionId);
+        return;
+      }
+      // Agent 工作区浮层底部的「退出工作区」：非破坏性离开，任务与绑定页留在后台。
+      if (p?.action === "exitWorkspace") {
+        exitAgentWorkspace();
+        return;
+      }
     });
   }, [
     api,
@@ -285,6 +324,8 @@ export function useSessionActions(options: UseSessionActionsOptions): SessionAct
     tabAction,
     selectTab,
     closeTab,
+    exitAgentWorkspace,
+    closeAgentWorkspace,
     setTabs,
     setAddress,
     setCurrentUrl,
@@ -388,7 +429,7 @@ export function useSessionActions(options: UseSessionActionsOptions): SessionAct
           if (!api) break;
           void (async () => {
             try {
-              const preview = await api.chat.compact({ apply: false });
+              const preview = await api.chat.compact({ apply: false, sessionId: sessionIdRef.current || undefined });
               if (!preview.ok) {
                 setNotice(preview.error ?? "压缩失败");
                 return;
@@ -402,7 +443,7 @@ export function useSessionActions(options: UseSessionActionsOptions): SessionAct
                 `将把 ${preview.before.messages} 条（约 ${preview.before.chars} 字符）压缩为 ${preview.after.messages} 条（约 ${preview.after.chars} 字符），节省 ${pct}%。\n早期内容会汇总为摘要，是否继续？`,
               );
               if (!confirmed) return;
-              const applied = await api.chat.compact({ apply: true });
+              const applied = await api.chat.compact({ apply: true, sessionId: sessionIdRef.current || undefined });
               if (!applied.ok) {
                 setNotice(applied.error ?? "压缩失败");
                 return;
@@ -452,16 +493,29 @@ export function useSessionActions(options: UseSessionActionsOptions): SessionAct
     // 切会话：把该会话自己的待发队列镜像回 UI（每个会话独立排队）
     setPendingSteers(readPending(sessionId));
     // 会话隔离：输入草稿跟着会话走（先存旧会话，再恢复新会话）
-    draftRef.current.set(previousSessionId, inputRef.current);
+    const previousDraftKey = inputDraftKey(previousSessionId, activeTabId);
+    if (previousDraftKey) draftRef.current.set(previousDraftKey, inputRef.current);
     setInput(draftRef.current.get(sessionId) ?? "");
     setNotice("");
     try {
-      const tabsResult = await api.browser.listTabs();
+      let tabsResult = await api.browser.listTabs();
+      const activeBefore = tabsResult.tabs.find((tab) => tab.active);
+      // 会话没有持久绑定的用户标签时，把当前活动标签交给它；已有绑定标签时
+      // BrowserHost.switchSession 已选中那张标签，这里不会误改别的标签。
+      if (activeBefore && activeBefore.sessionId !== sessionId) {
+        const bound = await api.browser.bindTabSession({ tabId: activeBefore.id, sessionId }).catch(() => null);
+        if (bound?.ok) {
+          tabsResult = {
+            ...tabsResult,
+            tabs: tabsResult.tabs.map((tab) =>
+              tab.id === activeBefore.id ? { ...tab, sessionId } : tab,
+            ),
+          };
+        }
+      }
       setTabs(tabsResult.tabs);
       const active = tabsResult.tabs.find((tab) => tab.active);
-      // 绑定方向：把「该会话自己的活动标签」记到它名下（而不是把上一個会话的标签改判给新会话）。
       if (active) {
-        tabSessionRef.current.set(active.id, sessionId);
         // 模式随会话切换继承：在 Vibecoding 会话列表里点会话，新活动标签保持
         // Vibecoding 界面；从搜索侧栏点会话则保持搜索界面（用户 m09048）。
         setModeForTab(active.id, tabMode);
@@ -473,7 +527,7 @@ export function useSessionActions(options: UseSessionActionsOptions): SessionAct
     } catch {
       /* 标签快照拉取失败：主进程事件仍会把 tabs 推到界面 */
     }
-  }, [api, metaFor, readPending, setModeForTab, tabMode, writeSessionMessages]);
+  }, [activeTabId, api, metaFor, readPending, setModeForTab, tabMode, writeSessionMessages]);
 
   const switchSession = useCallback((sessionId: string): void => {
     if (!api) return;
@@ -490,23 +544,71 @@ export function useSessionActions(options: UseSessionActionsOptions): SessionAct
    */
   /** 点跨会话任务 chip / 任务会话：进入该任务的折叠工作区（同时切到对应会话）。 */
   const openAgentTask = useCallback(
-    (taskSessionId: string): void => {
+    (taskSessionId: string, preferredTabId?: string): void => {
       if (!api) return;
-      // 会话切换与工作区显示并行发起，两者都收尾后才撤掉模式继承。
+      // 先切组、选目标页，再读一次会话；否则切换会话时的 listTabs 可能读到上一任务的旧页。
       const finishCarry = beginCarry(tabMode);
-      void Promise.allSettled([
-        applySessionSwitch(taskSessionId),
-        api.browser.showTask({ sessionId: taskSessionId }).then((r) => {
-          setTabs(r.tabs);
-          const active = r.tabs.find((tab) => tab.active);
-          if (active) setModeForTab(active.id, tabMode);
-          setAddress(active?.url ?? "");
-          setCurrentUrl(active?.url ?? "");
-        }),
-      ]).finally(finishCarry);
+      const enter = async (): Promise<void> => {
+        const shown = await api.browser.showTask({ sessionId: taskSessionId });
+        if (shown.ok) {
+          const target = shown.tabs.find((tab) => tab.id === preferredTabId)
+            ?? shown.tabs.find((tab) => tab.active)
+            ?? shown.tabs[0];
+          if (target) await api.browser.selectTab({ tabId: target.id });
+        }
+        await applySessionSwitch(taskSessionId);
+      };
+      void enter().catch((err: unknown) => {
+        setNotice(`打开任务失败：${err instanceof Error ? err.message : String(err)}`);
+      }).finally(finishCarry);
     },
-    [api, applySessionSwitch, beginCarry, setModeForTab, tabMode],
+    [api, applySessionSwitch, beginCarry, tabMode],
   );
+
+  /** 任务内新建 Agent 网页：无论当前是否已在该任务，都不借用用户标签组。 */
+  const newAgentTab = useCallback((taskSessionId: string): void => {
+    if (!api) return;
+    const finishCarry = beginCarry(tabMode);
+    void api.browser.newAgentTab({ sessionId: taskSessionId })
+      .then(async (created) => {
+        if (!created.ok) {
+          setNotice(`新建 Agent 网页失败：${created.error ?? "未知错误"}`);
+          return;
+        }
+        await applySessionSwitch(taskSessionId);
+        setNotice("已在此任务新建 Agent 网页");
+      })
+      .catch((err: unknown) => setNotice(`新建 Agent 网页失败：${err instanceof Error ? err.message : String(err)}`))
+      .finally(finishCarry);
+  }, [api, applySessionSwitch, beginCarry, tabMode]);
+
+  openAgentTaskRef.current = openAgentTask;
+  newAgentTabRef.current = newAgentTab;
+
+  /** 任务内新建 Agent 工作区：新建关联着 Agent 网页的任务会话，不替换普通用户标签。 */
+  const newTaskWorkspace = useCallback((): void => {
+    if (!api) return;
+    void (async () => {
+      const created = await api.chat.newSession({
+        workspaceId: sessions.find((item) => item.id === currentSession)?.workspaceId ?? activeWorkspaceId ?? null,
+      });
+      const sessionId = created.session?.sessionId;
+      if (!sessionId) {
+        setNotice("新建任务工作区失败：未创建会话");
+        return;
+      }
+      setSessions(created.sessions);
+      setCurrentSession(created.currentId ?? sessionId);
+      const page = await api.browser.newAgentTab({ sessionId });
+      if (!page.ok) {
+        setNotice(`任务已创建，但新建 Agent 网页失败：${page.error ?? "未知错误"}`);
+        return;
+      }
+      await applySessionSwitch(sessionId);
+      setNotice("已新建 Agent 工作区");
+    })().catch((err: unknown) => setNotice(`新建任务工作区失败：${err instanceof Error ? err.message : String(err)}`));
+  }, [api, applySessionSwitch, currentSession, activeWorkspaceId, sessions]);
+  newTaskWorkspaceRef.current = newTaskWorkspace;
 
   // 首次动作结束：任务身份过户给新分支，界面跟着进入该任务的折叠工作区。
   React.useEffect(() => {
@@ -683,6 +785,8 @@ export function useSessionActions(options: UseSessionActionsOptions): SessionAct
     handleSlashCommand,
     switchSession,
     openAgentTask,
+    newAgentTab,
+    newTaskWorkspace,
     renameSession,
     forkSessionById,
     forkFrom,

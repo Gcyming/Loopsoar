@@ -12,6 +12,7 @@ import { formatContextWindow, supportsImageInput, type ModelGroup } from "./mode
 import { isFreeModel } from "loopsoar-contracts/cliEffort";
 import { BRAND } from "./theme.js";
 import type { ProviderStatus } from "./types.js";
+import MenuEmptyAction from "./MenuEmptyAction.js";
 
 export interface ProviderModelListProps {
   groups: ModelGroup[] | null;
@@ -20,9 +21,11 @@ export interface ProviderModelListProps {
   styles: Record<string, React.CSSProperties>;
   /** 搜索词：按模型 id / 供应商名过滤（146 个模型时没有搜索等于不可用）。 */
   query?: string;
+  /** 没有任何可用模型时，整块空态作为入口打开供应商设置。 */
+  onManage?: () => void;
 }
 
-export default function ProviderModelList({ groups, provider, onChooseModel, styles, query = "" }: ProviderModelListProps): React.ReactElement {
+export default function ProviderModelList({ groups, provider, onChooseModel, styles, query = "", onManage }: ProviderModelListProps): React.ReactElement {
   const tr = useT();
   if (groups === null) return <div style={styles.modelMenuItem}>{tr("composer.modelMenuLoading")}</div>;
   const q = query.trim().toLowerCase();
@@ -36,7 +39,21 @@ export default function ProviderModelList({ groups, provider, onChooseModel, sty
         }))
         .filter((group) => group.models.length > 0)
     : groups;
-  if (shown.length === 0) return <div style={styles.modelMenuItem}>{tr("composer.modelMenuEmpty")}</div>;
+  if (shown.length === 0) {
+    if (q) return <div style={{ ...styles.modelMenuItem, opacity: 0.6, cursor: "default" }}>{tr("composer.modelMenuNoMatch")}</div>;
+    if (!onManage) return <div style={styles.modelMenuItem}>{tr("composer.modelMenuEmpty")}</div>;
+    return (
+      <div style={{ padding: "2px 0" }}>
+        <MenuEmptyAction
+          title={tr("composer.modelMenuEmptyTitle")}
+          description={tr("composer.modelMenuEmpty")}
+          actionLabel={tr("composer.modelMenuEmptyAction")}
+          onAction={onManage}
+          testId="model-menu-empty-action"
+        />
+      </div>
+    );
+  }
   return (
     <>
       {shown.map((group) => (

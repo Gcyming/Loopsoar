@@ -9,7 +9,12 @@ import path from "node:path";
 import { ToolRegistry } from "../../packages/core/src/tools/registry.ts";
 import { registerTerminalTools } from "../../packages/shell/src/main/terminalTools.ts";
 import { resolveLshRuntime } from "../../packages/shell/src/main/terminalProfiles.ts";
-import { shutdownPersistentShells } from "../../packages/shell/src/main/lsh/persistentBash.ts";
+import {
+  persistentLiveShellCount,
+  persistentShellCount,
+  runPersistentBash,
+  shutdownPersistentShells,
+} from "../../packages/shell/src/main/lsh/persistentBash.ts";
 
 function makeTool(cwd: string) {
   const registry = new ToolRegistry();
@@ -118,4 +123,31 @@ describe.skipIf(!bash)("lsh 常驻 bash", () => {
     shutdownPersistentShells();
     try { fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 }); } catch { /* Windows 句柄释放 */ }
   }, 20000);
+
+  it("并发建池不会淘汰已有排队任务的 shell，完成后回收到容量上限", async () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "loopsoar-persist-"));
+    const tasks: Promise<{ ok: boolean; content: string }>[] = [];
+    for (let s = 0; s < 8; s++) {
+      for (let i = 1; i <= 4; i++) {
+        tasks.push(runPersistentBash({
+          sessionId: `pool-${s}`,
+          root: cwd,
+          cwd,
+          explicitCwd: false,
+          command: `n=\${n:-0}; n=$((n+1)); printf 's${s}:%s' "$n"`,
+          timeoutMs: 15_000,
+        }));
+      }
+    }
+    const results = await Promise.all(tasks);
+    for (let i = 0; i < results.length; i++) {
+      expect(results[i]!.ok, results[i]!.content).toBe(true);
+      expect(results[i]!.content).toContain(`s${Math.floor(i / 4)}:${(i % 4) + 1}`);
+    }
+    expect(persistentShellCount()).toBeLessThanOrEqual(4);
+    shutdownPersistentShells();
+    expect(persistentShellCount()).toBe(0);
+    expect(persistentLiveShellCount()).toBe(0);
+    try { fs.rmSync(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } catch { /* Windows 句柄释放 */ }
+  }, 30000);
 });

@@ -13,6 +13,8 @@
  *   node lshBoot.js -c "<command>"  一次性执行（Agent 的 terminal_run 用）
  */
 import readline from "node:readline";
+import { LshSyntaxError } from "./lexer.js";
+import { parseScript } from "./parse.js";
 import { LshSession } from "./session.js";
 
 function baseEnv(): Record<string, string> {
@@ -55,18 +57,35 @@ async function main(): Promise<void> {
 
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity, terminal: false });
   let queue: Promise<void> = Promise.resolve();
+  let pending = "";
+
+  const complete = (source: string): boolean => {
+    try {
+      parseScript(source);
+      return true;
+    } catch (error) {
+      return !(error instanceof LshSyntaxError && error.incomplete);
+    }
+  };
 
   rl.on("line", (line) => {
     // Ctrl+C 以 \x03 字节到达（不是 SIGINT）：中止当前命令，不结束会话
     if (line.includes("\x03")) {
+      pending = "";
       session.interrupt();
       write("^C\n");
       if (!session.busy) write(session.prompt());
       return;
     }
+    pending += line + "\n";
+    if (!complete(pending)) {
+      write("> ");
+      return;
+    }
     // 必须把这一行**捕获进闭包**：管道输入会在同一个 tick 里连发多行，
     // 用外部变量存「当前行」会让前一行的执行读到后一行的内容（实测 pwd 被 exit 覆盖）。
-    const current = line;
+    const current = pending;
+    pending = "";
     queue = queue.then(async () => {
       const result = await session.run(current);
       if (!result.streamed) write(result.out);
@@ -79,6 +98,13 @@ async function main(): Promise<void> {
   });
 
   rl.on("close", () => {
+    if (pending) {
+      const current = pending;
+      pending = "";
+      queue = queue.then(async () => {
+        await session.run(current);
+      });
+    }
     void queue.then(() => process.exit(session.lastCode));
   });
 }

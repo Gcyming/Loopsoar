@@ -14,7 +14,7 @@
  * 纯展示组件（Markdown/打开链接由 props 注入），不做 IPC。
  */
 import * as React from "react";
-import { BRAND } from "./theme.js";
+import { BRAND, MOTION } from "./theme.js";
 import { Icon } from "./Icon.js";
 import StreamFadeText from "./StreamFade.js";
 import DiffBlock from "./DiffBlock.js";
@@ -67,7 +67,7 @@ function Chevron({ open, size = 11 }: { open: boolean; size?: number }): React.R
         fontSize: size,
         lineHeight: 1,
         transform: open ? "rotate(90deg)" : "rotate(0deg)",
-        transition: "transform 140ms ease",
+        transition: `transform 140ms ${MOTION.ease}`,
       }}
     >
       ›

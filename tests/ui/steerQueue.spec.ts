@@ -2,6 +2,8 @@
  * 待发指令队列纯函数单测（slime instructionQueue 的 Loopsoar 精简移植）。
  * 覆盖：入队上限/空文本、状态流转、撤销移除、自动续发优先级、回执折入。
  */
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   PENDING_STEER_MAX,
@@ -76,5 +78,31 @@ describe("待发指令队列", () => {
     const result = mergeDelivered(list, []);
     expect(result.next).toBe(list);
     expect(result.deliveredTexts).toEqual([]);
+  });
+});
+
+describe("会话级异步动作路由守卫", () => {
+  const root = path.resolve(__dirname, "../..");
+  const actions = fs.readFileSync(path.join(root, "packages/ui/src/useChatActions.ts"), "utf8");
+
+  it("收尾自动续发显式绑定原会话，缓冲期内切会话也不会发错", () => {
+    expect(actions).toContain("sendText(next.text, sessionId)");
+    expect(actions).not.toContain("sendText(next.text);");
+  });
+
+  it("后台会话的乐观发送只在它仍是当前会话时切换全局 busy/notice", () => {
+    const start = actions.indexOf("const sendText = useCallback");
+    const end = actions.indexOf("/** 首次发送", start);
+    const body = actions.slice(start, end);
+    expect(body).toContain("if (sid === sessionIdRef.current) {\n        setBusy(true);\n        setNotice(\"\");\n      }");
+  });
+
+  it("重新生成先等待 rollback 成功，再显式向原会话发送，不再用固定 80ms 抢跑", () => {
+    const start = actions.indexOf("const regenerate = useCallback");
+    const end = actions.indexOf("const stop = useCallback", start);
+    const body = actions.slice(start, end);
+    expect(body).toContain("api.chat\n        .rollback({ keepCount, sessionId: sid })");
+    expect(body).toContain("sendText(text, sid)");
+    expect(body).not.toContain("window.setTimeout(() => sendText(text), 80)");
   });
 });

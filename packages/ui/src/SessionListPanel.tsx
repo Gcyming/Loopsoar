@@ -10,7 +10,6 @@
  *   · 底部「新建会话」。纯展示；全部动作由 App 注入。
  */
 import * as React from "react";
-import { createPortal } from "react-dom";
 import { BRAND } from "./theme.js";
 import { Icon } from "./Icon.js";
 import { useT } from "./i18n.js";
@@ -18,6 +17,13 @@ import type { SessionMeta, WorkspaceRecord } from "./types.js";
 import { sessionMatchScore } from "./sessionSearch.js";
 import { RUN_PHASE_LABEL, type SessionRunMap } from "./sessionRunState.js";
 import HoverMarquee from "./HoverMarquee.js";
+import AttachedMenu from "./AttachedMenu.js";
+import type { PopoverPlacement } from "./popoverPosition.js";
+import {
+  attachedTriggerCornerClasses,
+  sameAttachedGeometry,
+  type AttachedGeometry,
+} from "./attachedGeometry.js";
 
 export interface SessionListPanelProps {
   sessions: SessionMeta[];
@@ -86,9 +92,7 @@ function writePinned(ids: string[]): void {
   }
 }
 
-type RowMenu =
-  | { kind: "workspace"; id: string; left: number; top: number }
-  | { kind: "session"; id: string; left: number; top: number };
+type RowMenu = { kind: "workspace" | "session"; id: string };
 
 export default function SessionListPanel({
   sessions,
@@ -113,6 +117,8 @@ export default function SessionListPanel({
   const [collapsed, setCollapsed] = React.useState<Set<string>>(new Set());
   const [pinned, setPinned] = React.useState<string[]>(readPinned);
   const [menu, setMenu] = React.useState<RowMenu | null>(null);
+  const [menuGeometry, setMenuGeometry] = React.useState<AttachedGeometry | null>(null);
+  const menuAnchorRef = React.useRef<HTMLElement | null>(null);
   const [renaming, setRenaming] = React.useState<{ id: string; value: string } | null>(null);
   const [renamingSession, setRenamingSession] = React.useState<{ id: string; value: string } | null>(null);
 
@@ -148,15 +154,23 @@ export default function SessionListPanel({
 
   const openMenu = (event: React.MouseEvent<HTMLButtonElement>, kind: "workspace" | "session", id: string): void => {
     event.stopPropagation();
-    const rect = event.currentTarget.getBoundingClientRect();
-    const width = kind === "workspace" ? 180 : 190;
-    setMenu({
-      kind,
-      id,
-      left: Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)),
-      top: Math.min(rect.bottom + 4, window.innerHeight - 200),
-    });
+    menuAnchorRef.current = event.currentTarget;
+    setMenuGeometry(null);
+    setMenu({ kind, id });
   };
+  const onMenuPlacementChange = React.useCallback((_placement: PopoverPlacement, geometry?: AttachedGeometry): void => {
+    const next = geometry ?? null;
+    setMenuGeometry((previous) => (sameAttachedGeometry(previous, next) ? previous : next));
+  }, []);
+  const menuTriggerClass = (active: boolean): string =>
+    [
+      "icon-btn connected-model-trigger",
+      active ? "is-open" : "",
+      active && menuGeometry ? `is-${menuGeometry.placement.startsWith("top") ? "above" : "below"}` : "",
+      active ? attachedTriggerCornerClasses(menuGeometry) : "",
+    ].filter(Boolean).join(" ");
+  const menuTriggerStyle = (active: boolean): React.CSSProperties =>
+    active ? { ...styles.rowActionBtn, ...styles.menuTriggerOpen } : styles.rowActionBtn;
 
   const search = query.trim();
   const ranked = React.useMemo(() => {
@@ -220,6 +234,7 @@ export default function SessionListPanel({
   const sessionRow = (session: SessionMeta): React.ReactElement => {
     const isPinned = pinned.includes(session.id);
     const isActive = session.id === currentSession;
+    const isMenuOpen = menu?.kind === "session" && menu.id === session.id;
     return (
       <div key={session.id} style={{ ...styles.row, ...(isActive ? styles.rowActive : {}) }} className="session-item-row" role="treeitem" aria-selected={isActive} data-testid="session-item-row">
         <button
@@ -275,10 +290,19 @@ export default function SessionListPanel({
             <HoverMarquee text={session.title} style={styles.itemTitle} triggerSelector=".session-item-row" title={session.title} />
           )}
         </button>
-        <span className="session-item-time" style={styles.itemTime}>{formatTime(session.updatedAt)}</span>
-        <span className="session-row-actions" style={styles.rowActions}>
-          <button type="button" className="icon-btn" style={styles.rowActionBtn} title={tr("chat.sessionMenu")} onClick={(event) => openMenu(event, "session", session.id)}
-            data-testid="session-more">
+        <span className="session-item-time" style={{ ...styles.itemTime, ...(isMenuOpen ? styles.coveredWhileMenuOpen : null) }}>{formatTime(session.updatedAt)}</span>
+        <span className="session-row-actions" style={{ ...styles.rowActions, ...(isMenuOpen ? styles.rowActionsOpen : null) }}>
+          <button
+            type="button"
+            className={menuTriggerClass(isMenuOpen)}
+            style={menuTriggerStyle(isMenuOpen)}
+            title={tr("chat.sessionMenu")}
+            onClick={(event) => openMenu(event, "session", session.id)}
+            data-testid="session-more"
+            data-popover-trigger
+            aria-haspopup="menu"
+            aria-expanded={isMenuOpen}
+          >
             <Icon name="more" size={13} />
           </button>
           <button
@@ -357,6 +381,7 @@ export default function SessionListPanel({
             const open = !collapsed.has(group.id);
             const canManage = group.id !== "__none";
             const isRenaming = renaming?.id === group.id;
+            const isMenuOpen = menu?.kind === "workspace" && menu.id === group.id;
             return (
               <div key={group.id} style={styles.group} role="group">
                 <div style={styles.groupRow} className="session-workspace-row" data-testid="session-workspace-row">
@@ -391,17 +416,20 @@ export default function SessionListPanel({
                       <HoverMarquee text={group.name} style={styles.groupName} triggerSelector=".session-workspace-row" title={group.name} />
                     )}
                   </button>
-                  <span className="session-group-count" style={styles.groupCount}>{group.sessions.length}</span>
-                  <span className="session-row-actions" style={styles.rowActions}>
+                  <span className="session-group-count" style={{ ...styles.groupCount, ...(isMenuOpen ? styles.coveredWhileMenuOpen : null) }}>{group.sessions.length}</span>
+                  <span className="session-row-actions" style={{ ...styles.rowActions, ...(isMenuOpen ? styles.rowActionsOpen : null) }}>
                     {canManage ? (
                       <>
                         <button
                           type="button"
-                          className="icon-btn"
-                          style={styles.rowActionBtn}
+                          className={menuTriggerClass(isMenuOpen)}
+                          style={menuTriggerStyle(isMenuOpen)}
                           title={tr("chat.workspaceMenu")}
                           onClick={(event) => openMenu(event, "workspace", group.id)}
                           data-testid="workspace-more"
+                          data-popover-trigger
+                          aria-haspopup="menu"
+                          aria-expanded={isMenuOpen}
                         >
                           <Icon name="more" size={13} />
                         </button>
@@ -436,14 +464,16 @@ export default function SessionListPanel({
         {tr("chat.newSession")}
       </button>
 
-      {menu && typeof document !== "undefined"
-        ? createPortal(
-            <div
-              data-popover
-              role="menu"
-              style={{ ...styles.menu, left: menu.left, top: menu.top }}
-              onMouseDown={(event) => event.stopPropagation()}
-            >
+      {menu ? (
+        <AttachedMenu
+          anchorRef={menuAnchorRef}
+          open
+          onClose={() => setMenu(null)}
+          onPlacementChange={onMenuPlacementChange}
+          minWidth={menu.kind === "workspace" ? 180 : 190}
+          testId="session-row-menu"
+          className="session-row-menu"
+        >
               {menu.kind === "workspace" ? (
                 <>
                   <button
@@ -558,10 +588,8 @@ export default function SessionListPanel({
                   </button>
                 </>
               )}
-            </div>,
-            document.body,
-          )
-        : null}
+        </AttachedMenu>
+      ) : null}
     </div>
   );
 }
@@ -664,19 +692,13 @@ const styles: Record<string, React.CSSProperties> = {
     cursor: "pointer",
     flexShrink: 0,
   },
-  menu: {
-    position: "fixed",
-    zIndex: 1100,
-    width: 190,
-    display: "flex",
-    flexDirection: "column",
-    gap: 2,
-    padding: 6,
-    borderRadius: 12,
-    border: `1px solid ${BRAND.borderStrong}`,
-    background: BRAND.inkRaised,
-    boxShadow: "0 16px 40px rgba(0,0,0,0.45)",
-    animation: "fadeUp 120ms ease both",
+  rowActionsOpen: { opacity: 1, pointerEvents: "auto" },
+  coveredWhileMenuOpen: { opacity: 0 },
+  menuTriggerOpen: {
+    boxSizing: "border-box",
+    border: "1px solid var(--ls-border-strong, #333842)",
+    background: "var(--ls-surface, #101318)",
+    color: "var(--ls-accent-hover, #e59a5b)",
   },
   menuItem: {
     display: "flex",

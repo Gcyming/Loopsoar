@@ -8,6 +8,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { LoopsoarAPI, Preferences, SidebarModeAction } from "./types.js";
 import { getLanguage, t } from "./i18n.js";
+import { cubicBezier, WINDOW_FLOAT_EASE } from "./motion.js";
 
 export interface AgentWindowRect {
   x: number;
@@ -175,7 +176,8 @@ export function useAgentWindowLayout(options: AgentWindowLayoutOptions): AgentWi
     node.style.transition = "none";
     const step = (): void => {
       const u = Math.min(1, (performance.now() - started) / duration);
-      const width = fromW + (toW - fromW) * u;
+      const eased = cubicBezier(WINDOW_FLOAT_EASE, u);
+      const width = fromW + (toW - fromW) * eased;
       const raw = Math.max(0, Math.min(1, (width - lo) / band));
       const opacity = raw * raw * (3 - 2 * raw);
       node.style.opacity = String(opacity);

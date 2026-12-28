@@ -1,13 +1,20 @@
 /** Vibecoding 控制条：模型、推理等级、build/plan、工作区与附件。 */
 import * as React from "react";
-import { createPortal } from "react-dom";
+import AttachedMenu from "./AttachedMenu.js";
+import { ConnectedSelect } from "./ConnectedSelect.js";
+import {
+  StableWidthLabel,
+  CHIP_LABEL_MAX_WIDTH,
+  WORKSPACE_LABEL_MAX_WIDTH,
+} from "./StableWidthLabel.js";
+import { useAttachedTrigger } from "./attachedMenuHook.js";
 import { Icon } from "./Icon.js";
 import { useT } from "./i18n.js";
-import { usePopover } from "./popover.js";
 import { styles } from "./startPageStyles.js";
-import type { ModelGroup } from "./modelGroups.js";
+import { shortModelName, type ModelGroup } from "./modelGroups.js";
 import type { AgentSummary, CliModelOption, LoopsoarAPI, WorkspaceRecord } from "./types.js";
 import CliModelList from "./CliModelList.js";
+import MenuEmptyAction from "./MenuEmptyAction.js";
 import { useLoopsoarApi } from "./useLoopsoarApi.js";
 import { applyPermissionMode, PERMISSION_MODE_META } from "loopsoar-contracts/schemas";
 import type { PermissionsState } from "./types.js";
@@ -23,6 +30,7 @@ function VibeModelChip({
   onChooseModel,
   onChooseAgent,
   onChooseAgentModel,
+  onOpenSettings,
   compact,
 }: {
   modelLabel: string;
@@ -32,6 +40,7 @@ function VibeModelChip({
   onChooseAgent?: (agentId: string) => void;
   /** 外部 CLI 下选它自己的模型（与输入区同一条通道）。 */
   onChooseAgentModel?: (agentId: string, modelId: string) => void;
+  onOpenSettings?: (section?: string) => void;
   compact?: boolean;
 }): React.JSX.Element {
   const tr = useT();
@@ -63,30 +72,15 @@ function VibeModelChip({
     };
   }, [api, activeAgent?.cliKind, activeAgent?.cliBin]);
   const [open, setOpen] = React.useState(false);
-  /** 胶囊在视口里的位置：菜单用 fixed + portal 挂到 body，彻底脱离页面内的层叠上下文。 */
-  const [anchor, setAnchor] = React.useState<{ left: number; bottom: number } | null>(null);
-  const chipRef = React.useRef<HTMLButtonElement | null>(null);
-  usePopover("vibe-model-chip", open, setOpen);
-
-  const toggleMenu = (): void => {
-    if (open) {
-      setOpen(false);
-      return;
-    }
-    const rect = chipRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const width = 320;
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
-    setAnchor({ left, bottom: window.innerHeight - rect.top + 8 });
-    setOpen(true);
-  };
+  const trigger = useAttachedTrigger("vibe-model-chip", open, setOpen);
   return (
     <span style={styles.modelChipWrap}>
       <button
-        ref={chipRef}
+        ref={trigger.triggerRef}
         type="button"
+        className={trigger.triggerClass}
         style={{ ...styles.controlChip, ...(compact ? styles.controlChipCompact : null) }}
-        onClick={toggleMenu}
+        onClick={() => setOpen(!open)}
         aria-haspopup="menu"
         aria-expanded={open}
         title={tr("browser.ntp.modelChipTitle", { model: modelLabel })}
@@ -94,17 +88,21 @@ function VibeModelChip({
         data-popover-trigger
       >
         <Icon name="bolt" size={11} style={styles.modelChipIcon} />
-        <span style={styles.controlChipText}>{modelLabel}</span>
+        <StableWidthLabel
+          current={modelLabel}
+          maxWidth={CHIP_LABEL_MAX_WIDTH}
+          triggerSelector='[data-testid="vibe-model-chip"]'
+          style={styles.controlChipText}
+        />
       </button>
-      {open && anchor && typeof document !== "undefined"
-        ? createPortal(
-        <div
-          // 高度上限与独立滚动：与输入区菜单一致（菜单过高会让点击位置与视觉位置错位）。
-          style={{ ...styles.modelMenu, position: "fixed", left: anchor.left, bottom: anchor.bottom, zIndex: 1000, maxHeight: "min(48vh, 380px)", overflowY: "auto", overscrollBehavior: "contain" }}
-          data-popover
-          data-vibe-model-menu
-          role="menu"
-        >
+      <AttachedMenu
+        anchorRef={trigger.triggerRef}
+        open={open}
+        onClose={() => setOpen(false)}
+        onPlacementChange={trigger.onPlacementChange}
+        minWidth={240}
+        panelData={{ "data-vibe-model-menu": "true" }}
+      >
           {/* 智能体目录（含外部 CLI）：与输入区菜单同形 —— 先选谁执行，再选它自己的模型。 */}
           {agents.length > 0 && onChooseAgent ? (
             <div style={styles.modelGroup}>
@@ -152,7 +150,16 @@ function VibeModelChip({
           ) : modelGroups === null ? (
             <div style={styles.modelMenuNote}>{tr("browser.ntp.modelLoading")}</div>
           ) : modelGroups.length === 0 ? (
-            <div style={styles.modelMenuNote}>{tr("browser.ntp.modelEmpty")}</div>
+            <MenuEmptyAction
+              title={tr("browser.ntp.modelEmptyTitle")}
+              description={tr("browser.ntp.modelEmpty")}
+              actionLabel={tr("browser.ntp.modelEmptyAction")}
+              onAction={() => {
+                setOpen(false);
+                onOpenSettings?.("providers");
+              }}
+              testId="vibe-model-empty-action"
+            />
           ) : (
             modelGroups.map((group) => (
               <div key={group.providerId} style={styles.modelGroup}>
@@ -178,10 +185,7 @@ function VibeModelChip({
               </div>
             ))
           )}
-        </div>,
-        document.body,
-      )
-        : null}
+      </AttachedMenu>
     </span>
   );
 }
@@ -201,6 +205,9 @@ export interface VibeControlsProps {
   reasoningEffort: string;
   onReasoningEffortChange: (value: string) => void;
   effortLabel: (value: string) => string;
+  effortStatus?: "loading" | "ready" | "unsupported" | "error";
+  effortError?: string;
+  retryEffort?: () => void;
   chatBuildMode: "build" | "plan";
   onToggleBuildMode: () => void;
   workspaces: WorkspaceRecord[];
@@ -222,75 +229,12 @@ export interface VibeControlsProps {
   compact?: boolean;
 }
 
-interface MenuAnchor {
-  left: number;
-  /** 向上展开：距视口底部的距离（菜单贴住触发器上方）。 */
-  bottom?: number;
-  /** 向下展开：菜单顶部位置（贴住触发器下方）。 */
-  top?: number;
-}
-
-/** 浮层菜单锚点：固定在触发器上方、夹在视口内（与模型菜单同款，避免被页内层叠上下文影响）。 */
-function useFloatingMenu(width: number, direction: "up" | "down" = "up"): {
-  triggerRef: React.RefObject<HTMLButtonElement | null>;
-  anchor: MenuAnchor | null;
-  open: boolean;
-  toggle: () => void;
-  close: () => void;
-} {
-  const triggerRef = React.useRef<HTMLButtonElement | null>(null);
-  const [anchor, setAnchor] = React.useState<MenuAnchor | null>(null);
-  const [open, setOpen] = React.useState(false);
-  const close = (): void => {
-    setOpen(false);
-    setAnchor(null);
-  };
-  const toggle = (): void => {
-    if (open) {
-      close();
-      return;
-    }
-    const rect = triggerRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
-    setAnchor(
-      direction === "down"
-        ? { left, top: rect.bottom + 8 }
-        : { left, bottom: window.innerHeight - rect.top + 8 },
-    );
-    setOpen(true);
-  };
-  return { triggerRef, anchor, open, toggle, close };
-}
-
-function FloatingMenu({
-  anchor,
-  width,
-  children,
-}: {
-  anchor: MenuAnchor | null;
-  width: number;
-  children: React.ReactNode;
-}): React.ReactElement | null {
-  if (!anchor || typeof document === "undefined") return null;
-  const downStyle =
-    anchor.top !== undefined
-      ? { top: anchor.top, maxHeight: Math.max(120, window.innerHeight - anchor.top - 12), overflowY: "auto" as const }
-      : { bottom: anchor.bottom };
-  return createPortal(
-    <div data-popover role="menu" style={{ ...styles.floatingMenu, left: anchor.left, ...downStyle, width }}>
-      {children}
-    </div>,
-    document.body,
-  );
-}
-
 export function VibeControls(props: VibeControlsProps): React.JSX.Element {
   return (
     <span style={styles.controls} data-testid="vibe-controls">
       <PlusControl {...props} />
-      <VibeModelChip modelLabel={props.modelLabel} modelGroups={props.modelGroups} agents={props.agents} onChooseAgent={props.onChooseAgent} onChooseAgentModel={props.onChooseAgentModel} onChooseModel={props.onChooseModel} compact={props.compact} />
-      {props.effortOptions.length > 0 ? <EffortControl {...props} /> : null}
+      <VibeModelChip modelLabel={props.modelLabel} modelGroups={props.modelGroups} agents={props.agents} onChooseAgent={props.onChooseAgent} onChooseAgentModel={props.onChooseAgentModel} onChooseModel={props.onChooseModel} onOpenSettings={props.onOpenSettings} compact={props.compact} />
+      {props.effortStatus === "loading" || props.effortStatus === "error" || props.effortOptions.length > 0 ? <EffortControl {...props} /> : null}
       <ModeControl chatBuildMode={props.chatBuildMode} onToggleBuildMode={props.onToggleBuildMode} compact={props.compact} />
       {props.permSummary && props.onPermissionChange && props.permissionLabel ? (
         <VibePermissionChip
@@ -324,28 +268,38 @@ function VibePermissionChip({
   compact?: boolean;
 }): React.JSX.Element {
   const tr = useT();
-  const menu = useFloatingMenu(280, "up");
-  usePopover("vibe-permission-chip", menu.open, (next) => {
-    if (!next) menu.close();
-  });
+  const [open, setOpen] = React.useState(false);
+  const trigger = useAttachedTrigger("vibe-permission-chip", open, setOpen);
   return (
     <span style={styles.modelChipWrap}>
       <button
-        ref={menu.triggerRef}
+        ref={trigger.triggerRef}
         type="button"
+        className={trigger.triggerClass}
         style={{ ...styles.controlChip, ...(compact ? styles.controlChipCompact : null) }}
         title={tr("composer.permChipTitle")}
         aria-label={tr("composer.permChipTitle")}
         aria-haspopup="menu"
-        aria-expanded={menu.open}
+        aria-expanded={open}
         data-testid="vibe-permission-chip"
         data-popover-trigger
-        onClick={menu.toggle}
+        onClick={() => setOpen(!open)}
       >
         <Icon name="check" size={11} style={styles.modelChipIcon} />
-        <span style={styles.controlChipText}>{permissionLabel(permSummary)}</span>
+        <StableWidthLabel
+          current={permissionLabel(permSummary)}
+          maxWidth={CHIP_LABEL_MAX_WIDTH}
+          triggerSelector='[data-testid="vibe-permission-chip"]'
+          style={styles.controlChipText}
+        />
       </button>
-      <FloatingMenu anchor={menu.anchor} width={280}>
+      <AttachedMenu
+        anchorRef={trigger.triggerRef}
+        open={open}
+        onClose={() => setOpen(false)}
+        onPlacementChange={trigger.onPlacementChange}
+        minWidth={260}
+      >
         <div style={styles.modelGroupHead}>{tr("composer.permMenuTitle")}</div>
         {PERMISSION_MODE_META.map((item) => {
           const active = permSummary.permissions.mode === item.mode;
@@ -363,7 +317,7 @@ function VibePermissionChip({
                   ...permSummary,
                   permissions: applyPermissionMode(permSummary.permissions, item.mode),
                 });
-                menu.close();
+                setOpen(false);
               }}
             >
               <span style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -383,14 +337,14 @@ function VibePermissionChip({
             className="model-item"
             style={styles.modelItem}
             onClick={() => {
-              menu.close();
+              setOpen(false);
               onOpenSettings("permissions");
             }}
           >
             {tr("composer.permOpenFull")}
           </button>
         ) : null}
-      </FloatingMenu>
+      </AttachedMenu>
     </span>
   );
 }
@@ -429,31 +383,45 @@ export function VibeWorkspacePicker({
   onOpenWorkspacePanel,
 }: Pick<VibeControlsProps, "workspaces" | "activeWorkspaceId" | "onSelectWorkspace" | "onAddWorkspace" | "onOpenWorkspacePanel">): React.JSX.Element {
   const tr = useT();
-  const menu = useFloatingMenu(240, "down");
-  usePopover("vibe-workspace-picker", menu.open, (next) => {
-    if (!next) menu.close();
-  });
+  const [open, setOpen] = React.useState(false);
+  const trigger = useAttachedTrigger("vibe-workspace-picker", open, setOpen);
   const active = workspaces.find((item) => item.id === activeWorkspaceId) ?? null;
   return (
     <span style={styles.menuWrap}>
       <button
-        ref={menu.triggerRef}
+        ref={trigger.triggerRef}
         type="button"
+        className={trigger.triggerClass}
         style={styles.workspacePickChip}
         data-popover-trigger
         title={active ? tr("browser.vibe.workspaceCurrent", { name: active.name }) : tr("browser.vibe.workspaceChoose")}
         aria-label={tr("browser.vibe.workspaceChoose")}
         aria-haspopup="menu"
-        aria-expanded={menu.open}
-        onClick={menu.toggle}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
         data-testid="vibe-workspace-picker"
       >
         <Icon name="folder" size={11} style={{ marginRight: 4 }} />
-        <span style={styles.workspacePickText}>{active ? active.name : tr("browser.vibe.workspaceChoose")}</span>
+        {(() => {
+          const current = active ? active.name : tr("browser.vibe.workspaceChoose");
+          return (
+            <StableWidthLabel
+              current={current}
+              maxWidth={WORKSPACE_LABEL_MAX_WIDTH}
+              triggerSelector='[data-testid="vibe-workspace-picker"]'
+              style={styles.workspacePickText}
+            />
+          );
+        })()}
         <Icon name="chevron-down" size={10} style={{ marginLeft: 3, opacity: 0.65 }} />
       </button>
-      {menu.open ? (
-        <FloatingMenu anchor={menu.anchor} width={240}>
+      <AttachedMenu
+        anchorRef={trigger.triggerRef}
+        open={open}
+        onClose={() => setOpen(false)}
+        onPlacementChange={trigger.onPlacementChange}
+        minWidth={220}
+      >
           <div style={styles.menuTitle}>{tr("browser.vibe.workspaceMenuTitle")}</div>
           {workspaces.map((workspace) => (
             <button
@@ -463,7 +431,7 @@ export function VibeWorkspacePicker({
               title={workspace.root}
               onClick={() => {
                 onSelectWorkspace(workspace.id);
-                menu.close();
+                setOpen(false);
               }}
             >
               <Icon name={workspace.id === activeWorkspaceId ? "check" : "folder"} size={12} style={styles.menuItemIcon} />
@@ -475,7 +443,7 @@ export function VibeWorkspacePicker({
             type="button"
             style={styles.menuItem}
             onClick={() => {
-              menu.close();
+              setOpen(false);
               onAddWorkspace();
             }}
             data-testid="vibe-workspace-picker-add"
@@ -487,7 +455,7 @@ export function VibeWorkspacePicker({
             type="button"
             style={styles.menuItem}
             onClick={() => {
-              menu.close();
+              setOpen(false);
               onOpenWorkspacePanel?.();
             }}
             data-testid="vibe-workspace-picker-more"
@@ -495,8 +463,7 @@ export function VibeWorkspacePicker({
             <Icon name="more" size={12} style={styles.menuItemIcon} />
             <span style={styles.menuItemText}>{tr("browser.vibe.workspaceMore")}</span>
           </button>
-        </FloatingMenu>
-      ) : null}
+      </AttachedMenu>
     </span>
   );
 }
@@ -513,28 +480,31 @@ function PlusControl({
   onAttach,
 }: VibeControlsProps): React.JSX.Element {
   const tr = useT();
-  const menu = useFloatingMenu(240);
-  usePopover("vibe-workspace-menu", menu.open, (next) => {
-    if (!next) menu.close();
-  });
+  const [open, setOpen] = React.useState(false);
+  const trigger = useAttachedTrigger("vibe-workspace-menu", open, setOpen);
   const active = workspaces.find((item) => item.id === activeWorkspaceId) ?? null;
   return (
     <span style={styles.menuWrap}>
       <button
-        ref={menu.triggerRef}
+        ref={trigger.triggerRef}
         type="button"
-        className="composer-plus vibe-plus"
+        className={`composer-plus vibe-plus ${trigger.triggerClass}`}
         style={styles.vibePlusBtn}
         data-popover-trigger
         title={active ? tr("browser.vibe.workspaceCurrent", { name: active.name }) : tr("browser.vibe.workspaceChoose")}
         aria-label={tr("browser.vibe.workspaceChoose")}
-        onClick={menu.toggle}
+        onClick={() => setOpen(!open)}
         data-testid="vibe-plus"
       >
         <Icon name="plus" size={14} />
       </button>
-      {menu.open ? (
-        <FloatingMenu anchor={menu.anchor} width={240}>
+      <AttachedMenu
+        anchorRef={trigger.triggerRef}
+        open={open}
+        onClose={() => setOpen(false)}
+        onPlacementChange={trigger.onPlacementChange}
+        minWidth={220}
+      >
           <div style={styles.menuTitle}>{tr("browser.vibe.workspaceMenuTitle")}</div>
           {workspaces.length === 0 ? <div style={styles.menuEmpty}>{tr("browser.vibe.workspaceEmpty")}</div> : null}
           {workspaces.map((workspace) => (
@@ -545,7 +515,7 @@ function PlusControl({
               title={workspace.root}
               onClick={() => {
                 onSelectWorkspace(workspace.id);
-                menu.close();
+                setOpen(false);
               }}
             >
               <Icon name={workspace.id === activeWorkspaceId ? "check" : "folder"} size={12} style={styles.menuItemIcon} />
@@ -556,7 +526,7 @@ function PlusControl({
             type="button"
             style={styles.menuItem}
             onClick={() => {
-              menu.close();
+              setOpen(false);
               onAddWorkspace();
             }}
             data-testid="vibe-workspace-add"
@@ -570,7 +540,7 @@ function PlusControl({
             type="button"
             style={styles.menuItem}
             onClick={() => {
-              menu.close();
+              setOpen(false);
               onAttach();
             }}
             data-testid="vibe-attach"
@@ -578,8 +548,7 @@ function PlusControl({
             <Icon name="paperclip" size={12} style={styles.menuItemIcon} />
             <span style={styles.menuItemText}>{tr("composer.attachLabel")}</span>
           </button>
-        </FloatingMenu>
-      ) : null}
+      </AttachedMenu>
     </span>
   );
 }
@@ -588,58 +557,52 @@ function EffortControl({
   reasoningEffort,
   onReasoningEffortChange,
   effortLabel,
+  effortStatus = "ready",
+  effortError = "",
+  retryEffort,
   compact,
 }: VibeControlsProps): React.JSX.Element {
   const tr = useT();
-  const menu = useFloatingMenu(180);
-  usePopover("vibe-effort-menu", menu.open, (next) => {
-    if (!next) menu.close();
-  });
-  return (
-    <span style={styles.menuWrap}>
+  const chipStyle = { ...styles.controlChip, ...(compact ? styles.controlChipCompact : null), width: "auto", minWidth: 0 };
+  if (effortStatus === "loading") {
+    return (
+      <span role="status" aria-label={tr("composer.effortLoading")} title={tr("composer.effortLoading")} style={{ ...chipStyle, opacity: 0.68 }} data-testid="vibe-effort-loading">
+        <Icon name="bolt" size={11} />
+        <span style={{ whiteSpace: "nowrap" }}>{tr("composer.effortLoading")}</span>
+      </span>
+    );
+  }
+  if (effortStatus === "error") {
+    const reason = effortError || tr("composer.effortNoDetail");
+    return (
       <button
-        ref={menu.triggerRef}
         type="button"
-        style={{ ...styles.controlChip, ...(compact ? styles.controlChipCompact : null) }}
-        data-popover-trigger
-        title={tr("browser.vibe.effortTitle")}
-        onClick={menu.toggle}
-        data-testid="vibe-effort-chip"
+        className="vibe-select-trigger"
+        style={chipStyle}
+        title={tr("composer.effortUnavailable", { reason })}
+        aria-label={tr("composer.effortUnavailable", { reason })}
+        disabled={!retryEffort}
+        onClick={retryEffort}
+        data-testid="vibe-effort-retry"
       >
         <Icon name="bolt" size={11} />
-        <span style={styles.controlChipText}>{effortLabel(reasoningEffort)}</span>
+        <span style={{ whiteSpace: "nowrap" }}>{tr("composer.effortRetry")}</span>
       </button>
-      {menu.open ? (
-        <FloatingMenu anchor={menu.anchor} width={180}>
-          <div style={styles.menuTitle}>{tr("browser.vibe.effortMenuTitle")}</div>
-          <button
-            type="button"
-            style={styles.menuItem}
-            onClick={() => {
-              onReasoningEffortChange("");
-              menu.close();
-            }}
-          >
-            <Icon name={reasoningEffort === "" ? "check" : "circle"} size={11} style={styles.menuItemIcon} />
-            <span style={styles.menuItemText}>{effortLabel("")}</span>
-          </button>
-          {effortOptions.map((value) => (
-            <button
-              key={value}
-              type="button"
-              style={styles.menuItem}
-              onClick={() => {
-                onReasoningEffortChange(value);
-                menu.close();
-              }}
-            >
-              <Icon name={reasoningEffort === value ? "check" : "circle"} size={11} style={styles.menuItemIcon} />
-              <span style={styles.menuItemText}>{effortLabel(value)}</span>
-            </button>
-          ))}
-        </FloatingMenu>
-      ) : null}
-    </span>
+    );
+  }
+  return (
+    <ConnectedSelect
+      ariaLabel={tr("browser.vibe.effortTitle")}
+      title={tr("browser.vibe.effortTitle")}
+      value={reasoningEffort}
+      onChange={onReasoningEffortChange}
+      options={["", ...effortOptions].map((value) => ({ value, label: effortLabel(value) }))}
+      triggerLeading={<Icon name="bolt" size={11} />}
+      triggerClassName="vibe-select-trigger"
+      centered
+      style={{ ...styles.controlChip, ...(compact ? styles.controlChipCompact : null), width: "auto", minWidth: 0 }}
+      testId="vibe-effort-chip"
+    />
   );
 }
 
@@ -663,7 +626,12 @@ function ModeControl({
       data-testid="vibe-mode-chip"
     >
       <Icon name={isPlan ? "notes" : "bolt"} size={11} />
-      <span style={styles.controlChipText}>{isPlan ? tr("browser.vibe.modePlan") : tr("browser.vibe.modeBuild")}</span>
+      <StableWidthLabel
+        current={isPlan ? tr("browser.vibe.modePlan") : tr("browser.vibe.modeBuild")}
+        maxWidth={CHIP_LABEL_MAX_WIDTH}
+        triggerSelector='[data-testid="vibe-mode-chip"]'
+        style={styles.controlChipText}
+      />
     </button>
   );
 }

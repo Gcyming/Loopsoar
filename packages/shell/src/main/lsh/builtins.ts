@@ -13,7 +13,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { FILE_COMMANDS, TEXT_COMMANDS } from "./coreutils.js";
-import { appendArray, arrayValues, assignArray, assignElement, evalArithmetic, isArrayName, setShellOption, shellOption } from "./expand.js";
+import { appendArray, assignArray, assignElement, evalArithmetic, isArrayName, isAssocArray, setScalarValue, setShellOption, shellOption } from "./expand.js";
+import { runPrintf } from "./builtinsPrintf.js";
+import { runRead } from "./builtinRead.js";
 import type { Builtin, BuiltinIo, BuiltinResult } from "./types.js";
 
 const ok = (out = ""): BuiltinResult => ({ out, code: 0 });
@@ -70,28 +72,6 @@ export function findOnPathAll(name: string, ctx: { env: Record<string, string>; 
     }
   }
   return found;
-}
-
-/** printf 的格式处理（%s %d %f %% 与 \\n \\t 转义）。 */
-function formatPrintf(format: string, args: string[]): string {
-  let argIndex = 0;
-  const decoded = format.replace(/\\(n|t|r|\\|0|a|b|f|v)/g, (_m, code: string) => {
-    const map: Record<string, string> = { n: "\n", t: "\t", r: "\r", "\\": "\\", "0": "\0", a: "\x07", b: "\b", f: "\f", v: "\v" };
-    return map[code] ?? code;
-  });
-  return decoded.replace(/%(-?\d*)(?:\.(\d+))?([sdifxX%])/g, (_match, width: string, precision: string, kind: string) => {
-    if (kind === "%") return "%";
-    const value = args[argIndex++] ?? "";
-    let rendered: string;
-    if (kind === "d" || kind === "i") rendered = String(Math.trunc(Number(value) || 0));
-    else if (kind === "f") rendered = (Number(value) || 0).toFixed(precision === undefined ? 6 : Number(precision));
-    else if (kind === "x") rendered = (Math.trunc(Number(value) || 0) >>> 0).toString(16);
-    else if (kind === "X") rendered = (Math.trunc(Number(value) || 0) >>> 0).toString(16).toUpperCase();
-    else rendered = precision === undefined ? value : value.slice(0, Number(precision));
-    const widthNumber = Number(width) || 0;
-    if (!widthNumber) return rendered;
-    return widthNumber > 0 ? rendered.padStart(widthNumber) : rendered.padEnd(-widthNumber);
-  });
 }
 
 /** test / [ 的求值。 */
@@ -240,33 +220,52 @@ export const SHELL_BUILTINS: Record<string, Builtin> = {
     }
     return ok(text + (newline ? "\n" : ""));
   },
-  printf: (args) => {
-    if (args.length === 0) return bad("printf: 需要格式\n", 2);
-    return ok(formatPrintf(args[0], args.slice(1)));
-  },
+  printf: (args, io) => runPrintf(args, io),
   export: (args, io) => {
-    if (args.length === 0) {
+    const remove = args.includes("-n");
+    const printMode = args.includes("-p") || args.length === 0;
+    const names = args.filter((arg) => !arg.startsWith("-") && arg !== "--");
+    if (printMode && names.length === 0) {
       return ok(
         Object.entries(io.state.env)
-          .filter(([key]) => !isInternalKey(key))
-          .map(([key, value]) => "declare -x " + key + "=" + value)
-          .join("\n") + "\n",
+          .filter(([key]) => !isInternalKey(key) && !isArrayName(io.state.env, key) && io.state.env["LSH_EXPORT:" + key] === "1")
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([key, value]) => `declare -x ${key}="${value.replace(/"/g, '\\"')}"`)
+          .join("\n") + (Object.keys(io.state.env).some((key) => io.state.env["LSH_EXPORT:" + key] === "1") ? "\n" : ""),
       );
     }
-    for (const item of args) {
+    for (const item of names) {
       const element = parseElementAssignment(item);
       if (element) {
-        assignElement(io.state.env, element.name, element.subscript, element.value);
+        try {
+          assignElement(io.state.env, element.name, element.subscript, element.value);
+        } catch (error) {
+          return bad((error as Error).message + "\n");
+        }
         continue;
       }
       const eq = item.indexOf("=");
-      if (eq < 0) continue;
-      io.state.env[item.slice(0, eq)] = item.slice(eq + 1);
+      const name = eq < 0 ? item : item.slice(0, eq);
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue;
+      if (remove) {
+        delete io.state.env["LSH_EXPORT:" + name];
+        continue;
+      }
+      if (eq >= 0 && !isArrayName(io.state.env, name)) {
+        try {
+          setScalarValue(io.state.env, name, item.slice(eq + 1));
+        } catch (error) {
+          return bad((error as Error).message + "\n");
+        }
+      }
+      if (!isArrayName(io.state.env, name)) io.state.env["LSH_EXPORT:" + name] = "1";
     }
     return ok();
   },
   unset: (args, io) => {
     for (const name of args) {
+      const base = /^([A-Za-z_][A-Za-z0-9_]*)/.exec(name)?.[1] ?? name;
+      if (io.state.env["LSH_ATTR:r:" + base] === "1") return bad("unset: " + name + ": readonly variable\n");
       const bracket = /^([A-Za-z_][A-Za-z0-9_]*)\[([^\]]*)\]$/.exec(name);
       if (bracket) {
         // unset 'a[1]'：只删这一个元素
@@ -274,6 +273,7 @@ export const SHELL_BUILTINS: Record<string, Builtin> = {
         continue;
       }
       delete io.state.env[name];
+      delete io.state.env["LSH_EXPORT:" + name];
       // unset a：整个数组一起消失（元素键与声明标记都要清）
       const prefix = name + "[";
       for (const key of Object.keys(io.state.env)) {
@@ -291,21 +291,64 @@ export const SHELL_BUILTINS: Record<string, Builtin> = {
    * 嵌套函数与同名变量多次 local 都能正确还原。
    */
   local: (args, io) => {
-    for (const item of args) {
+    const flags = args.filter((arg) => /^-[aAr]+$/.test(arg)).join("");
+    const rawItems = args.filter((arg) => !arg.startsWith("-"));
+    const items: string[] = [];
+    for (let i = 0; i < rawItems.length; i += 1) {
+      let item = rawItems[i]!;
+      if (/^[A-Za-z_][A-Za-z0-9_]*=\(/.test(item) && !item.endsWith(")")) {
+        while (i + 1 < rawItems.length && !item.endsWith(")")) item += " " + rawItems[++i]!;
+      }
+      items.push(item);
+    }
+    const savedKeys = new Set<string>();
+    const save = (name: string): void => {
+      if (savedKeys.has(name)) return;
+      savedKeys.add(name);
+      io.state.locals.push({ name, previous: io.state.env[name] });
+    };
+    for (const item of items) {
+      const literal = /^([A-Za-z_][A-Za-z0-9_]*)=\((.*)\)$/.exec(item);
+      const bare = item.replace(/=.*$/s, "");
+      const isArray = flags.includes("a") || flags.includes("A") || literal !== null;
+      if (isArray) {
+        for (const key of Object.keys(io.state.env)) {
+          if (key === bare || key === "LSH_DECL:a:" + bare || key === "LSH_DECL:A:" + bare || key.startsWith(bare + "[")) save(key);
+        }
+        for (const key of Object.keys(io.state.env)) {
+          if (key === bare || key.startsWith(bare + "[") || key === "LSH_DECL:a:" + bare || key === "LSH_DECL:A:" + bare) delete io.state.env[key];
+        }
+        if (flags.includes("A")) io.state.env["LSH_DECL:A:" + bare] = "1";
+        else io.state.env["LSH_DECL:a:" + bare] = "1";
+        if (literal) {
+          const tokens = literal[2]!.trim().match(/\[[^\]]+\]=(?:"[^"]*"|'[^']*'|[^\s]+)|(?:"[^"]*"|'[^']*'|[^\s]+)/g) ?? [];
+          tokens.forEach((token, index) => {
+            const entry = /^\[([^\]]+)\]=(.*)$/s.exec(token);
+            const key = entry ? entry[1]! : String(index);
+            const value = (entry ? entry[2]! : token).replace(/^(['"])(.*)\1$/s, "$2");
+            io.state.env[bare + "[" + key + "]"] = value;
+            if (key === "0") io.state.env[bare] = value;
+          });
+        }
+        continue;
+      }
       const eq = item.indexOf("=");
       const name = eq < 0 ? item : item.slice(0, eq);
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue;
-      io.state.locals.push({ name, previous: io.state.env[name] });
+      save(name);
       io.state.env[name] = eq < 0 ? io.state.env[name] ?? "" : item.slice(eq + 1);
     }
     return ok();
   },
-  /** readonly：语法与 export 同形；lsh 不做写保护（不改变任何行为，避免脚本直接失败）。 */
+  /** readonly：写保护在 applyAssignment / 内建赋值处统一执行。 */
   readonly: (args, io) => {
     for (const item of args) {
+      if (item.startsWith("-")) continue;
       const eq = item.indexOf("=");
-      if (eq < 0) continue;
-      io.state.env[item.slice(0, eq)] = item.slice(eq + 1);
+      const name = eq < 0 ? item : item.slice(0, eq);
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) continue;
+      if (eq >= 0) setScalarValue(io.state.env, name, item.slice(eq + 1));
+      io.state.env["LSH_ATTR:r:" + name] = "1";
     }
     return ok();
   },
@@ -323,6 +366,16 @@ export const SHELL_BUILTINS: Record<string, Builtin> = {
           .filter(([key]) => !isInternalKey(key))
           .map(([key, value]) => key + "='" + value + "'")
           .join("\n") + "\n",
+      );
+    }
+    if (args.length === 1 && (args[0] === "-o" || args[0] === "+o")) {
+      return ok(
+        [
+          ["errexit", io.state.errexit],
+          ["nounset", shellOption(io.state.env, "nounset")],
+          ["pipefail", shellOption(io.state.env, "pipefail")],
+          ["xtrace", io.state.xtrace],
+        ].map(([name, enabled]) => `${name}\t${enabled ? "on" : "off"}`).join("\n") + "\n",
       );
     }
     const dashIndex = args.indexOf("--");
@@ -355,8 +408,31 @@ export const SHELL_BUILTINS: Record<string, Builtin> = {
   },
   shift: (args, io) => {
     const count = Number(args[0] ?? 1) || 1;
+    if (count < 0) return bad("shift: 计数不能为负\n", 1);
+    if (count > io.state.positional.length) return bad("shift: 位置参数不足\n", 1);
     io.state.positional = io.state.positional.slice(count);
     return ok();
+  },
+  /** shopt：记录常用兼容开关；extglob 由词法/模式层原生识别。 */
+  shopt: (args, io) => {
+    const names = args.filter((arg) => !arg.startsWith("-"));
+    const setMode = args.includes("-s");
+    const unsetMode = args.includes("-u");
+    const quiet = args.includes("-q");
+    if (names.length === 0) {
+      const known = ["extglob", "globstar", "nocaseglob", "nocasematch", "expand_aliases", "nullglob", "failglob"];
+      return ok(known.map((name) => name + (io.state.env["LSH_SHOPT:" + name] === "1" ? "\ton" : "\toff")).join("\n") + "\n");
+    }
+    const enabled = names.filter((name) => io.state.env["LSH_SHOPT:" + name] === "1");
+    if (quiet) return { code: enabled.length > 0 ? 0 : 1 };
+    if (setMode || unsetMode) {
+      for (const name of names) {
+        if (setMode) io.state.env["LSH_SHOPT:" + name] = "1";
+        else delete io.state.env["LSH_SHOPT:" + name];
+      }
+      return ok();
+    }
+    return ok(enabled.map((name) => name + "\ton").join("\n") + (enabled.length ? "\n" : ""));
   },
   alias: (args, io) => {
     if (args.length === 0) {
@@ -374,22 +450,33 @@ export const SHELL_BUILTINS: Record<string, Builtin> = {
     return ok();
   },
   type: (args, io) => {
+    const flags = args.filter((arg) => arg.startsWith("-")).join("");
+    const names = args.filter((arg) => !arg.startsWith("-"));
     const lines: string[] = [];
     let code = 0;
-    for (const name of args) {
-      if (SHELL_BUILTINS[name] || FILE_COMMANDS[name] || TEXT_COMMANDS[name]) lines.push(name + " 是 shell 内建");
-      else if (io.state.functions.has(name)) lines.push(name + " 是函数");
-      else if (io.state.aliases.has(name)) lines.push(name + " 是别名 -> " + io.state.aliases.get(name));
+    const KEYWORDS = new Set(["if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "in", "function", "select", "{", "}", "!", "[[", "]]", "((", "))"]);
+    const classify = (name: string): { kind: string; text: string } | null => {
+      if (io.state.aliases.has(name)) return { kind: "alias", text: "alias " + name + "='" + io.state.aliases.get(name) + "'" };
+      if (io.state.functions.has(name)) return { kind: "function", text: name + " 是函数" };
+      if (KEYWORDS.has(name)) return { kind: "keyword", text: name + " 是 shell 关键字" };
+      if (SHELL_BUILTINS[name] || FILE_COMMANDS[name] || TEXT_COMMANDS[name]) return { kind: "builtin", text: name + " 是 shell 内建" };
+      const found = findOnPathAll(name, io.state);
+      return found.length ? { kind: "file", text: found[0]! } : null;
+    };
+    for (const name of names) {
+      const hit = classify(name);
+      if (hit) {
+        if (flags.includes("t")) lines.push(hit.kind);
+        else if (flags.includes("p") || flags.includes("P")) {
+          if (hit.kind === "file") lines.push(hit.text);
+        } else lines.push(hit.text);
+      }
       else {
-        const found = findOnPathAll(name, io.state);
-        if (found.length) lines.push(name + " 是 " + found[0]);
-        else {
-          lines.push(name + ": 未找到");
-          code = 1;
-        }
+        if (!flags.includes("t")) lines.push(name + ": 未找到");
+        code = 1;
       }
     }
-    return { out: lines.join("\n") + "\n", code };
+    return { out: lines.join("\n") + (lines.length ? "\n" : ""), code };
   },
   which: (args, io) => {
     const lines: string[] = [];
@@ -424,16 +511,48 @@ export const SHELL_BUILTINS: Record<string, Builtin> = {
    * 输出真的跑到下游；但内建若直接写 io.out 而绕过 result.out，管道里会丢内容。
    * 这里统一走 result.out（exec 负责落点：管道 / 文件 / fd 复制）。
    */
-  env: (args, io) => {
-    // `env` 带参数时是「临时改变量执行命令」；只做无参形态（打印），
-    // 有参数就交给 exec 层按外部命令处理会更好，但内建已在此，返回明确提示即可。
-    if (args.length > 0) return { code: 0, out: "", err: "env: 带参数的形态请用 `VAR=1 cmd`\n" };
-    return ok(
-      Object.entries(io.state.env)
-        .filter(([key]) => !isInternalKey(key))
-        .map(([key, value]) => key + "=" + value)
-        .join("\n") + "\n",
-    );
+  env: async (args, io) => {
+    const assignments: { key: string; value: string }[] = [];
+    let commandIndex = 0;
+    while (commandIndex < args.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(args[commandIndex]!)) {
+      const item = args[commandIndex++]!;
+      const eq = item.indexOf("=");
+      assignments.push({ key: item.slice(0, eq), value: item.slice(eq + 1) });
+    }
+    if (commandIndex >= args.length) {
+      const env = { ...io.state.env };
+      for (const { key, value } of assignments) {
+        env[key] = value;
+        env["LSH_EXPORT:" + key] = "1";
+      }
+      return ok(
+        Object.entries(env)
+          .filter(([key]) => !isInternalKey(key) && !isArrayName(env, key) && env["LSH_EXPORT:" + key] === "1")
+          .map(([key, value]) => key + "=" + value)
+          .join("\n") + "\n",
+      );
+    }
+    const saved = assignments.map(({ key }) => ({
+      key,
+      value: io.state.env[key],
+      exported: io.state.env["LSH_EXPORT:" + key],
+    }));
+    for (const { key, value } of assignments) {
+      io.state.env[key] = value;
+      io.state.env["LSH_EXPORT:" + key] = "1";
+    }
+    try {
+      if (!io.run) return { code: 127, err: "env: 当前上下文不能执行子命令\n" };
+      const result = await io.run(args.slice(commandIndex));
+      return { out: result.out, code: result.code };
+    } finally {
+      for (const item of saved) {
+        if (item.value === undefined) delete io.state.env[item.key];
+        else io.state.env[item.key] = item.value;
+        if (item.exported === undefined) delete io.state.env["LSH_EXPORT:" + item.key];
+        else io.state.env["LSH_EXPORT:" + item.key] = item.exported;
+      }
+    }
   },
   sleep: async (args) => {
     const seconds = Math.min(Number(args[0] ?? 0) || 0, 600);
@@ -448,7 +567,19 @@ export const SHELL_BUILTINS: Record<string, Builtin> = {
    * 脚本里 `%Y%m%d` 拼文件名、`%H:%M` 打时间戳都很常见，必须支持一组常用占位符。
    */
   date: (args) => {
-    const now = new Date();
+    let parsed: Date | null = null;
+    for (let i = 0; i < args.length; i += 1) {
+      if (args[i] === "-d" || args[i] === "--date") {
+        const value = args[++i] ?? "";
+        const candidate = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? value + "T00:00:00" : value);
+        if (!Number.isNaN(candidate.getTime())) parsed = candidate;
+      } else if (args[i]?.startsWith("--date=")) {
+        const value = args[i]!.slice("--date=".length);
+        const candidate = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? value + "T00:00:00" : value);
+        if (!Number.isNaN(candidate.getTime())) parsed = candidate;
+      }
+    }
+    const now = parsed ?? new Date();
     const format = args.find((arg) => arg.startsWith("+"));
     if (!format) return ok(now.toString() + "\n");
     const pad = (value: number, width = 2): string => String(value).padStart(width, "0");
@@ -464,6 +595,8 @@ export const SHELL_BUILTINS: Record<string, Builtin> = {
       s: String(Math.floor(now.getTime() / 1000)),
       F: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`,
       T: `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`,
+      e: String(now.getDate()).padStart(2, " "),
+      z: "+0000",
       "%": "%",
     };
     const text = format
@@ -538,57 +671,41 @@ export const SHELL_BUILTINS: Record<string, Builtin> = {
    *   · 最后一个变量吃掉剩余全部字段：`read a b rest` 时 rest 是「剩下的整行」，
    *     不是第二个字段。
    */
-  read: (args, io) => {
-    let raw = false;
-    const names: string[] = [];
-    for (const arg of args) {
-      if (arg === "-r") {
-        raw = true;
-        continue;
-      }
-      if (arg.startsWith("-")) continue;
-      names.push(arg);
+  read: (args, io) => runRead(args, io),
+  readarray: (args, io) => {
+    let strip = false;
+    let delimiter = "\n";
+    let count = Number.POSITIVE_INFINITY;
+    let origin = 0;
+    let skip = 0;
+    const positional: string[] = [];
+    for (let i = 0; i < args.length; i += 1) {
+      const arg = args[i]!;
+      if (arg === "-t") strip = true;
+      else if (arg === "-d" || arg === "-n" || arg === "-O" || arg === "-s" || arg === "-u") {
+        const value = args[++i] ?? "";
+        if (arg === "-d") delimiter = [...value][0] ?? "\0";
+        else if (arg === "-n") count = Math.max(0, Number(value) || 0);
+        else if (arg === "-O") origin = Math.max(0, Number(value) || 0);
+        else if (arg === "-s") skip = Math.max(0, Number(value) || 0);
+      } else if (!arg.startsWith("-")) positional.push(arg);
     }
-    let line: string | undefined;
-    if (io.stdinCursor) {
-      const cursor = io.stdinCursor;
-      if (cursor.pos < cursor.lines.length) {
-        line = cursor.lines[cursor.pos]!;
-        cursor.pos += 1;
-      }
-    } else {
-      // 没有游标：把整段 stdin 当一行读（旧行为），保留给一次性 `echo x | read v`
-      line = io.stdin.length > 0 ? io.stdin.split(/\n/)[0]! : undefined;
-    }
-    if (line === undefined) {
-      // 读完了：变量置空并返回非 0，`while read` 靠这个退出
-      for (const name of names) io.state.env[name] = "";
-      return { code: 1 };
-    }
-    if (!raw) {
-      // 反斜杠续行：行尾的 \ 表示「下一行接着算」
-      while (line.endsWith("\\") && io.stdinCursor && io.stdinCursor.pos < io.stdinCursor.lines.length) {
-        line = line.slice(0, -1) + io.stdinCursor.lines[io.stdinCursor.pos]!;
-        io.stdinCursor.pos += 1;
-      }
-      line = line.replace(/\\(.)/g, "$1");
-    }
-    const fields = line.trim().split(/\s+/).filter((field) => field.length > 0);
-    if (names.length === 0) {
-      io.state.env.REPLY = raw ? line : line.trim();
-    } else {
-      names.forEach((name, index) => {
-        // 最后一个变量吃掉剩余全部（含中间的空白分隔）
-        if (index === names.length - 1) {
-          const rest = fields.slice(index).join(" ");
-          io.state.env[name] = rest;
-          return;
-        }
-        io.state.env[name] = fields[index] ?? "";
+    const name = positional[0] ?? "MAPFILE";
+    let parts = io.stdin.split(delimiter);
+    if (parts.length > 0 && parts[parts.length - 1] === "") parts.pop();
+    parts = parts.slice(skip, Number.isFinite(count) ? skip + count : undefined);
+    const values = strip ? parts : parts.map((part) => part + delimiter);
+    if (origin === 0) assignArray(io.state.env, name, values);
+    else {
+      values.forEach((value, index) => {
+        io.state.env[`${name}[${origin + index}]`] = value;
+        if (origin + index === 0) io.state.env[name] = value;
       });
     }
-    return { code: 0 };
+    io.state.env["LSH_DECL:a:" + name] = "1";
+    return ok();
   },
+  mapfile: (args, io) => SHELL_BUILTINS.readarray!(args, io, []),
   help: () =>
     ok(
       [
@@ -597,7 +714,7 @@ export const SHELL_BUILTINS: Record<string, Builtin> = {
         "语法：管道 |   连接 && || ; &   重定向 > >> 2> 2>&1 &> < << <<<",
         "展开：变量 $VAR、参数兜底、命令替换、算术、花括号、波浪号、通配符 * ? **",
         "      数组 a=(x y) ${a[0]} ${a[@]} ${#a[@]}、${x^^} ${x,,}、${PIPESTATUS[@]}",
-        "内建：cd pwd echo printf read export unset set shift alias unalias type which test [ exit",
+        "内建：cd pwd echo printf read readarray mapfile export unset set shopt shift alias unalias type which test [ exit",
         "      jobs wait kill history env sleep date clear help declare command hash umask",
         "      getopts trap times let local readonly",
         "自带：ls cat cp mv rm mkdir rmdir touch head tail wc grep sed awk find xargs sort uniq cut",
@@ -615,32 +732,84 @@ export const SHELL_BUILTINS: Record<string, Builtin> = {
    * 区别在 `${!m[@]}` 取键、`${#m[@]}` 计数时要按关联数组处理。
    */
   declare: (args, io) => {
-    const flags = args.filter((arg) => /^-[aApx]+$/.test(arg)).join("");
-    const items = args.filter((arg) => !arg.startsWith("-"));
+    const flags = args.filter((arg) => /^-[a-zA-Z]+$/.test(arg)).join("");
+    const rawItems = args.filter((arg) => !arg.startsWith("-"));
+    const items: string[] = [];
+    for (let i = 0; i < rawItems.length; i += 1) {
+      let item = rawItems[i]!;
+      if (/^[A-Za-z_][A-Za-z0-9_]*=\(/.test(item) && !item.endsWith(")")) {
+        while (i + 1 < rawItems.length && !item.endsWith(")")) item += " " + rawItems[++i]!;
+      }
+      items.push(item);
+    }
     const assoc = flags.includes("A");
     const indexed = flags.includes("a");
+    const integer = flags.includes("i");
+    const readonly = flags.includes("r");
     if (flags.includes("p")) {
-      const lines = items.map((name) => "declare -- " + name + "=\"" + (io.state.env[name] ?? "") + "\"");
+      const lines = items.map((name) => {
+        const attrs = io.state.env["LSH_DECL:A:" + name] ? "A" : io.state.env["LSH_DECL:a:" + name] ? "a" : "";
+        const attrFlags = attrs + (integer ? "i" : "") + (readonly ? "r" : "");
+        const prefix = attrFlags ? "declare -" + attrFlags : "declare --";
+        return prefix + " " + name + "=\"" + (io.state.env[name] ?? "") + "\"";
+      });
       return ok(lines.join("\n") + (lines.length ? "\n" : ""));
     }
     for (const item of items) {
+      const literal = /^([A-Za-z_][A-Za-z0-9_]*)=\((.*)\)$/s.exec(item);
+      if (literal) {
+        const name = literal[1]!;
+        if (io.state.env["LSH_ATTR:r:" + name] === "1") return bad(name + ": readonly variable\n");
+        const inner = literal[2]!.trim();
+        const tokens = inner.match(/\[[^\]]+\]=(?:"[^"]*"|'[^']*'|[^\s]+)|(?:"[^"]*"|'[^']*'|[^\s]+)/g) ?? [];
+        if (assoc) io.state.env["LSH_DECL:A:" + name] = "1";
+        else if (indexed) io.state.env["LSH_DECL:a:" + name] = "1";
+        if (assoc) {
+          const prefix = name + "[";
+          for (const key of Object.keys(io.state.env)) if (key.startsWith(prefix) && key.endsWith("]")) delete io.state.env[key];
+          for (const token of tokens) {
+            const entry = /^\[([^\]]+)\]=(.*)$/s.exec(token);
+            if (entry) assignElement(io.state.env, name, entry[1]!, entry[2]!.replace(/^(['"])(.*)\1$/s, "$2"));
+          }
+        } else {
+          const values = tokens.map((token) => {
+            const entry = /^\[([^\]]+)\]=(.*)$/s.exec(token);
+            return (entry ? entry[2]! : token).replace(/^(['"])(.*)\1$/s, "$2");
+          });
+          assignArray(io.state.env, name, values);
+        }
+        if (integer) io.state.env["LSH_ATTR:i:" + name] = "1";
+        if (readonly) io.state.env["LSH_ATTR:r:" + name] = "1";
+        continue;
+      }
       const element = parseElementAssignment(item);
       if (element) {
-        assignElement(io.state.env, element.name, element.subscript, element.value);
+        try {
+          assignElement(io.state.env, element.name, element.subscript, element.value);
+        } catch (error) {
+          return bad((error as Error).message + "\n");
+        }
         continue;
       }
       const eq = item.indexOf("=");
       if (eq < 0) {
-        // 裸名字：只做声明（数组标记），不凭空造一个空变量
         if (assoc) io.state.env["LSH_DECL:A:" + item] = "1";
         else if (indexed) io.state.env["LSH_DECL:a:" + item] = "1";
+        if (integer) io.state.env["LSH_ATTR:i:" + item] = "1";
+        if (readonly) io.state.env["LSH_ATTR:r:" + item] = "1";
         continue;
       }
       const name = item.slice(0, eq);
       const value = item.slice(eq + 1);
-      io.state.env[name] = value;
       if (assoc) io.state.env["LSH_DECL:A:" + name] = "1";
       else if (indexed) io.state.env["LSH_DECL:a:" + name] = "1";
+      if (integer) io.state.env["LSH_ATTR:i:" + name] = "1";
+      try {
+        setScalarValue(io.state.env, name, value);
+      } catch (error) {
+        return bad((error as Error).message + "\n");
+      }
+      if (readonly) io.state.env["LSH_ATTR:r:" + name] = "1";
     }
     return ok();
   },
@@ -681,9 +850,12 @@ export const SHELL_BUILTINS: Record<string, Builtin> = {
   },
 
   /** umask：Windows 上没有真正的权限掩码，按 POSIX 默认的 0022 报告（可读可写，其余只读）。 */
-  umask: (args) => {
-    if (args.length === 0) return ok("0022\n");
-    // 设置掩码：Windows 文件系统不遵守，但脚本里的 `umask 077` 不该报错
+  umask: (args, io) => {
+    if (args.length === 0) return ok((io.state.env.LSH_UMASK ?? "0022") + "\n");
+    const raw = args.find((arg) => !arg.startsWith("-"));
+    if (raw === undefined) return ok((io.state.env.LSH_UMASK ?? "0022") + "\n");
+    if (!/^[0-7]{1,4}$/.test(raw)) return bad("umask: 无效的八进制掩码：" + raw + "\n");
+    io.state.env.LSH_UMASK = raw.padStart(4, "0");
     return ok();
   },
 
@@ -737,11 +909,14 @@ export const SHELL_BUILTINS: Record<string, Builtin> = {
    * EXIT 钩子存在 env 里，由 session 在收尾时执行。
    */
   trap: (args, io) => {
-    const action = args[0] ?? "";
-    const signals = args.slice(1);
-    if (signals.length === 0) {
+    const listing = args[0] === "-p";
+    const action = listing ? "" : args[0] ?? "";
+    const signals = listing ? args.slice(1) : args.slice(1);
+    if (listing || signals.length === 0) {
+      const wanted = new Set(signals.map((item) => item.toUpperCase()));
       const lines = Object.entries(io.state.env)
         .filter(([key]) => key.startsWith("LSH_TRAP:"))
+        .filter(([key]) => wanted.size === 0 || wanted.has(key.slice("LSH_TRAP:".length)))
         .map(([key, value]) => "trap -- '" + value + "' " + key.slice("LSH_TRAP:".length));
       return ok(lines.join("\n") + (lines.length ? "\n" : ""));
     }

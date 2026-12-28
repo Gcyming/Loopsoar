@@ -66,7 +66,7 @@ export function resolveExecutable(bin: string): string | null {
   if (!trimmed) return null;
   // 已经是绝对/相对路径：存在即用（用户可能填了完整路径）。
   if (trimmed.includes("/") || trimmed.includes("\\")) {
-    return fs.existsSync(trimmed) ? path.resolve(trimmed) : null;
+    return isExecutableEntry(trimmed) ? path.resolve(trimmed) : null;
   }
   const pathVar = process.env.PATH ?? process.env.Path ?? "";
   const dirs = pathVar.split(path.delimiter).filter(Boolean);
@@ -77,14 +77,70 @@ export function resolveExecutable(bin: string): string | null {
   for (const dir of dirs) {
     for (const ext of exts) {
       const candidate = path.join(dir, trimmed + ext.toLowerCase());
+      if (isExecutableEntry(candidate)) return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * 是不是一个可执行的目录项。
+ *
+ * Windows 的「应用执行别名」（`%LOCALAPPDATA%\Microsoft\WindowsApps\hermes.exe` 等）是特殊
+ * 重解析点：`existsSync`/`statSync` 会 EACCES，只有 `lstatSync` 能看到它是一条符号链接，
+ * 但 `spawn` 该路径是能正常启动应用的。漏掉这一条会误判「没装」。
+ */
+function isExecutableEntry(candidate: string): boolean {
+  try {
+    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return true;
+  } catch {
+    // 执行别名 stat 会失败，继续用 lstat 判断
+  }
+  try {
+    const st = fs.lstatSync(candidate);
+    return st.isFile() || st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * PATH 中所有同名可执行文件（按 PATH 顺序，去重）。
+ *
+ * 为什么不能只取第一个：Windows 上同名入口可能不止一个 —— 例如 Hermes 更新后
+ * 旧的 `Local\hermes\bin\hermes.exe` 会变成点开即退的失效 shim，而真正的
+ * 应用执行别名在 `WindowsApps\hermes.exe`。只取第一个就会一直撞在坏入口上。
+ */
+export function resolveAllExecutables(bin: string): string[] {
+  const trimmed = bin.trim();
+  if (!trimmed) return [];
+  if (trimmed.includes("/") || trimmed.includes("\\")) {
+    return isExecutableEntry(trimmed) ? [path.resolve(trimmed)] : [];
+  }
+  const pathVar = process.env.PATH ?? process.env.Path ?? "";
+  const dirs = pathVar.split(path.delimiter).filter(Boolean);
+  const exts =
+    process.platform === "win32"
+      ? (process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)
+      : [""];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const candidate = path.join(dir, trimmed + ext.toLowerCase());
       try {
-        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
+        if (!isExecutableEntry(candidate)) continue;
+        const key = process.platform === "win32" ? candidate.toLowerCase() : candidate;
+        if (seen.has(key)) break;
+        seen.add(key);
+        out.push(candidate);
+        break;
       } catch {
         // 权限/损坏条目：跳过
       }
     }
   }
-  return null;
+  return out;
 }
 
 /** Windows 上必须杀整棵树：只杀直接子进程会留下孙进程并占着管道。 */
@@ -102,9 +158,21 @@ function killTree(child: ChildProcess): void {
 }
 
 export async function runExternalCli(input: ExternalCliRunInput): Promise<ExternalCliRunResult> {
+  /** 每一轮只发一次内部 done：提前返回（已中止/找不到入口/启动失败）与正常收尾走同一个出口。 */
+  let terminalEmitted = false;
+  const emitDone = (finalText?: string): void => {
+    if (terminalEmitted) return;
+    terminalEmitted = true;
+    input.onEvent({ type: "done", ...(finalText ? { finalText } : {}) });
+  };
+  if (input.signal?.aborted) {
+    emitDone();
+    return { ok: false, exitCode: null, text: "", error: "用户已停止", aborted: true };
+  }
   const preset = presetOf(input.kind);
   const resolvedBin = input.bin?.trim() || (preset?.bin ? resolveExecutable(preset.bin) ?? "" : "");
   if (!resolvedBin) {
+    emitDone();
     return {
       ok: false,
       exitCode: null,
@@ -139,12 +207,24 @@ export async function runExternalCli(input: ExternalCliRunInput): Promise<Extern
   let stderrTail = "";
   let aborted = false;
 
-  const child = spawn(command.command, command.args, {
-    cwd: input.cwd,
-    env: process.env,
-    windowsHide: true,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  let child: ChildProcess;
+  try {
+    child = spawn(command.command, command.args, {
+      cwd: input.cwd,
+      env: process.env,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  } catch (err) {
+    emitDone();
+    return {
+      ok: false,
+      exitCode: null,
+      text: "",
+      error: err instanceof Error ? err.message : String(err),
+      aborted: false,
+    };
+  }
 
   /**
    * 中止 = 立刻结算，不等进程退出。
@@ -157,6 +237,7 @@ export async function runExternalCli(input: ExternalCliRunInput): Promise<Extern
   const onAbort = (): void => {
     if (aborted) return;
     aborted = true;
+    emitDone(text);
     killTree(child);
     settle?.(null);
   };
@@ -165,6 +246,7 @@ export async function runExternalCli(input: ExternalCliRunInput): Promise<Extern
   const timer = setTimeout(() => {
     if (aborted) return;
     aborted = true;
+    emitDone(text);
     killTree(child);
     settle?.(null);
   }, input.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -185,8 +267,10 @@ export async function runExternalCli(input: ExternalCliRunInput): Promise<Extern
   }, 20_000);
 
   const handleLine = (line: string): void => {
+    if (aborted) return;
     const events = parseExternalCliLine(input.kind, line, parseState);
     for (const event of events) {
+      if (aborted) break;
       if (event.type === "text") text += event.text;
       if (event.type === "done" && event.finalText) finalText = event.finalText;
       input.onEvent(event);
@@ -198,6 +282,7 @@ export async function runExternalCli(input: ExternalCliRunInput): Promise<Extern
     let stdoutBuffer = "";
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {
+      if (aborted) return;
       lastOutputAt = Date.now();
       stdoutBuffer += chunk;
       // 按行切分：最后一段可能是不完整行，留到下一次 data 或 exit 再处理。
@@ -210,14 +295,17 @@ export async function runExternalCli(input: ExternalCliRunInput): Promise<Extern
     });
     child.stderr?.setEncoding("utf8");
     child.stderr?.on("data", (chunk: string) => {
+      if (aborted) return;
       // 只保留尾部：CLI 出错时真正有用的信息几乎总在最后几行。
       stderrTail = (stderrTail + chunk).slice(-4000);
     });
     child.on("error", (err: Error) => {
+      if (aborted) return;
       stderrTail += `\n${err.message}`;
       resolve(null);
     });
     child.on("close", (code: number | null) => {
+      if (aborted) return;
       if (stdoutBuffer.trim()) handleLine(stdoutBuffer);
       resolve(code);
     });
@@ -227,7 +315,7 @@ export async function runExternalCli(input: ExternalCliRunInput): Promise<Extern
     input.signal?.removeEventListener("abort", onAbort);
   });
 
-  input.onEvent({ type: "done", ...(finalText ? { finalText } : {}) });
+  emitDone(finalText ?? text);
 
   const ok = !aborted && exitCode === 0;
   return {

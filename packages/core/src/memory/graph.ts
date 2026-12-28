@@ -121,14 +121,13 @@ export function activationOf(
 }
 
 function factNodesOf(
-  facts: readonly MemoryFact[],
+  sessionFacts: readonly MemoryFact[],
   sessionId: string,
   max: number,
   now: number,
   usage?: Record<string, UsageEvent[]>,
 ): MemoryGraphNode[] {
-  return facts
-    .filter((f) => f.provenance?.sessionId === sessionId)
+  return [...sessionFacts]
     .sort((a, b) => b.importance - a.importance || b.lastAccessed - a.lastAccessed)
     .slice(0, max)
     .map((fact) => {
@@ -163,6 +162,19 @@ export function buildMemoryGraph(input: BuildMemoryGraphInput): MemoryGraphModel
   const sessionIds = new Set(input.sessions.map((s) => s.sessionId));
   // M4：回放时只保留「当时已经存在」的事实；还没发生的条目不上图，图才有生长感。
   const facts = input.at === undefined ? input.facts : input.facts.filter((f) => f.timestamp <= now);
+  // 一次分桶：避免旧实现「每会话全量 filter」导致 O(会话数 × 事实数) 的扩展瓶颈。
+  const sessionFacts = new Map<string, MemoryFact[]>();
+  const orphanPool: MemoryFact[] = [];
+  for (const fact of facts) {
+    const sessionId = fact.provenance?.sessionId;
+    if (sessionId && sessionIds.has(sessionId)) {
+      const bucket = sessionFacts.get(sessionId);
+      if (bucket) bucket.push(fact);
+      else sessionFacts.set(sessionId, [fact]);
+    } else {
+      orphanPool.push(fact);
+    }
+  }
   const isSuperseded = (f: MemoryFact): boolean => f.invalidatedAt !== undefined && f.invalidatedAt <= now;
 
   const nodes: MemoryGraphNode[] = [
@@ -205,7 +217,7 @@ export function buildMemoryGraph(input: BuildMemoryGraphInput): MemoryGraphModel
       strength: 1,
     });
 
-    const children = factNodesOf(facts, session.sessionId, max, now, input.usage);
+    const children = factNodesOf(sessionFacts.get(session.sessionId) ?? [], session.sessionId, max, now, input.usage);
     for (const child of children) {
       nodes.push(child);
       edges.push({
@@ -219,8 +231,7 @@ export function buildMemoryGraph(input: BuildMemoryGraphInput): MemoryGraphModel
   }
 
   // 游离层：没有存活会话的事实（被删除的会话留下的条目 / 旧数据）
-  const orphans = facts
-    .filter((f) => !f.provenance?.sessionId || !sessionIds.has(f.provenance.sessionId))
+  const orphans = orphanPool
     .sort((a, b) => b.importance - a.importance || b.lastAccessed - a.lastAccessed)
     .slice(0, max * 4);
   for (const fact of orphans) {

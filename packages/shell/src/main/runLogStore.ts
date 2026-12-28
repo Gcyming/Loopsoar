@@ -6,6 +6,9 @@
  *   · 单个会话的日志可独立截断（长会话再大也只影响自己）；
  *   · 多端并发写不同会话时不会互相打断同一文件的追加。
  *
+ * 注意 seq 是内核级全局单调、跨会话唯一的，所以单个会话文件里的 seq 合法跳号：
+ * 读取时必须关闭「同文件连续」缺口检测，否则会把其它会话的事件误报成本会话缺帧。
+ *
  * 为什么进程内只保留一个 sink 缓存：appendFileSync 每次打开关闭文件，
  * 高频增量（流式 token）会把 IO 打满；这里复用句柄，并且在写失败时**不抛**——
  * 日志是旁路事实，写不进去也不该让对话失败（失败次数进 stats，诊断面板可见）。
@@ -43,7 +46,7 @@ export class RunLogStore {
     const file = this.fileOf(sessionId);
     if (!fs.existsSync(file)) return { events: [], corrupt: [], lastSeq: 0, gaps: [] };
     try {
-      return readJournal(fs.readFileSync(file, "utf8"));
+      return readJournal(fs.readFileSync(file, "utf8"), { contiguousSeq: false });
     } catch (err) {
       return {
         events: [],
@@ -66,8 +69,10 @@ export class RunLogStore {
       append: (line: string) => {
         try {
           fs.appendFileSync(file, line, "utf8");
+          return true;
         } catch {
           this.stats.failed += 1;
+          return false;
         }
       },
       size: () => {
@@ -93,14 +98,24 @@ export class RunLogStore {
   reconcile(sessionId: string, events: readonly KernelEvent[]): { written: number; skipped: number; conflicts: number } {
     const disk = this.read(sessionId).events;
     const plan = planAppend(disk, events);
+    const stream = this.stream(sessionId);
+    const before = stream.stats();
     if (plan.write.length > 0) {
-      const stream = this.stream(sessionId);
       for (const event of plan.write) stream.push(event);
     }
-    this.stats.written += plan.write.length;
+    const after = stream.stats();
+    const written = after.written - before.written;
+    const streamSkipped = after.skipped - before.skipped;
+    const streamConflicts = after.conflicts - before.conflicts;
+    // written 只由各会话 stream 记账（statsSnapshot 会汇总），这里不能重复加；
+    // 写盘失败的帧不计入 written，返回值也必须是实际写入量。
     this.stats.skipped += plan.skipped;
     this.stats.conflicts += plan.conflicts;
-    return { written: plan.write.length, skipped: plan.skipped, conflicts: plan.conflicts };
+    return {
+      written,
+      skipped: plan.skipped + streamSkipped,
+      conflicts: plan.conflicts + streamConflicts,
+    };
   }
 
   /** 订阅内核日志并持续追加（返回取消函数）。 */

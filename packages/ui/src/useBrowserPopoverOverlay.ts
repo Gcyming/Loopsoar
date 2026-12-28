@@ -9,13 +9,9 @@ import type { LoopsoarAPI } from "./types.js";
  * 但「任意菜单打开就隐藏」会让整个网页变空白。这里只在菜单矩形真的与网页列相交时
  * 才隐藏，并在隐藏前抓一张静态底图，让网页内容在菜单打开期间仍然可见。
  *
- * 为什么必须连续判定（本次修复的核心）：
- *   旧实现只在 anyPopoverOpen 变化时跑一次判定 —— 而那一刻菜单往往还没完成定位
- *   （AnchoredPopover 先以 visibility:hidden / top:-9999 渲染去测量尺寸），于是
- *   要么量到 0x0、要么量到屏幕外的矩形，判定「不相交」→ 原生视图不隐藏 →
- *   展开的模型列表被网页盖住。菜单是下一帧才定位的，副作用却不会再跑一次，
- *   所以表现为「时有时无」。现在改为菜单打开期间每 50ms 重新判定一次：
- *   位置一旦落到网页列上就立刻让位，菜单收起或移开就立刻恢复。
+ * 定位完成前菜单会先处于 visibility:hidden / 屏幕外；因此不能用一次性的同步测量。
+ * 这里用 MutationObserver + ResizeObserver + 窗口几何事件触发的 rAF 合并判定：
+ * 菜单下一帧定位、内容伸缩或窗口变化时都会及时重判，静止时则完全不做工作。
  *
  * 这是 UI 层唯一的隐藏判定入口：新增菜单仍通过 usePopover 注册，不需要再改 App。
  */
@@ -41,8 +37,6 @@ export interface NativePageVisibilityInput {
   vibeModeActive: boolean;
 }
 
-/** 判定轮询间隔：50ms 约等于 3 帧，人眼察觉不到，但足以赶在下一帧定位完成后生效。 */
-const OVERLAY_POLL_MS = 50;
 /** 底图抓取兜底：抓图卡住也不能让菜单一直被网页盖住，到点直接让位（只是没有底图）。 */
 const CAPTURE_TIMEOUT_MS = 160;
 
@@ -151,6 +145,7 @@ export function useBrowserPopoverOverlay({
     }
 
     let disposed = false;
+    let frame = 0;
     let capturePending = false;
     let captured: string | null = null;
 
@@ -199,6 +194,7 @@ export function useBrowserPopoverOverlay({
     };
 
     const tick = (): void => {
+      frame = 0;
       if (disposed) return;
       const menus = Array.from(document.querySelectorAll<HTMLElement>("[data-popover]")).filter(
         (node) => node !== document.documentElement && node !== document.body,
@@ -207,11 +203,52 @@ export function useBrowserPopoverOverlay({
       else if (overRef.current) release();
     };
 
-    tick();
-    const timer = window.setInterval(tick, OVERLAY_POLL_MS);
+    const schedule = (): void => {
+      if (disposed || frame) return;
+      frame = window.requestAnimationFrame(tick);
+    };
+
+    const resizeObserver = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
+    const observedMenus = new Set<HTMLElement>();
+    const syncMenus = (): void => {
+      const menus = new Set(
+        Array.from(document.querySelectorAll<HTMLElement>("[data-popover]")).filter(
+          (node) => node !== document.documentElement && node !== document.body,
+        ),
+      );
+      for (const menu of observedMenus) {
+        if (menus.has(menu)) continue;
+        resizeObserver?.unobserve(menu);
+        observedMenus.delete(menu);
+      }
+      for (const menu of menus) {
+        if (observedMenus.has(menu)) continue;
+        resizeObserver?.observe(menu);
+        observedMenus.add(menu);
+      }
+    };
+
+    const mutationObserver = typeof MutationObserver === "undefined" ? null : new MutationObserver(() => {
+      syncMenus();
+      schedule();
+    });
+    mutationObserver?.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["style", "class", "hidden"],
+    });
+    window.addEventListener("resize", schedule);
+    window.addEventListener("scroll", schedule, true);
+    syncMenus();
+    schedule();
     return () => {
       disposed = true;
-      window.clearInterval(timer);
+      if (frame) window.cancelAnimationFrame(frame);
+      mutationObserver?.disconnect();
+      resizeObserver?.disconnect();
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("scroll", schedule, true);
     };
   }, [api, anyPopoverOpen, baseOverlay, nativePageVisible]);
 

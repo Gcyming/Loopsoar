@@ -5,7 +5,7 @@
  * 模型看到的每一段被省掉的内容，都要能从标注里知道「省了多少、去哪里读」。
  */
 import { describe, expect, it } from "vitest";
-import { DEFAULT_TOOL_OUTPUT_MAX_CHARS, clipToolOutput } from "../../packages/core/src/engine/toolOutput.ts";
+import { DEFAULT_TOOL_OUTPUT_MAX_CHARS, clipToolOutput, planRoundToolResultBudget } from "../../packages/core/src/engine/toolOutput.ts";
 
 describe("clipToolOutput", () => {
   it("未超限时原样返回（不改写结构化输出）", () => {
@@ -58,5 +58,55 @@ describe("clipToolOutput", () => {
 
   it("默认上限与历史值保持一致（20k 字符）", () => {
     expect(DEFAULT_TOOL_OUTPUT_MAX_CHARS).toBe(20_000);
+  });
+});
+
+describe("planRoundToolResultBudget：上下文压力感知的本轮工具结果预算", () => {
+  it("未提供 windowTokens → 保持默认上限（向后兼容）", () => {
+    const plan = planRoundToolResultBudget({ rawTexts: ["a".repeat(30_000), "b".repeat(50)] });
+    expect(plan.maxChars).toEqual([DEFAULT_TOOL_OUTPUT_MAX_CHARS, DEFAULT_TOOL_OUTPUT_MAX_CHARS]);
+    expect(plan.tightened).toBe(false);
+    expect(plan.availableTokens).toBeNull();
+  });
+
+  it("原始结果总量未超目标余量 → 不下调上限", () => {
+    const plan = planRoundToolResultBudget({
+      rawTexts: ["hello", "world"],
+      windowTokens: 10_000,
+      usedTokens: 1_000,
+      targetRatio: 0.55,
+    });
+    expect(plan.tightened).toBe(false);
+    expect(plan.maxChars).toEqual([DEFAULT_TOOL_OUTPUT_MAX_CHARS, DEFAULT_TOOL_OUTPUT_MAX_CHARS]);
+    expect(plan.availableTokens).toBe(4_500);
+  });
+
+  it("压力大时按 token 余量水位分配：小结果完整保留，大结果被收紧", () => {
+    const small = "结论：ok";
+    const big = "中".repeat(5_000);
+    const plan = planRoundToolResultBudget({
+      rawTexts: [small, big],
+      windowTokens: 2_000,
+      usedTokens: 100,
+      targetRatio: 0.55,
+    });
+    expect(plan.tightened).toBe(true);
+    // 目标 1100 - 已用 100 = 1000 tokens；小结果只需约 3 tokens，剩余都给大结果
+    expect(plan.maxChars[0]).toBe(DEFAULT_TOOL_OUTPUT_MAX_CHARS);
+    expect(plan.maxChars[1]).toBeGreaterThanOrEqual(600);
+    expect(plan.maxChars[1]).toBeLessThan(1_200);
+    expect(big.length).toBeGreaterThan(plan.maxChars[1]!);
+  });
+
+  it("极度紧张时每条仍保留最小上限，不会归零", () => {
+    const plan = planRoundToolResultBudget({
+      rawTexts: ["x".repeat(10_000), "y".repeat(10_000)],
+      windowTokens: 1_000,
+      usedTokens: 5_000,
+      targetRatio: 0.55,
+    });
+    expect(plan.availableTokens).toBe(0);
+    expect(plan.tightened).toBe(true);
+    expect(plan.maxChars).toEqual([600, 600]);
   });
 });

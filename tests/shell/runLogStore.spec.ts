@@ -56,7 +56,21 @@ describe("RunLogStore", () => {
     const result = store.reconcile("s3", log.all());
     expect(result.written).toBe(2);
     expect(result.skipped).toBe(1);
+    expect(store.statsSnapshot().written).toBe(3);
     expect(store.read("s3").events.map((event) => event.seq)).toEqual([1, 2, 3]);
+  });
+
+  it("跨会话全局 seq 的稀疏分文件：读取不把其它会话的序号误报为缺口", () => {
+    const store = new RunLogStore(dir);
+    const log = new EventLog({ now: () => 1000 });
+    log.append("assistant/delta", "s1", { text: "a1" });
+    log.append("assistant/delta", "s2", { text: "b1" });
+    log.append("assistant/delta", "s1", { text: "a2" });
+    for (const event of log.all()) store.stream(event.sessionId).push(event);
+    const s1 = store.read("s1");
+    expect(s1.events.map((event) => event.seq)).toEqual([1, 3]);
+    expect(s1.gaps).toEqual([]);
+    expect(store.read("s2").events.map((event) => event.seq)).toEqual([2]);
   });
 
   it("崩溃半行：读回时记为坏行，其余帧仍可用", () => {

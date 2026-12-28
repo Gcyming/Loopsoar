@@ -17,7 +17,7 @@
  * 自带品牌色、圆角、暗色对比与键盘可达；手写内联样式在前一轮出过"按钮风格异常"。
  */
 import * as React from "react";
-import { Btn, S, Toggle } from "./settingsUi.js";
+import { Btn, S, Toggle, useSettingsSectionActive } from "./settingsUi.js";
 import type { SoulStateView } from "./SoulSection.js";
 import type { Preferences } from "./types.js";
 
@@ -74,6 +74,7 @@ export function EngineSection({ api, onOpenSection }: {
   api: EngineApi;
   onOpenSection?: (id: EngineJumpId) => void;
 }): React.JSX.Element {
+  const active = useSettingsSectionActive();
   const [view, setView] = React.useState<EngineStatusView | null>(null);
   const [prefs, setPrefs] = React.useState<Preferences | null>(null);
   const [error, setError] = React.useState("");
@@ -91,6 +92,7 @@ export function EngineSection({ api, onOpenSection }: {
   }, [api]);
 
   React.useEffect(() => {
+    if (!active) return;
     refresh();
     void api.settings
       .getPreferences()
@@ -99,7 +101,7 @@ export function EngineSection({ api, onOpenSection }: {
     // 每 5 秒自刷新：引擎状态是"活的"，看一次就定格的数字容易误导。
     const timer = setInterval(refresh, 5_000);
     return () => clearInterval(timer);
-  }, [api, refresh]);
+  }, [active, api, refresh]);
 
   /** 开关是"能力开关"：关掉后她不再收窄工具面、也不再提建议。保存失败要退回。 */
   const toggleSoul = (next: boolean): void => {

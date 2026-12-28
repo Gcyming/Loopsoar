@@ -7,6 +7,21 @@
  */
 import type { TabState } from "./types.js";
 
+/** 浏览器宿主用这个哨兵表示当前显示的是全局用户标签组。 */
+export const USER_TABS_VISIBLE_SESSION = "__user_tabs__";
+
+/**
+ * 顶栏「＋」只有在真正进入任务工作区时才创建任务内 Agent 页。
+ * 只要当前可见组仍是用户标签，即使系统里存在任务工作区，也必须新建普通标签页。
+ */
+export function isInsideTaskWorkspace(
+  visibleSession: string | null,
+  tasks: readonly { sessionId: string; tabs: TabState[] }[],
+): boolean {
+  if (!visibleSession || visibleSession === USER_TABS_VISIBLE_SESSION) return false;
+  return tasks.some((task) => task.sessionId === visibleSession && task.tabs.length > 0);
+}
+
 export interface SplitAgentTabsResult {
   /** 普通标签：用户自己打开/导航的标签，原顺序不变。 */
   user: TabState[];

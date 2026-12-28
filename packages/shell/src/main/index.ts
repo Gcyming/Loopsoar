@@ -25,6 +25,7 @@ import { type AuditEntry, type TrustedIpcDeps } from "./trustedIpc.js";
 import { createBootTrace, ensureLoopsoarDirs } from "./boot.js";
 import { resolveUiDistDir, uiDistCandidates } from "./uiProtocol.js";
 import { createCoreServices } from "./coreServices.js";
+import { createMemoryReranker } from "./memoryRerank.js";
 import { installKernelEventLogPersistence } from "./kernelEventLog.js";
 import { TaskForkCoordinator } from "./taskForks.js";
 import { iconPath, preloadPath, openDirectoryNative } from "./mainPaths.js";
@@ -50,7 +51,7 @@ import { createToastWindow } from "./toastWindow.js";
 import { createAgentPointerWindow, pointerAreaForWindow, type AgentPointerController } from "./agentPointerWindow.js";
 import { registerCompactDomain } from "./domains/compact.js";
 import { registerBrowserDomain } from "./domains/browserAdapter.js";
-import { registerWindowDomain } from "./domains/window.js";
+import { registerWindowDomain } from "./domains/window.js"; import { registerTranslationDomain } from "./domains/translation.js";
 import {
   loadProviderConfig,
   registerSettingsDomain,
@@ -69,7 +70,7 @@ import { createLoopRuntime } from "./loopRuntime.js";
 import { registerLoopDomain } from "./domains/loop.js";
 import { createScheduledTaskRuntime } from "./scheduledTaskRuntime.js";
 import { createLazyNotificationRuntime } from "./notificationRuntime.js";
-import { ensureSingleInstance } from "./singleInstance.js";
+import { ensureSingleInstance, releaseSingleInstanceLock } from "./singleInstance.js";
 import { createBrowserExternalLinks } from "./browserExternalLinks.js";
 import { createRendererPusher, replayBrowserState } from "./rendererBus.js";
 import { AskBus } from "./askBus.js";
@@ -147,10 +148,12 @@ import { registerFsDomain } from "./domains/fs.js";
 import { registerTerminalDomain } from "./domains/terminal.js";
 import { TerminalSessionManager } from "./terminalSession.js";
 import { AuditFileLogger } from "./auditFile.js";
-import { redactDeep } from "./logRedaction.js";
+import { installCredentialRuntime } from "./credentialIpcSetup.js";
+import { registerBrowserExtensionStoreIpc } from "./browserExtensionIpc.js";
 import { runUpgradeBackupSafe } from "./dataBackup.js";
 import { installMainLogIfPackaged } from "./mainLog.js";
-import { createCrashLog } from "./crashLog.js";
+import { installMainCrashHooks } from "./mainCrashHooks.js";
+import { buildPreloadBindings } from "./preloadBindings.js";
 import { createQuitConfirm, installQuitGuard } from "./quitGuard.js";
 import { startJobGuardForApp } from "./jobGuardRuntime.js";
 import { applyChromiumSwitches } from "./chromiumSwitches.js";
@@ -173,7 +176,10 @@ protocol.registerSchemesAsPrivileged([
 // 覆盖值必须归一为绝对路径（app.setPath 只接受绝对路径，相对值会启动即报错）。
 const dataDir = configureUserData(app, APP_NAME, process.env.LOOPSOAR_DATA_DIR);
 // Windows 任务栏/通知身份必须与品牌 appId 一致，否则显示 Electron 默认图标且可能错误分组。
-app.setName(APP_NAME); if (process.platform === "win32" && app.isPackaged) app.setAppUserModelId(APP_ID);
+// 开发态（pnpm dev，未打包的 electron.exe）同样要设：不设时任务栏按 electron.exe 的身份取原子图标，
+// 窗口自己的 icon 选项只在标题栏生效；实测设成品牌 appId 后，dev 任务栏也显示 Loopsoar 图标，
+// 且与正式版（打包后同一 appId）分组身份一致。
+app.setName(APP_NAME); if (process.platform === "win32") app.setAppUserModelId(APP_ID);
 installCrashReporter(crashReporter, APP_NAME, app.isPackaged);
 // 模块顶层工作到此结束（import 图求值 + 协议声明 + userData 落位）；@Xms 即「进程启动→JS 入口就绪」。
 bootTrace.mark("module-eval");
@@ -191,15 +197,6 @@ const deps: TrustedIpcDeps = {
     auditFile?.append(entry);
   },
 };
-
-/** preload 白名单数据：经 additionalArguments 注入 CJS 预加载脚本。 */
-function buildBindings(): { channel: string; domain: string; method: string }[] {
-  return Object.entries(CHANNEL_BINDINGS).map(([channel, b]) => ({
-    channel,
-    domain: b.domain,
-    method: b.method,
-  }));
-}
 
 const sendToRenderer = createRendererPusher(() => BrowserWindow.getAllWindows());
 let mainWindow: BrowserWindow | null = null;
@@ -275,7 +272,7 @@ function createMainWindow(): void {
     appName: APP_NAME,
     protocol: PROTOCOL,
     events: EVENTS,
-    bindings: buildBindings,
+    bindings: () => buildPreloadBindings(CHANNEL_BINDINGS),
     iconPath,
     preloadPath,
     bootTrace,
@@ -318,31 +315,7 @@ app.whenReady().then(async () => {
     const backgroundTasks = new BackgroundTaskManager();
     app.on("will-quit", () => backgroundTasks.killAll());
   // 崩溃取证：原生 AV 进程直接退出，JS 抓不到；先把可捕获的进程/渲染器死亡与未处理异常写盘。
-  const crashLog = createCrashLog({
-    dataDir: dirs.dataDir,
-    version: APP_VERSION,
-    versions: process.versions,
-    platform: process.platform,
-    arch: process.arch,
-  });
-  const writeCrashLog = (kind: string, detail: unknown): void => {
-    crashLog.write(kind, detail);
-    console.error("[Loopsoar]", kind, redactDeep(detail));
-  };
-  process.on("uncaughtException", (err) => writeCrashLog("uncaughtException", { message: err.message, stack: err.stack }));
-  process.on("unhandledRejection", (reason) => writeCrashLog("unhandledRejection", reason instanceof Error ? { message: reason.message, stack: reason.stack } : reason));
-  app.on("child-process-gone", (_event, details) => writeCrashLog("child-process-gone", details));
-  app.on("web-contents-created", (_event, contents) => {
-    contents.on("render-process-gone", (_evt, details) => {
-      let url = "";
-      try {
-        url = contents.getURL();
-      } catch {
-        // 已销毁
-      }
-      writeCrashLog("render-process-gone", { url, ...details });
-    });
-  });
+  installMainCrashHooks({ dataDir: dirs.dataDir, version: APP_VERSION, versions: process.versions, platform: process.platform, arch: process.arch, app });
   // 审计落盘：<dataDir>/logs/audit-YYYYMMDD.jsonl（重启可查；失败不影响主流程）
   auditFile = new AuditFileLogger({ dir: path.join(dirs.dataDir, "logs") });
   bootTrace.mark("data-dirs");
@@ -360,7 +333,7 @@ app.whenReady().then(async () => {
 
   const core = await createCoreServices({ dirs, appVersion: APP_VERSION, bootTrace, pushToRenderer, safeStorage, isPackaged: app.isPackaged, onAskUser: notificationRuntime.ask });
   const {
-    platform, registry, sandbox, secrets, providers, buildLlmFromActive, memory, askBus, loopRuntime,
+    platform, registry, sandbox, secrets, providers, buildLlmFromActive, buildLlmForProvider, memory, askBus, loopRuntime,
     sessions, workspaces, worktreesRoot, bookmarks, shortcuts, resolveSessionRoot, terminals, extensions,
     skills, subagentTasks, mcp, agents, agentStore, reloadAgentProfiles, defaultAgent, kernel, runLog, spills, trees, browserGrants, soulLedger, soulGaps,
   } = core; setE2eTerminals(terminals);
@@ -415,11 +388,29 @@ app.whenReady().then(async () => {
       llmRef = buildLlmFromActive();
     },
     // 偏好保存 → 应用工作区根 / 记忆库位置
-    onPreferencesSaved: (prefs: { workspaceRoot?: string; memoryStorePath?: string }) => {
+    onPreferencesSaved: (prefs: {
+      workspaceRoot?: string;
+      memoryStorePath?: string;
+      memoryMergeMaxChars?: number;
+      memoryRerankMaxCandidates?: number;
+      memoryRerankMaxCandidateChars?: number;
+    }) => {
       const nextRoot = prefs.workspaceRoot?.trim() || process.cwd();
       if (nextRoot !== workspaceRoot) { workspaceRoot = nextRoot; settingsDeps.workspaceRoot = nextRoot; sandbox.setWorkspaceRoot(nextRoot); }
       const nextMemory = prefs.memoryStorePath?.trim() || path.join(dirs.dataDir, "memory", "memory.json");
       if (nextMemory !== memory.filePath) void memory.relocate(nextMemory);
+      memory.configure({
+        mergeMaxChars: prefs.memoryMergeMaxChars,
+        rerankMaxCandidates: prefs.memoryRerankMaxCandidates,
+        rerankMaxCandidateChars: prefs.memoryRerankMaxCandidateChars,
+      });
+      // 适配器的候选数与单条字符预算在创建时固化为 policy，保存设置后重建以即时生效。
+      memory.setReranker(
+        createMemoryReranker(() => llmRef, {
+          maxCandidates: prefs.memoryRerankMaxCandidates,
+          maxCandidateChars: prefs.memoryRerankMaxCandidateChars,
+        }),
+      );
     },
     onPermissionsSaved: (permissions: { workspaceRoots: string[] }) => sandbox.setAllowedDirs(permissions.workspaceRoots.map((dir: string) => path.resolve(dir))),
   };
@@ -682,12 +673,12 @@ app.whenReady().then(async () => {
   const chromePopover = createChromePopoverManager({
     getMainWindow: () => mainWindow,
     loadUrlFor: (kind, lang, params) =>
-      `${PROTOCOL}://app/index.html?popover=${kind}${lang ? `&lang=${encodeURIComponent(lang)}` : ""}${params?.tabId ? `&tabId=${encodeURIComponent(params.tabId)}` : ""}`,
+      `${PROTOCOL}://app/index.html?popover=${kind}${lang ? `&lang=${encodeURIComponent(lang)}` : ""}${params?.tabId ? `&tabId=${encodeURIComponent(params.tabId)}` : ""}${params?.url ? `&url=${encodeURIComponent(params.url)}` : ""}`,
     preloadPath: preloadPath(),
     // 浮层关闭（Esc/失焦/hover 离开/切 kind）→ 通知渲染层同步状态，支持「已展开时点击一次即收起」
     onClosed: () => pushToRenderer("chrome:popoverClosed", {}),
     additionalArguments: [
-      `--loopsoar-bindings=${JSON.stringify(buildBindings())}`,
+      `--loopsoar-bindings=${JSON.stringify(buildPreloadBindings(CHANNEL_BINDINGS))}`,
       `--loopsoar-events=${JSON.stringify(EVENTS)}`,
     ],
   });
@@ -705,7 +696,7 @@ app.whenReady().then(async () => {
     // 最小化/还原衔接：窗口截图交给渲染层做「内容连续」的过渡（避免大 UI 逐帧重排掉帧）。
     onTransition: (payload) => pushToRenderer("chrome:agentWindowTransition", payload),
     additionalArguments: [
-      `--loopsoar-bindings=${JSON.stringify(buildBindings())}`,
+      `--loopsoar-bindings=${JSON.stringify(buildPreloadBindings(CHANNEL_BINDINGS))}`,
       `--loopsoar-events=${JSON.stringify(EVENTS)}`,
     ],
     // 不传 onClosed：registerAgentWindowDomain 内部已订阅并 push chrome:agentWindowClosed（避免双推）
@@ -939,7 +930,7 @@ app.whenReady().then(async () => {
     },
   });
   installAgentsWiring({ ...deps, configDir: dirs.configDir, agents, agentStore, reloadAgentProfiles, push: pushToRenderer });
-  registerSettingsDomain(settingsDeps); installRemoteGateway({ dataDir: dirs.dataDir, configDir: dirs.configDir, version: APP_VERSION, sessions, kernel, chat: chatService, captureScreen: captureScreenWithElectron, runLog, providers, workspaces, effort: () => loadPreferences(dirs.configDir).reasoningEffort || null, asks: { list: () => askBus.list(), respond: (input: { requestId: string; answer?: string; selected?: string[] }) => askBus.resolve(input.requestId, { ...(input.answer ? { answer: input.answer } : {}), ...(input.selected && input.selected.length > 0 ? { choices: input.selected } : {}) }) }, applyLaunchAtLogin: (enabled: boolean) => { applyLoginItem(app, enabled, app.isPackaged ? {} : { path: process.execPath, args: ["--no-sandbox", fileURLToPath(import.meta.url)] }); }, allowedRoots: () => { const ws = loadPreferences(dirs.configDir).workspaceRoot; return ws ? [ws] : [dirs.dataDir]; }, prefs: () => loadPreferences(dirs.configDir) });
+  registerSettingsDomain(settingsDeps); installRemoteGateway({ dataDir: dirs.dataDir, configDir: dirs.configDir, version: APP_VERSION, sessions, kernel, chat: chatService, captureScreen: captureScreenWithElectron, runLog, providers, workspaces, effort: () => loadPreferences(dirs.configDir).reasoningEffort || null, asks: { list: () => askBus.list(), respond: (input: { requestId: string; answer?: string; selected?: string[] }) => askBus.resolve(input.requestId, { ...(input.answer ? { answer: input.answer } : {}), ...(input.selected && input.selected.length > 0 ? { choices: input.selected } : {}) }) }, applyLaunchAtLogin: (enabled: boolean) => { applyLoginItem(app, enabled, { name: APP_ID, ...(app.isPackaged ? {} : { path: process.execPath, args: ["--no-sandbox", fileURLToPath(import.meta.url)] }) }); }, allowedRoots: () => { const ws = loadPreferences(dirs.configDir).workspaceRoot; return ws ? [ws] : [dirs.dataDir]; }, prefs: () => loadPreferences(dirs.configDir) });
   const ruleCandidates = new RuleCandidateStore(path.join(dirs.dataDir, "rules", "candidates.json"));
   installSoulSignalsFrom({ rules: ruleCandidates, skills, memory, gaps: soulGaps }); // 建议信号源（store 晚于 ChatService）
   // 引擎总览：机器现状 + 小芽摘要（同一时刻采样；读不到就当没有）。
@@ -1120,22 +1111,12 @@ app.whenReady().then(async () => {
         })
         .filter((task) => task.tabs.length > 0),
   });
-  // 浏览器页 preload 的「应用商店安装」通道：不进入受信 IPC 契约（发送者不是 loopsoar://），
-  // 先校验发送者必须是本应用的浏览器标签页，再走 BrowserExtensionHost（含 Chrome/Edge 商店下载）。
-  ipcMain.handle("loopsoar-browser:install-extension", async (event, payload) => {
-    if (!browserHost?.hasWebContents(event.sender.id)) {
-      return { ok: false, error: "来源不是 Loopsoar 浏览器标签页" };
-    }
-    const raw = (payload ?? {}) as { id?: unknown };
-    const id = typeof raw.id === "string" ? raw.id.trim() : "";
-    if (!/^[a-p]{32}$/.test(id)) return { ok: false, error: "扩展 ID 非法" };
-    try {
-      const extension = await browserExtensions.installFromStore(id);
-      return { ok: true, id: extension.id, name: extension.name, version: extension.version };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
-  });
+  const isBrowserContents = (id: number) => browserHost?.hasWebContents(id) ?? false;
+  registerBrowserExtensionStoreIpc({ ipc: ipcMain, hasWebContents: isBrowserContents, installer: browserExtensions });
+  installCredentialRuntime({
+    dataDir: dirs.dataDir, hasWebContents: isBrowserContents, auditLog: auditFile, ipc: ipcMain, safeStorage,
+    onOpenManager: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("loopsoar:credentials:openManager", {}); },
+  }, deps);
   registerTerminalDomain(deps, terminals);
   registerLoopDomain(deps, loopRuntime, dirs.dataDir);
   registerAskDomain(deps, askBus);
@@ -1238,7 +1219,7 @@ app.whenReady().then(async () => {
   });
   // 图片域：读取（附件缩略图）+ 剪贴板图片落盘（写 <dataDir>/pasted-images/）
   registerFsDomain({ ...deps, dataDir: dirs.dataDir }); registerDeviceDomain({ ...deps, dataDir: dirs.dataDir }); // 远程设备访问（档位/配对/锁定）
-  documents.register(deps);
+  documents.register(deps); registerTranslationDomain({ ...deps, configDir: dirs.configDir, getBrowser: () => browserHost, providers, buildLlmForProvider });
   registerMcpDomain({
     ...deps,
     mcp,
@@ -1335,7 +1316,9 @@ app.whenReady().then(async () => {
   } catch (err) {
     // 启动失败必须「可见地失败」：打印原因并退出，绝不挂起成无窗口进程
     console.error("[Loopsoar] 启动失败：", err);
-    app.quit();
+    // app.exit 不触发 will-quit；先释放 PID 锁，避免留下指向已退出进程的 instance.lock。
+    releaseSingleInstanceLock(dataDir);
+    app.exit(1);
   }
 });
 app.on("window-all-closed", () => {

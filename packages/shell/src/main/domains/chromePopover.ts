@@ -28,6 +28,8 @@ export interface ChromePopoverOpenPayload {
   lang?: "zh-CN" | "en-US";
   /** tabmenu 专用：被右键的标签 id。 */
   tabId?: string;
+  /** translation 专用：目标页面地址。 */
+  url?: string;
 }
 
 export interface ChromePopoverDomainDeps extends TrustedIpcDeps {
@@ -62,6 +64,30 @@ function withMainSenderGuard(deps: ChromePopoverDomainDeps): TrustedIpcDeps {
               reason: "仅主窗口可打开工具栏浮层",
             });
             throw new Error("IPC 拒绝：仅主窗口可打开工具栏浮层");
+          }
+          return fn(event, payload);
+        });
+      },
+    },
+  };
+}
+
+/** 只接受当前显示中的浮层子窗口：高度汇报不能由主窗口或其他浮层伪造。 */
+function withPopoverSenderGuard(deps: ChromePopoverDomainDeps, manager: ChromePopoverManager): TrustedIpcDeps {
+  return {
+    audit: deps.audit,
+    ipc: {
+      handle(channel, fn) {
+        deps.ipc.handle(channel, async (event, payload) => {
+          const senderId = (event as { sender?: { id?: number } } | null)?.sender?.id;
+          if (typeof senderId !== "number" || !manager.ownsWebContents(senderId)) {
+            deps.audit({
+              channel,
+              sender: typeof senderId === "number" ? String(senderId) : "-",
+              status: "rejected",
+              reason: "仅当前浮层窗口可调整自身高度",
+            });
+            throw new Error("IPC 拒绝：仅当前浮层窗口可调整自身高度");
           }
           return fn(event, payload);
         });
@@ -112,7 +138,8 @@ export function registerChromePopoverDomain(
     }
     const lang = input.lang === "zh-CN" || input.lang === "en-US" ? input.lang : undefined;
     const tabId = typeof input.tabId === "string" && input.tabId.length > 0 ? input.tabId : undefined;
-    const opened = manager.open({ kind: input.kind as ChromePopoverKind, anchor: input.anchor as PopoverRect, lang, tabId });
+    const url = typeof input.url === "string" && input.url.length > 0 ? input.url : undefined;
+    const opened = manager.open({ kind: input.kind as ChromePopoverKind, anchor: input.anchor as PopoverRect, lang, tabId, url });
     if (opened.ok) pushKind(input.kind as ChromePopoverKind);
     return opened;
   });
@@ -136,7 +163,8 @@ export function registerChromePopoverDomain(
     }
     const lang = input.lang === "zh-CN" || input.lang === "en-US" ? input.lang : undefined;
     const tabId = typeof input.tabId === "string" && input.tabId.length > 0 ? input.tabId : undefined;
-    const result = manager.open({ kind: input.kind as ChromePopoverKind, anchor: input.anchor as PopoverRect, lang, tabId });
+    const url = typeof input.url === "string" && input.url.length > 0 ? input.url : undefined;
+    const result = manager.open({ kind: input.kind as ChromePopoverKind, anchor: input.anchor as PopoverRect, lang, tabId, url });
     if (result.ok) pushKind(input.kind as ChromePopoverKind);
     return { ...result, open: result.ok };
   });
@@ -144,6 +172,11 @@ export function registerChromePopoverDomain(
   handleTrusted(deps, "ui:closePopover", () => {
     manager.close(true);
     return { ok: true };
+  });
+
+  handleTrusted(withPopoverSenderGuard(deps, manager), "ui:resizePopover", (payload) => {
+    const { height } = payload as { height: number };
+    return manager.resize(height);
   });
 
   handleTrusted(deps, "ui:popoverAction", (payload) => {

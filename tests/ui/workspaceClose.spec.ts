@@ -25,13 +25,16 @@ describe("Agent 工作区 · 关闭入口", () => {
     expect(source).toContain("closeTab(p.payload.tabId)");
   });
 
-  it("折叠 chip 自身也有整组关闭入口，会话列表有任务/分支标记", () => {
+  it("折叠 chip 统一进入任务浮层，整组操作留在浮层内，会话列表有任务/分支标记", () => {
     const tabs = read(path.join("packages", "ui", "src", "BrowserTabs.tsx"));
-    expect(tabs).toContain("workspace-chip-close");
-    expect(tabs).toContain("onCloseWorkspace");
+    expect(tabs).toContain('data-workspace-chip="1"');
+    expect(tabs).toContain("onClick={onToggleWorkspace}");
+    expect(tabs).not.toContain("workspace-chip-close");
+    const popover = read(path.join("packages", "ui", "src", "PopoverApp.tsx"));
+    expect(popover).toContain('data-workspace-new-task="1"');
+    expect(popover).toContain('data-workspace-exit="2"');
     const app = read(path.join("packages", "ui", "src", "App.tsx"));
     expect(app).toContain("closeAgentWorkspace");
-    expect(app).toContain("onCloseWorkspace={closeAgentWorkspace}");
     const list = read(path.join("packages", "ui", "src", "SessionListPanel.tsx"));
     expect(list).toContain("session-task-badge");
     expect(list).toContain("session-fork-badge");

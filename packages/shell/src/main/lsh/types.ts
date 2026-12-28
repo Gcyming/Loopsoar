@@ -5,7 +5,7 @@
  * 两边都只 import 这里的类型，类型在编译后会被完全擦除。
  */
 import type { Writable } from "node:stream";
-import type { ExecIo, ShellState } from "./exec.js";
+import type { ExecIo, ShellState, StdinCursor } from "./exec.js";
 
 export interface BuiltinIo {
   state: ShellState;
@@ -25,7 +25,7 @@ export interface BuiltinIo {
    * `lines` 是预先切好的行（exec 侧按 heredoc / here-string / `< file` / 管道切分），
    * `pos` 是下一行下标。
    */
-  stdinCursor?: { lines: string[]; pos: number };
+  stdinCursor?: StdinCursor;
   /**
    * 派发执行一条命令（由 exec 注入）。
    *

@@ -31,7 +31,18 @@ function optsWithAllTools(): ToolLoopOpts {
   } as ToolLoopOpts;
 }
 
-describe("器魂决策真的能收窄工具面", () => {
+describe("器魂自动决策不再夺取工具面控制权", () => {
+  it("即使关键词给出阶段建议，真实聊天层也不会据此隐藏内置工具", () => {
+    for (const text of [
+      "帮我把这个网页的表格整理成 excel",
+      "搜一下最近的 AI 新闻",
+      "帮我看下 package.json",
+      "解释这段代码",
+    ]) {
+      expect(blockedBySoul(decide(text)), text).toBeNull();
+    }
+  });
+
   it("代劳：只保留选中那几路的锋刃，其余一律看不见", () => {
     const decision = decide("帮我把这个网页的表格整理成 excel");
     const stages = toLoopStages(decision);

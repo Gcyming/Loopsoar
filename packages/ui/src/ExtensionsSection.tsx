@@ -29,7 +29,7 @@ const S = {
     fontSize: 13,
     cursor: "pointer",
   },
-  btnPrimary: { borderColor: BRAND.ochre, color: BRAND.ochre, fontWeight: 600 },
+  btnPrimary: { borderColor: BRAND.borderStrong, color: BRAND.ochre, fontWeight: 600 },
   btnSmall: { padding: "3px 8px", fontSize: 12 },
   input: {
     flex: 1,
@@ -404,7 +404,7 @@ export default function ExtensionsSection({ onError }: ExtensionsSectionProps): 
       ) : null}
 
       {pending ? (
-        <div style={{ ...S.sectionCard, borderColor: BRAND.ochre }}>
+        <div style={{ ...S.sectionCard, borderColor: BRAND.borderStrong }}>
           <div style={S.rowBetween}>
             <span style={S.metaTitle}>{tr("settings.extensions.confirmTrustTitle")}</span>
             <span style={S.tag}>{pending.trust.publisher ?? tr("settings.extensions.publisher")}</span>

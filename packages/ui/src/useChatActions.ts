@@ -43,7 +43,6 @@ export interface UseChatActionsOptions {
   reasoningEffort: string;
   activeWorkspaceId: string | null;
   tabs: TabState[];
-  tabSessionRef: MutableRef<Map<string, string>>;
   writeSessionMessages: (sessionId: string, next: ChatMessage[]) => void;
   setSessions: React.Dispatch<React.SetStateAction<SessionMeta[]>>;
   setCurrentSession: (value: string | null) => void;
@@ -88,7 +87,6 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
     reasoningEffort,
     activeWorkspaceId,
     tabs,
-    tabSessionRef,
     writeSessionMessages,
     setSessions,
     setCurrentSession,
@@ -108,6 +106,8 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
 
   /** 用户在本会话点过「停止」的标记：收尾时保留待发队列但不再自动续发。 */
   const stopRequestedRef = React.useRef<Set<string>>(new Set());
+  /** 回滚/重生成串行化：本地 IPC 往返期间禁用同一会话的重复触发，避免并发截断与重发。 */
+  const rollbackPendingRef = React.useRef<Set<string>>(new Set());
 
   /** 发送一条文本：立即渲染用户消息 + 助手占位（不等首字），再发起流式请求。 */
   const sendText = useCallback(
@@ -146,8 +146,10 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
           model: executor?.()?.model ?? provider?.model ?? undefined,
         },
       ]);
-      setBusy(true);
-      setNotice("");
+      if (sid === sessionIdRef.current) {
+        setBusy(true);
+        setNotice("");
+      }
       void api.chat
         .stream({ message: text, sessionId: sid, mode, reasoningEffort: reasoningEffort || undefined })
         .then((result) => {
@@ -168,6 +170,7 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
           meta.activeId = previousMeta.activeId;
           meta.startedAt = previousMeta.startedAt;
           meta.firstTokenAt = previousMeta.firstTokenAt;
+          meta.stopping = previousMeta.stopping;
           if (sid === sessionIdRef.current) {
             setBusy(previousMeta.busy);
             setNotice(`发送失败：${err instanceof Error ? err.message : String(err)}`);
@@ -193,7 +196,10 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
     if (!sid) throw new Error("创建会话失败");
     sessionIdRef.current = sid;
     const boundTabId = tabs.find((tab) => tab.active)?.id;
-    if (boundTabId) tabSessionRef.current.set(boundTabId, sid);
+    if (boundTabId) {
+      // 关系落到 BrowserHost 并等待主进程确认；只写本地 Map 会在重启/切标签时丢失。
+      await api.browser.bindTabSession({ tabId: boundTabId, sessionId: sid });
+    }
     writeSessionMessages(sid, []);
     setSessions(created.sessions);
     setCurrentSession(sid);
@@ -323,12 +329,35 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
         .slice(0, idx)
         .filter((m) => m.role === "user" || (m.role === "assistant" && m.status !== "error")).length;
       const sid = sessionIdRef.current;
-      if (sid) updateSessionMessages(sid, (prev) => prev.slice(0, idx));
-      setInput(target.text);
-      setNotice("已回滚到该消息，内容已放回输入框");
-      void api?.chat.rollback({ keepCount, sessionId: sessionIdRef.current ?? undefined }).catch(() => {});
+      if (!sid || !api || rollbackPendingRef.current.has(sid)) return;
+      rollbackPendingRef.current.add(sid);
+      setNotice("正在回滚…");
+      void api.chat
+        .rollback({ keepCount, sessionId: sid })
+        .then((result) => {
+          if (!result.ok) {
+            if (sessionIdRef.current === sid) setNotice("回滚失败：会话不存在或已被删除");
+            return;
+          }
+          updateSessionMessages(sid, (prev) => {
+            const at = prev.findIndex((message) => message.id === targetId);
+            return at >= 0 ? prev.slice(0, at) : prev;
+          });
+          if (sessionIdRef.current === sid) {
+            setInput(target.text);
+            setNotice("已回滚到该消息，内容已放回输入框");
+          }
+        })
+        .catch((err: unknown) => {
+          if (sessionIdRef.current === sid) {
+            setNotice(`回滚失败：${err instanceof Error ? err.message : String(err)}`);
+          }
+        })
+        .finally(() => {
+          rollbackPendingRef.current.delete(sid);
+        });
     },
-    [api, busy, messages, updateSessionMessages],
+    [api, busy, messages, setInput, setNotice, updateSessionMessages],
   );
 
   /** 重新生成：回滚到上一条用户消息并重发（复用现有 rollback + sendText 通道）。 */
@@ -350,15 +379,38 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
       }
       if (userIdx < 0) return;
       const text = messages[userIdx].text;
+      const userId = messages[userIdx].id;
       const keepCount = messages
         .slice(0, userIdx)
         .filter((m) => m.role === "user" || (m.role === "assistant" && m.status !== "error")).length;
       const sid = sessionIdRef.current;
-      if (sid) updateSessionMessages(sid, (prev) => prev.slice(0, userIdx));
-      void api?.chat.rollback({ keepCount, sessionId: sessionIdRef.current ?? undefined }).catch(() => {});
-      window.setTimeout(() => sendText(text), 80);
+      if (!sid || !api || rollbackPendingRef.current.has(sid)) return;
+      rollbackPendingRef.current.add(sid);
+      setNotice("正在重新生成…");
+      void api.chat
+        .rollback({ keepCount, sessionId: sid })
+        .then((result) => {
+          if (!result.ok) {
+            if (sessionIdRef.current === sid) setNotice("重新生成失败：会话不存在或已被删除");
+            return;
+          }
+          updateSessionMessages(sid, (prev) => {
+            const at = prev.findIndex((message) => message.id === userId);
+            return at >= 0 ? prev.slice(0, at) : prev;
+          });
+          // 回滚确认后再发送；显式带入 sid，异步期间切到别的会话也不会发错。
+          sendText(text, sid);
+        })
+        .catch((err: unknown) => {
+          if (sessionIdRef.current === sid) {
+            setNotice(`重新生成失败：${err instanceof Error ? err.message : String(err)}`);
+          }
+        })
+        .finally(() => {
+          rollbackPendingRef.current.delete(sid);
+        });
     },
-    [api, busy, messages, sendText, updateSessionMessages],
+    [api, busy, messages, sendText, setNotice, updateSessionMessages],
   );
 
   const stop = useCallback((): void => {
@@ -470,8 +522,9 @@ export function useChatActions(options: UseChatActionsOptions): ChatActions {
       if (!next) return;
       writePending(sessionId, removePending(requeued, next.id));
       window.setTimeout(() => {
-        sendText(next.text);
-        setNotice("本轮已结束，待发指令已自动续发");
+        // 显式带上原会话：用户可能在 120ms 缓冲期内切走，不能把消息发进新的当前会话。
+        sendText(next.text, sessionId);
+        if (sessionIdRef.current === sessionId) setNotice("本轮已结束，待发指令已自动续发");
       }, 120);
     },
     [readPending, sendText, writePending],

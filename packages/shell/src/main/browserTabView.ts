@@ -16,6 +16,7 @@ interface TabEntryLike {
   audible?: boolean;
   muted?: boolean;
   pinned?: boolean;
+  sessionId?: string;
 }
 
 export function toTabStates(group: { tabs: Map<string, TabEntryLike>; activeId?: string | null }): TabState[] {
@@ -33,6 +34,7 @@ export function toTabStates(group: { tabs: Map<string, TabEntryLike>; activeId?:
     audible: entry.audible === true,
     muted: entry.muted === true,
     pinned: entry.pinned === true,
+    ...(entry.sessionId ? { sessionId: entry.sessionId } : {}),
   })) as TabState[];
 }
 

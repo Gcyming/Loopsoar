@@ -17,6 +17,7 @@ import { Icon } from "./Icon.js";
 import { useT } from "./i18n.js";
 import type { AgentSummary, CliModelOption, LoopsoarAPI } from "./types.js";
 import CliModelList from "./CliModelList.js";
+import MenuEmptyAction from "./MenuEmptyAction.js";
 
 export interface ExecutorGroupProps {
   api: LoopsoarAPI | null;
@@ -29,6 +30,8 @@ export interface ExecutorGroupProps {
   renderBuiltinModels?: (agentId: string) => React.ReactNode;
   /** 接入成功后回调（父组件刷新智能体列表）。 */
   onCliConnected?: () => void;
+  /** 没有任何智能体时，空态直接开到供应商设置。 */
+  onManage?: () => void;
   /** 搜索词：同时过滤智能体名与模型名。 */
   query?: string;
   itemStyle: React.CSSProperties;
@@ -42,6 +45,12 @@ interface CliModelState {
   note: string;
   loading: boolean;
   error?: string;
+  /** 同一个智能体可能被编辑成另一条命令；旧请求的结果不能贴到新连接上。 */
+  signature: string;
+}
+
+function connectionSignature(agent: AgentSummary): string {
+  return JSON.stringify([agent.cliKind ?? "", agent.cliBin ?? "", agent.cliArgs ?? []]);
 }
 
 export default function ExecutorGroup({
@@ -51,6 +60,7 @@ export default function ExecutorGroup({
   onChooseAgentModel,
   renderBuiltinModels,
   onCliConnected,
+  onManage,
   query = "",
   itemStyle,
   activeItemStyle,
@@ -61,6 +71,7 @@ export default function ExecutorGroup({
   /** 展开的智能体 id（同一时刻只展开一个：菜单高度有限）。 */
   const [expanded, setExpanded] = React.useState<string | null>(null);
   const [cliModels, setCliModels] = React.useState<Record<string, CliModelState>>({});
+  const modelRequests = React.useRef<Record<string, number>>({});
   /**
    * 「接入 CLI」的输入：用户只需要打**启动名**（claude / hermes / aider），
    * 与他在终端里敲的那一下完全一致 —— 不需要知道参数、路径、kind。
@@ -96,20 +107,35 @@ export default function ExecutorGroup({
 
   /** 展开某个外部 CLI 时才拉它的模型（不在菜单打开时就预拉全部：那会 spawn 一堆进程）。 */
   const loadCliModels = React.useCallback(
-    (agent: AgentSummary): void => {
+    (agent: AgentSummary, force = false, automatic = false): void => {
       if (!api || !agent.cliKind) return;
-      const known = cliModels[agent.id];
-      if (known && (known.loading || known.models.length > 0)) return;
-      setCliModels((prev) => ({ ...prev, [agent.id]: { models: [], note: "", loading: true } }));
+      const signature = connectionSignature(agent);
+      const cached = cliModels[agent.id];
+      const known = cached?.signature === signature ? cached : undefined;
+      if (!force && known && (known.loading || known.models.length > 0 || automatic)) return;
+      const ticket = (modelRequests.current[agent.id] ?? 0) + 1;
+      modelRequests.current[agent.id] = ticket;
+      setCliModels((prev) => ({
+        ...prev,
+        [agent.id]: { models: known?.models ?? [], note: known?.note ?? "", loading: true, signature },
+      }));
       void api.agents
         .cliModels({ kind: agent.cliKind, ...(agent.cliBin ? { bin: agent.cliBin } : {}) })
         .then((result) => {
+          if (modelRequests.current[agent.id] !== ticket) return;
           setCliModels((prev) => ({
             ...prev,
-            [agent.id]: { models: result.models ?? [], note: result.note ?? "", loading: false },
+            [agent.id]: {
+              models: result.models ?? [],
+              note: result.note ?? "",
+              loading: false,
+              signature,
+              ...(!result.ok ? { error: result.note || tr("composer.executorModelFailed") } : {}),
+            },
           }));
         })
         .catch((err: unknown) => {
+          if (modelRequests.current[agent.id] !== ticket) return;
           setCliModels((prev) => ({
             ...prev,
             [agent.id]: {
@@ -117,11 +143,12 @@ export default function ExecutorGroup({
               note: "",
               loading: false,
               error: err instanceof Error ? err.message : String(err),
+              signature,
             },
           }));
         });
     },
-    [api, cliModels],
+    [api, cliModels, tr],
   );
 
   /**
@@ -140,8 +167,26 @@ export default function ExecutorGroup({
    *   · 搜索没命中名字 → 保持折叠，但**点它就直接切换执行者**（用户要的是换人，不是翻目录）。
    */
   const searching = Boolean(q);
+  // 搜索命中智能体名时模型目录会直接展开；展开动作本身也要触发读取。
+  // automatic 只读一次，空结果/失败后由用户点重试，绝不在渲染循环中反复启动 CLI。
+  React.useEffect(() => {
+    for (const agent of agents) {
+      if (!agent.cliKind) continue;
+      const isOpen = expanded === agent.id || (Boolean(q) && (agent.name.toLowerCase().includes(q) || agent.id.toLowerCase().includes(q)));
+      if (isOpen) loadCliModels(agent, false, true);
+    }
+  }, [agents, expanded, q, loadCliModels]);
   if (agents.length === 0) {
-    return <div style={{ ...itemStyle, opacity: 0.6 }}>{tr("composer.modelMenuEmpty")}</div>;
+    if (!onManage) return <div style={{ ...itemStyle, opacity: 0.6 }}>{tr("composer.modelMenuEmpty")}</div>;
+    return (
+      <MenuEmptyAction
+        title={tr("composer.modelMenuEmptyTitle")}
+        description={tr("composer.modelMenuEmpty")}
+        actionLabel={tr("composer.modelMenuEmptyAction")}
+        onAction={onManage}
+        testId="model-menu-empty-action"
+      />
+    );
   }
 
   return (
@@ -164,7 +209,8 @@ export default function ExecutorGroup({
       {agents.map((agent) => {
         const isCurrent = agent.isDefault;
         const open = hitsAgent(agent) || expanded === agent.id;
-        const state = cliModels[agent.id];
+        const rawState = cliModels[agent.id];
+        const state = rawState?.signature === connectionSignature(agent) ? rawState : undefined;
         /** 搜索时把没命中名字的智能体淡化，但保持可点（点了就是换执行者）。 */
         const dimmed = searching && !hitsAgent(agent) && !isCurrent;
         return (
@@ -210,22 +256,39 @@ export default function ExecutorGroup({
             {open ? (
               <div style={{ paddingLeft: 10 }} data-testid="executor-models">
                 {agent.cliKind ? (
-                  <>
-                    {state?.loading ? <div style={{ ...itemStyle, opacity: 0.6 }}>{tr("composer.executorModelLoading")}</div> : null}
-                    {state?.error ? <div style={{ ...itemStyle, color: "#e0574a" }}>{state.error}</div> : null}
-                    {/* 扁平列表：按提供商分类到智能体这一层就够了（用户明确要求）。 */}
-                    <CliModelList
-                      models={state?.models ?? []}
-                      selectedId={agent.cliModel}
-                      onChoose={(modelId) => onChooseAgentModel(agent.id, modelId)}
-                      query={q}
-                      itemStyle={itemStyle}
-                      activeItemStyle={activeItemStyle}
-                      nameStyle={nameStyle}
-                      badgeStyle={badgeStyle}
-                    />
-                    {state?.note ? <div style={{ ...itemStyle, opacity: 0.5, fontSize: 11 }}>{state.note}</div> : null}
-                  </>
+                  state?.loading || !state ? (
+                    <div style={{ ...itemStyle, opacity: 0.6 }}>{tr("composer.executorModelLoading")}</div>
+                  ) : (
+                    <>
+                      {state.error ? (
+                        <div role="alert" style={{ ...itemStyle, color: "#e0574a" }}>{state.error}</div>
+                      ) : (
+                        <>
+                          {/* 扁平列表：按提供商分类到智能体这一层就够了（用户明确要求）。 */}
+                          <CliModelList
+                            models={state.models}
+                            selectedId={agent.cliModel}
+                            onChoose={(modelId) => onChooseAgentModel(agent.id, modelId)}
+                            query={q}
+                            itemStyle={itemStyle}
+                            activeItemStyle={activeItemStyle}
+                            nameStyle={nameStyle}
+                            badgeStyle={badgeStyle}
+                          />
+                          {state.note ? <div style={{ ...itemStyle, opacity: 0.5, fontSize: 11 }}>{state.note}</div> : null}
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className="model-item"
+                        style={{ ...itemStyle, opacity: 0.8, fontSize: 11 }}
+                        onClick={() => loadCliModels(agent, true)}
+                        data-testid="executor-model-refresh"
+                      >
+                        {state.error || state.models.length === 0 ? tr("composer.executorModelRetry") : tr("composer.executorModelRefresh")}
+                      </button>
+                    </>
+                  )
                 ) : (
                   <>{renderBuiltinModels ? renderBuiltinModels(agent.id) : null}</>
                 )}

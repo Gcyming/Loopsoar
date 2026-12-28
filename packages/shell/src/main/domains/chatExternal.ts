@@ -14,7 +14,7 @@ import type { ChatStreamResult } from "loopsoar-services/chat";
 import type { ChunkItem } from "loopsoar-services/events";
 import type { AgentProfile } from "loopsoar-core/agentProfile";
 import { runExternalCli } from "../externalCliRunner.js";
-import { runAcpTurn } from "../acpRunner.js";
+import { resolvedAcpBin, runAcpTurn } from "../acpRunner.js";
 import { acpCommandFor, buildHandoffBlock } from "loopsoar-core/externalCli";
 
 /**
@@ -45,6 +45,8 @@ export interface ExternalTurnInput {
   /** 会话历史（仅在没有 resumeSessionId 时用于生成交接上下文）。 */
   history?: { role: "user" | "assistant"; text: string; ts?: number }[];
   sink: (item: ChunkItem) => void;
+  /** ACP 在 session/new|load 成功后就报告会话 id：调用方据此立即保存，用户随后停止也能续接。 */
+  onSessionId?: (sessionId: string) => void;
   signal?: AbortSignal;
   timeoutMs?: number;
 }
@@ -107,7 +109,10 @@ export async function runExternalTurn(input: ExternalTurnInput): Promise<Externa
       ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
       ...(input.signal ? { signal: input.signal } : {}),
       // ACP 的会话 id 与 CLI 的 id 不同源；调用方只当「续接钥匙」用。
-      onSessionId: (id) => { acpSessionId = id; },
+      onSessionId: (id) => {
+        acpSessionId = id;
+        input.onSessionId?.(id);
+      },
       onEvent: (event) => {
         switch (event.type) {
           case "text":
@@ -174,6 +179,36 @@ export async function runExternalTurn(input: ExternalTurnInput): Promise<Externa
       });
       return { result, ...(acp.sessionId ? { sessionId: acp.sessionId } : {}) };
     }
+    // 用户已经停止时，不等失败的请求再启动另一个文本进程。
+    if (input.signal?.aborted) {
+      const result: ChatStreamResult = {
+        status: "aborted",
+        reason: "用户已停止",
+        finalText: acp.text,
+        usage: { ...EMPTY_USAGE, rounds: 1, toolCalls, wallClockMs: Date.now() - startedAt },
+        chunks: [],
+        claims: [],
+      };
+      input.sink({ content: JSON.stringify(result), meta: { type: "done" } });
+      return { result, ...(acp.sessionId ? { sessionId: acp.sessionId } : {}) };
+    }
+    // 模型/档位不被当前会话接受：明确报错结束本轮，不回退文本 CLI 用默认模型偷跑。
+    // 用户选了 A 就必须跑 A；跑不了就让他看到原因并重新选择，而不是悄悄换成 B。
+    if (acp.configError) {
+      const result: ChatStreamResult = {
+        status: "error",
+        reason: acp.error ?? "模型或推理档位配置无效",
+        finalText: acp.text,
+        usage: { ...EMPTY_USAGE, rounds: 1, toolCalls, wallClockMs: Date.now() - startedAt },
+        chunks: [],
+        claims: [],
+      };
+      input.sink({
+        content: JSON.stringify({ status: result.status, reason: result.reason, finalText: result.finalText, usage: result.usage }),
+        meta: { type: "done" },
+      });
+      return { result, ...(acp.sessionId ? { sessionId: acp.sessionId } : {}) };
+    }
     // ACP 失败（进程起不来/协议不兼容）：不静默降级会让用户彻底卡住，回落到文本模式再试一次。
     input.sink({
       content: JSON.stringify({ note: `ACP 不可用（${acp.error ?? "未知原因"}），回退到命令行模式` }),
@@ -181,18 +216,21 @@ export async function runExternalTurn(input: ExternalTurnInput): Promise<Externa
     });
   }
 
+  // ACP 已自动切换过入口时，文本回退也走同一个可用 bin，而不是档案里那个失效的旧路径。
+  const textBin = (agent.cliKind ? resolvedAcpBin(agent.cliKind, agent.cliBin) : undefined) ?? agent.cliBin;
   const run = await runExternalCli({
     kind: agent.cliKind ?? "custom",
     prompt: buildPromptWithHandoff(input),
     cwd: input.cwd,
     ...(agent.cliModel ? { model: agent.cliModel } : {}),
     ...(input.reasoningEffort ? { reasoningEffort: input.reasoningEffort } : {}),
-    ...(agent.cliBin ? { bin: agent.cliBin } : {}),
+    ...(textBin ? { bin: textBin } : {}),
     ...(agent.cliArgs ? { customArgs: agent.cliArgs } : {}),
     ...(input.resumeSessionId ? { resumeSessionId: input.resumeSessionId } : {}),
     ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
     ...(input.signal ? { signal: input.signal } : {}),
     onEvent: (event) => {
+      if (input.signal?.aborted) return;
       switch (event.type) {
         case "text":
           // 正文策略：先按住第一块看它到底是不是在流式打印。
@@ -266,6 +304,7 @@ export async function runExternalTurn(input: ExternalTurnInput): Promise<Externa
       const steps = Math.min(bufferedText.length, Math.max(1, Math.round(1200 / CHUNK_MS)));
       const size = Math.max(1, Math.ceil(bufferedText.length / steps));
       for (let i = 0; i < bufferedText.length; i += size) {
+        if (input.signal?.aborted) break;
         input.sink({ content: bufferedText.slice(i, i + size), meta: { type: "chunk" } });
         await new Promise((resolve) => setTimeout(resolve, CHUNK_MS));
       }

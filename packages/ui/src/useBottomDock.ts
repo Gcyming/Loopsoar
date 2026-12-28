@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LAYOUT } from "loopsoar-contracts/layout";
 import type { LoopsoarAPI } from "./types.js";
+import { cubicBezier, MOTION_EASE } from "./motion.js";
 
 /** 终端抽屉高度持久化键（与 railParams 等本地设置一致，放 localStorage）。 */
 const TERMINAL_HEIGHT_STORAGE_KEY = "loopsoar_terminal_height";
@@ -45,8 +46,8 @@ export function useBottomDock({ api, activeTabId, setNotice }: BottomDockOptions
   const bottomRafRef = useRef<number | null>(null);
 
   // 全宽终端/DevTools 占用的底部高度 → 原生网页视图必须让出，否则面板会被 WebContentsView 盖住。
-  // 面板本身有 240ms 的高度过渡；inset 也必须逐帧跟随，否则过渡期间网页底边与面板之间会露出
-  // 应用底色（用户看到的“黑边”）。用与 CSS 近似的 easeOutCubic 在 240ms 内同步。
+  // 面板本身有 240ms 的高度过渡；inset 必须用同一条 cubic-bezier 逐帧跟随，
+  // 否则过渡期间网页底边与面板之间会露出应用底色。
   useEffect(() => {
     if (!api) return;
     const target = terminalOpen ? terminalHeight : devtoolsOpen ? devtoolsHeight : 0;
@@ -55,8 +56,8 @@ export function useBottomDock({ api, activeTabId, setNotice }: BottomDockOptions
       bottomRafRef.current = null;
     }
     const previous = lastBottomRef.current;
-    lastBottomRef.current = target;
     if (previous === null || previous === target) {
+      lastBottomRef.current = target;
       void api.browser.setBottomInset({ bottom: target }).catch(() => {});
       return;
     }
@@ -64,14 +65,18 @@ export function useBottomDock({ api, activeTabId, setNotice }: BottomDockOptions
     const startedAt = performance.now();
     const step = (now: number): void => {
       const t = Math.min(1, (now - startedAt) / 240);
-      const eased = 1 - Math.pow(1 - t, 3);
+      const eased = cubicBezier(MOTION_EASE, t);
+      const nextBottom = Math.round(from + (target - from) * eased);
+      // 记录真正下发的当前值：快速开→关时从动画中间位置反向，不能从已过期目标值起跳。
+      lastBottomRef.current = nextBottom;
       void api.browser
-        .setBottomInset({ bottom: Math.round(from + (target - from) * eased) })
+        .setBottomInset({ bottom: nextBottom })
         .catch(() => {});
       if (t < 1) {
         bottomRafRef.current = requestAnimationFrame(step);
       } else {
         bottomRafRef.current = null;
+        lastBottomRef.current = target;
         void api.browser.setBottomInset({ bottom: target }).catch(() => {});
       }
     };

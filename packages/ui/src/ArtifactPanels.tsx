@@ -6,7 +6,7 @@
  * 数据全部来自时间线（collectReferences / collectProducts），不引入第二份状态。
  */
 import * as React from "react";
-import { BRAND } from "./theme.js";
+import { BRAND, MOTION } from "./theme.js";
 import { Icon } from "./Icon.js";
 import { useT } from "./i18n.js";
 import DiffBlock from "./DiffBlock.js";
@@ -22,7 +22,7 @@ function Chevron({ open }: { open: boolean }): React.ReactElement {
         color: BRAND.linenFaint,
         fontSize: 11,
         transform: open ? "rotate(90deg)" : "rotate(0deg)",
-        transition: "transform 140ms ease",
+        transition: `transform 140ms ${MOTION.ease}`,
       }}
     >
       ›

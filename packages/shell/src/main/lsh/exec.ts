@@ -17,47 +17,20 @@ import fs from "node:fs";
 import path from "node:path";
 import { PassThrough, Readable, type Writable } from "node:stream";
 import { BUILTINS, findOnPathAll } from "./builtins.js";
-import { evalArithmetic, expandHeredoc, expandWordArgs, applyAssignment, parseAssignment, matchGlob, shellOption, LshRuntimeError, type ExpandContext } from "./expand.js";
+import { runCompoundRedirect } from "./compoundRedirects.js";
+import { evalArithmetic, expandHeredoc, expandWordArgs, applyAssignment, parseAssignment, matchGlob, shellOption, setScalarValue, LshRuntimeError, type ExpandContext } from "./expand.js";
 import type { AndOr, CaseCommand, Command, CondExpr, List, Pipeline, SimpleCommand } from "./parse.js";
 import { wordText } from "./parse.js";
 import { LshSyntaxError, type Redirect, type Word } from "./lexer.js";
+import { childEnvironment, copyState, type ShellState, type StdinCursor } from "./shellState.js";
+
+export { createState } from "./shellState.js";
+export type { ShellState, StdinCursor } from "./shellState.js";
 
 /** 单条命令的输出上限（内存兜底；超出只标记，不中断）。 */
 const MAX_CAPTURE = 4 * 1024 * 1024;
 /** 外部命令默认超时。 */
 const DEFAULT_TIMEOUT_MS = 30 * 60 * 1000;
-
-export interface ShellState {
-  cwd: string;
-  env: Record<string, string>;
-  lastCode: number;
-  /** 位置参数。 */
-  positional: string[];
-  /** 函数定义（name → 函数体）。 */
-  functions: Map<string, Command>;
-  /** 别名。 */
-  aliases: Map<string, string>;
-  /** `set -e`：任何一条命令失败即中止当前列表。 */
-  errexit: boolean;
-  /** `set -x`：回显命令。 */
-  xtrace: boolean;
-  /**
-   * `local` 的恢复栈：函数返回时按倒序还原。
-   *
-   * 为什么用栈而不是「函数作用域 Map」：local 只是「离开函数时把旧值放回去」，
-   * 用栈能自然处理嵌套函数与同名变量多次声明。
-   */
-  locals: { name: string; previous: string | undefined }[];
-  /** `exit` 请求的退出码；一旦设置，会话应立即结束。 */
-  pendingExit?: number;
-  /**
-   * fd 3 以上重定向的目标文件（`exec 3>log` 之后 `>&3` 要写到这里）。
-   *
-   * 不真的开 OS fd：终端会话是长驻进程，泄漏 fd 比语义不精确更危险；
-   * 记住「目标文件 + 追加模式」，需要写入时按需打开，语义等价且不会漏关。
-   */
-  fds: Map<number, { path: string; append: boolean }>;
-}
 
 export interface Job {
   id: number;
@@ -81,7 +54,7 @@ export interface ExecIo {
    * 表现为循环体一次都不执行（探针 while-read / read-heredoc 就是这个症状）。
    * 由 while / until / for 在进入循环前一次性读入并建游标，循环体内的 `read` 按行推进。
    */
-  stdinCursor?: { lines: string[]; pos: number };
+  stdinCursor?: StdinCursor;
   /** 会话级输出回调（终端 UI 用）。 */
   onOutput?: (text: string) => void;
   /** 作业表（后台命令登记到这里）。 */
@@ -132,21 +105,6 @@ function consumeLoopSignal(error: unknown): "break" | "continue" {
   if (!(error instanceof LoopSignal)) throw error;
   if (error.levels > 1) throw new LoopSignal(error.kind, error.levels - 1);
   return error.kind;
-}
-
-function copyState(state: ShellState): ShellState {
-  return {
-    cwd: state.cwd,
-    env: { ...state.env },
-    lastCode: state.lastCode,
-    positional: [...state.positional],
-    functions: new Map(state.functions),
-    aliases: new Map(state.aliases),
-    errexit: state.errexit,
-    xtrace: state.xtrace,
-    locals: [...state.locals],
-    fds: new Map(state.fds),
-  };
 }
 
 function expandContextFor(state: ShellState, extra?: Partial<ExpandContext>): ExpandContext {
@@ -213,15 +171,16 @@ async function withStdinCursor(
   expandCtx?: ExpandContext,
 ): Promise<ExecIo> {
   if (io.stdinCursor) return io;
+  const cursorOf = (text: string): ExecIo => ({ ...io, stdinCursor: { text, pos: 0 } });
   const redirects = command.redirects ?? [];
   for (const redirect of redirects) {
     if (redirect.op === "<<") {
       const body = redirect.heredoc?.body ?? "";
-      return { ...io, stdinCursor: { lines: body.split(/\n/), pos: 0 } };
+      return cursorOf(body);
     }
     if (redirect.op === "<<<") {
       const text = redirect.target.segments.map((segment) => segment.text).join("");
-      return { ...io, stdinCursor: { lines: [text], pos: 0 } };
+      return cursorOf(text);
     }
     /**
      * `< file`：`while read l; do ...; done < data.txt` 的输入来自文件。
@@ -234,16 +193,16 @@ async function withStdinCursor(
       const file = path.isAbsolute(raw) ? raw : path.resolve(io.cwdHint ?? process.cwd(), raw);
       try {
         const text = fs.readFileSync(file, "utf8");
-        return { ...io, stdinCursor: { lines: text.split(/\n/), pos: 0 } };
+        return cursorOf(text);
       } catch {
         // 读不到就退化成空输入：让 read 立刻失败、循环不执行（与 bash 的报错+空输入一致）
-        return { ...io, stdinCursor: { lines: [], pos: 0 } };
+        return cursorOf("");
       }
     }
   }
   if (!inStream) return io;
   const text = await readAll(inStream);
-  return { ...io, stdinCursor: { lines: text.split(/\n/), pos: 0 } };
+  return cursorOf(text);
 }
 
 /** 把字符串写进可写流；流可能已被下游关闭（EPIPE），这里吞掉。 */
@@ -262,7 +221,8 @@ function collector(): { stream: PassThrough; text: () => string } {
   let buffer = "";
   stream.on("data", (chunk: Buffer | string) => {
     const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
-    if (buffer.length < MAX_CAPTURE) buffer += text;
+    const room = MAX_CAPTURE - buffer.length;
+    if (room > 0) buffer += text.slice(0, room);
   });
   return { stream, text: () => buffer };
 }
@@ -279,7 +239,7 @@ export async function runSubstitution(script: string, state: ShellState, io: Exe
   const sub = collector();
   const subState = copyState(state);
   const subIo: ExecIo = { ...io, stdout: sub.stream, stderr: io.stderr, depth: io.depth + 1 };
-  await runScript(script, subState, subIo);
+  await runScript(script, subState, subIo, false);
   state.lastCode = subState.lastCode;
   return sub.text().replace(/\n+$/, "");
 }
@@ -319,7 +279,7 @@ async function spawnExternal(
     try {
       child = spawn(command, finalArgs, {
         cwd: state.cwd,
-        env: state.env,
+        env: childEnvironment(state.env),
         windowsHide: true,
         stdio: [
           redirects.stdin !== undefined ? "pipe" : "pipe",
@@ -376,13 +336,19 @@ async function runExternalCommand(
       }
     };
     const stdoutTarget = openTarget(redirects.stdoutFile, redirects.stdoutAppend);
-    const stderrTarget = openTarget(redirects.stderrFile, redirects.stderrAppend);
+    const sharedTarget =
+      mergeStderr && redirects.stdoutFile
+        ? stdoutTarget
+        : redirects.stderrFile && redirects.stderrFile === redirects.stdoutFile
+          ? stdoutTarget
+          : openTarget(redirects.stderrFile, redirects.stderrAppend);
+    const stderrTarget = sharedTarget;
     const code = await new Promise<number | null>((resolve) => {
       let child: ChildProcess;
       try {
         child = spawn(spawnCommand, spawnArgs, {
           cwd: state.cwd,
-          env: state.env,
+          env: childEnvironment(state.env),
           windowsHide: true,
           stdio: ["pipe", stdoutTarget as "pipe", stderrTarget as "pipe"],
         });
@@ -438,7 +404,7 @@ async function runExternalCommand(
     });
     // 文件描述符是这里打开的，也只能由这里关（否则每次重定向泄漏一个句柄）
     if (typeof stdoutTarget === "number") fs.closeSync(stdoutTarget);
-    if (typeof stderrTarget === "number") fs.closeSync(stderrTarget);
+    if (typeof stderrTarget === "number" && stderrTarget !== stdoutTarget) fs.closeSync(stderrTarget);
     if (code === null) continue; // 启动失败，换候选
     return code;
   }
@@ -478,6 +444,7 @@ async function runSimple(
    * —— 这是实测过的回归。所以这里对「形如 NAME= 开头的词」单独走 expandWordAssignment。
    */
   const argv: string[] = [];
+  const expansionPrefixSaved = new Map<string, string | undefined>();
   /**
    * 只有**命令名之前**的词才是赋值前缀。
    *
@@ -495,7 +462,12 @@ async function runSimple(
         const { assignment } = parsed;
         // 纯标量赋值仍走 argv 的「前缀赋值」通道：它必须只对这一条命令生效
         if (assignment.subscript === undefined && !assignment.append && !assignment.arrayLiteral && assignment.values.length <= 1) {
-          argv.push(assignment.name + "=" + (assignment.values[0] ?? ""));
+          const value = assignment.values[0] ?? "";
+          argv.push(assignment.name + "=" + value);
+          if (!expansionPrefixSaved.has(assignment.name)) {
+            expansionPrefixSaved.set(assignment.name, state.env[assignment.name]);
+          }
+          state.env[assignment.name] = value;
         } else {
           // 数组 / 元素 / 追加：只能直接写进 shell 变量（argv 表达不了 a[3]=q 这种形状）
           applyAssignment(state.env, assignment);
@@ -507,19 +479,36 @@ async function runSimple(
     }
     argv.push(...(await expandWordArgs(word, expandCtx)));
   }
+  for (const [name, previous] of expansionPrefixSaved) {
+    if (previous === undefined) delete state.env[name];
+    else state.env[name] = previous;
+  }
   if (argv.length === 0 && command.redirects.length === 0) return 0;
 
   // 前缀赋值：NODE_ENV=production pnpm build
   const commandState = copyState(state);
+  const assignedNames: string[] = [];
   let head = 0;
+  let prefixError = "";
   while (head < argv.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[head])) {
     const eq = argv[head].indexOf("=");
-    commandState.env[argv[head].slice(0, eq)] = argv[head].slice(eq + 1);
+    const key = argv[head]!.slice(0, eq);
+    assignedNames.push(key);
+    try {
+      setScalarValue(commandState.env, key, argv[head]!.slice(eq + 1));
+    } catch (error) {
+      prefixError = (error as Error).message;
+    }
     head += 1;
   }
   if (head >= argv.length) {
-    Object.assign(state.env, commandState.env);
+    if (prefixError) throw new LshRuntimeError(prefixError, 1);
+    for (const key of assignedNames) state.env[key] = commandState.env[key]!;
     return 0;
+  }
+  if (prefixError) writeTo(io.stderr, "lsh: " + prefixError + "\n");
+  for (const key of assignedNames) {
+    if (commandState.env[key] !== undefined) commandState.env["LSH_EXPORT:" + key] = "1";
   }
   const [name, ...args] = argv.slice(head);
 
@@ -549,6 +538,9 @@ async function runSimple(
     const parts = alias.split(/\s+/).filter(Boolean);
     finalName = parts[0];
     finalArgs = [...parts.slice(1), ...pendingArgs];
+  }
+  if (state.xtrace) {
+    writeTo(io.stderr, "+ " + [finalName, ...finalArgs].join(" ") + "\n");
   }
 
   // break / continue：**不是普通内建**，要穿透 if / && / 命令组跳到循环层。
@@ -682,6 +674,10 @@ async function runSimple(
       const target = finalName === "eval" ? finalArgs.join(" ") : finalArgs[0] ?? "";
       let source = target;
       if (finalName !== "eval") {
+        if (!target) {
+          writeTo(io.stderr, "lsh: " + finalName + ": 需要文件名\n");
+          return 2;
+        }
         try {
           const full = path.isAbsolute(target) ? target : path.resolve(state.cwd, target);
           source = fs.readFileSync(full, "utf8");
@@ -689,8 +685,20 @@ async function runSimple(
           writeTo(io.stderr, "lsh: " + finalName + ": 无法读取 " + target + "\n");
           return 1;
         }
+        const saved = state.positional;
+        state.positional = finalArgs.slice(1);
+        try {
+          try {
+            return await runScript(source, state, io, false);
+          } catch (error) {
+            if (error instanceof ReturnSignal) return error.code;
+            throw error;
+          }
+        } finally {
+          state.positional = saved;
+        }
       }
-      return runScript(source, state, io);
+      return runScript(source, state, io, false);
     }
     const builtin = BUILTINS[finalName];
     const fn = state.functions.get(finalName);
@@ -706,11 +714,7 @@ async function runSimple(
      * 循环内共享游标**只给 `read`**：其它命令（cat / grep）看到的是完整流，
      * 不能因为被摘了一行就只剩残片。`read` 是逐行语义，才需要游标推进。
      */
-    if (io.stdinCursor && finalName === "read") {
-      const cursor = io.stdinCursor;
-      stdinText = cursor.pos < cursor.lines.length ? cursor.lines[cursor.pos]! : "";
-      if (cursor.pos < cursor.lines.length) cursor.pos += 1;
-    } else if (heredocBody !== undefined) stdinText = heredocBody;
+    if (heredocBody !== undefined) stdinText = heredocBody;
     else if (hereString !== undefined) stdinText = hereString;
     else if (stdinFile !== undefined) {
       try {
@@ -719,7 +723,27 @@ async function runSimple(
         writeTo(io.stderr, "lsh: 无法读取 " + stdinFile + "\n");
         return 1;
       }
-    } else stdinText = await readAll(inStream);
+    } else if (io.stdinCursor) stdinText = io.stdinCursor.text.slice(io.stdinCursor.pos);
+    else stdinText = await readAll(inStream);
+    const prefixSaved = assignedNames.map((name) => ({
+      name,
+      previous: state.env[name],
+      exported: state.env["LSH_EXPORT:" + name],
+    }));
+    for (const name of assignedNames) {
+      if (commandState.env[name] !== undefined) {
+        state.env[name] = commandState.env[name]!;
+        state.env["LSH_EXPORT:" + name] = "1";
+      }
+    }
+    const restorePrefix = (): void => {
+      for (const { name, previous, exported } of prefixSaved) {
+        if (previous === undefined) delete state.env[name];
+        else state.env[name] = previous;
+        if (exported === undefined) delete state.env["LSH_EXPORT:" + name];
+        else state.env["LSH_EXPORT:" + name] = exported;
+      }
+    };
     if (fn) {
       // 函数：位置参数换成实参，环境共享；返回时还原 local 声明的变量
       const saved = state.positional;
@@ -732,49 +756,57 @@ async function runSimple(
         // return N：正常跳出函数，退出码就是 N；其它信号（break/continue 超出层数）继续外抛
         if (error instanceof ReturnSignal) code2 = error.code;
         else throw error;
-      }
-      state.positional = saved;
-      while (state.locals.length > localDepth) {
-        const { name, previous } = state.locals.pop()!;
-        if (previous === undefined) delete state.env[name];
-        else state.env[name] = previous;
+      } finally {
+        state.positional = saved;
+        while (state.locals.length > localDepth) {
+          const { name, previous } = state.locals.pop()!;
+          if (previous === undefined) delete state.env[name];
+          else state.env[name] = previous;
+        }
+        restorePrefix();
       }
       return code2;
     }
     const collected: string[] = [];
     const sink = new PassThrough();
     sink.on("data", (chunk: Buffer) => collected.push(chunk.toString("utf8")));
-    const result = await builtin(
-      finalArgs,
-      {
-        state,
-        io,
-        stdin: stdinText,
-        out: sink,
-        depth: io.depth,
-        /**
-         * 给内建注入「执行一条命令」的能力：xargs / find -exec 的语义是**执行**拼出来的命令，
-         * 不是把它打印出来。这里复用当前执行器（因此内建、函数、别名、外部命令都认），
-         * 并限制嵌套深度：`xargs xargs xargs` 不会无限套娃。
-         */
-        run: async (argv2: string[]) => {
-          if (argv2.length === 0) return { out: "", code: 0 };
-          const capture = collector();
-          const words2 = argv2.map((arg) => ({ segments: [{ text: arg, quote: "none" as const }] }));
-          const code2 = await runSimple(
-            { kind: "simple", words: words2, redirects: [] },
-            state,
-            { ...io, stdout: capture.stream, depth: io.depth + 1 },
-            null,
-            capture.stream,
-          );
-          // 流写入是异步的：让出一拍，收集器才能拿到全部内容
-          await new Promise((resolve) => setImmediate(resolve));
-          return { out: capture.text(), code: code2 };
+    let result: { out?: string; err?: string; code: number };
+    try {
+      result = await builtin(
+        finalArgs,
+        {
+          state,
+          io,
+          stdin: stdinText,
+          ...(io.stdinCursor ? { stdinCursor: io.stdinCursor } : {}),
+          out: sink,
+          depth: io.depth,
+          /**
+           * 给内建注入「执行一条命令」的能力：xargs / find -exec 的语义是**执行**拼出来的命令，
+           * 不是把它打印出来。这里复用当前执行器（因此内建、函数、别名、外部命令都认），
+           * 并限制嵌套深度：`xargs xargs xargs` 不会无限套娃。
+           */
+          run: async (argv2: string[]) => {
+            if (argv2.length === 0) return { out: "", code: 0 };
+            const capture = collector();
+            const words2 = argv2.map((arg) => ({ segments: [{ text: arg, quote: "single" as const }] }));
+            const code2 = await runSimple(
+              { kind: "simple", words: words2, redirects: [] },
+              state,
+              { ...io, stdout: capture.stream, depth: io.depth + 1 },
+              null,
+              capture.stream,
+            );
+            // 流写入是异步的：让出一拍，收集器才能拿到全部内容
+            await new Promise((resolve) => setImmediate(resolve));
+            return { out: capture.text(), code: code2 };
+          },
         },
-      },
-      argv.slice(head),
-    );
+        argv.slice(head),
+      );
+    } finally {
+      restorePrefix();
+    }
     const body = collected.join("") + (result.out ?? "");
     /**
      * 输出落点优先级：fd 复制（`>&3`） > 丢弃（`1>&-`） > 文件重定向 > stderr 合流 > 正常 stdout。
@@ -796,7 +828,10 @@ async function runSimple(
       } else if (mergeStderr) {
         if (stdoutFile) fs.appendFileSync(stdoutFile, result.err);
         else writeTo(effectiveOut, result.err);
-      } else if (stderrFile) fs.writeFileSync(stderrFile, result.err, { flag: stderrAppend ? "a" : "w" });
+      } else if (stderrFile) {
+        if (stderrFile === stdoutFile) fs.appendFileSync(stderrFile, result.err);
+        else fs.writeFileSync(stderrFile, result.err, { flag: stderrAppend ? "a" : "w" });
+      }
       else writeTo(io.stderr, result.err);
     }
     return result.code;
@@ -828,11 +863,37 @@ async function runCommandInternal(
   stdinText: string,
   outStream: Writable,
 ): Promise<number> {
-  return runCommand(command, state, io, Readable.from([stdinText]), outStream);
+  const nextIo = io.stdinCursor ? io : { ...io, stdinCursor: { text: stdinText, pos: 0 } };
+  return runCommand(command, state, nextIo, Readable.from([stdinText]), outStream);
 }
 
 /** 按类型分发一条命令。 */
 async function runCommand(
+  command: Command,
+  state: ShellState,
+  io: ExecIo,
+  inStream: Readable | null,
+  outStream: Writable,
+): Promise<number> {
+  const redirects = "redirects" in command ? command.redirects : undefined;
+  if (command.kind !== "simple" && redirects && redirects.length > 0) {
+    const expandCtx = expandContextFor(state, {
+      runSubstitution: (script) => runSubstitution(script, state, io),
+    });
+    return runCompoundRedirect({
+      redirects,
+      state,
+      io,
+      inStream,
+      outStream,
+      expandCtx,
+      execute: (nextIo, input, output) => runCommandCore(command, state, nextIo, input, output),
+    });
+  }
+  return runCommandCore(command, state, io, inStream, outStream);
+}
+
+async function runCommandCore(
   command: Command,
   state: ShellState,
   io: ExecIo,
@@ -886,6 +947,7 @@ async function runCommand(
           } catch (error) {
             control = consumeLoopSignal(error);
           }
+          if (state.pendingExit !== undefined) return state.pendingExit;
           if (control === "break") return 0;
           if (control === "continue") {
             // continue 也要执行 step（bash 语义：本轮末尾的步进照常发生）
@@ -911,18 +973,19 @@ async function runCommand(
       let code = 0;
       for (const value of values) {
         if (io.signal.aborted) return 130;
-        state.env[command.name] = value;
+        setScalarValue(state.env, command.name, value);
         let control: "break" | "continue" | null = null;
         try {
           code = await runList(command.body, state, { ...io, stdout: outStream });
         } catch (error) {
           control = consumeLoopSignal(error);
         }
+        if (state.pendingExit !== undefined) return state.pendingExit;
         if (control === "break") break;
         if (control === "continue") continue;
         if (state.errexit && code !== 0) return code;
       }
-      state.env[command.name] = values[values.length - 1] ?? "";
+      setScalarValue(state.env, command.name, values[values.length - 1] ?? "");
       return code;
     }
     case "while": {
@@ -937,6 +1000,7 @@ async function runCommand(
       for (;;) {
         if (io.signal.aborted) return 130;
         const condCode = await runList(command.cond, state, { ...loopIo, stdout: io.stderr });
+        if (state.pendingExit !== undefined) return state.pendingExit;
         const truthy = command.until ? condCode !== 0 : condCode === 0;
         if (!truthy) break;
         let control: "break" | "continue" | null = null;
@@ -945,6 +1009,7 @@ async function runCommand(
         } catch (error) {
           control = consumeLoopSignal(error);
         }
+        if (state.pendingExit !== undefined) return state.pendingExit;
         if (control === "break") break;
         guard += 1;
         // 死循环护栏：交互式 shell 里卡死比报错更糟
@@ -998,6 +1063,7 @@ async function runCase(command: CaseCommand, state: ShellState, io: ExecIo, outS
     }
     if (!matched) continue;
     code = await runList(arm.body, state, { ...io, stdout: outStream });
+    if (state.pendingExit !== undefined) return state.pendingExit;
     if (arm.terminator === ";;") return code;
     fallthrough = arm.terminator === ";&";
   }
@@ -1172,12 +1238,15 @@ function publishPipeStatus(state: ShellState, codes: number[]): void {
 /** 执行一个 and/or 列表。 */
 async function runList(list: List, state: ShellState, io: ExecIo): Promise<number> {
   let code = state.lastCode;
-  for (const item of list) {
+  let ranAny = false;
+  for (let entryIndex = 0; entryIndex < list.length; entryIndex += 1) {
+    const entry: AndOr = list[entryIndex]!;
+    if (state.pendingExit !== undefined) return state.pendingExit;
     if (io.signal.aborted) {
       state.lastCode = 130;
       return 130;
     }
-    const entry: AndOr = item;
+    if (ranAny && state.errexit && code !== 0 && entry.connector !== "&&" && entry.connector !== "||") return code;
     if (entry.connector === "&&" && code !== 0) continue;
     if (entry.connector === "||" && code === 0) continue;
     if (entry.connector === "&") {
@@ -1199,13 +1268,12 @@ async function runList(list: List, state: ShellState, io: ExecIo): Promise<numbe
       state.env.LSH_LAST_BG_PID = String(jobId);
       writeTo(io.stderr, "[" + jobId + "] 已转入后台\n");
       code = 0;
+      ranAny = true;
       continue;
     }
     code = await runPipeline(entry.pipeline, state, io, null, io.stdout);
-    if (state.errexit && code !== 0) {
-      state.lastCode = code;
-      return code;
-    }
+    ranAny = true;
+    if (state.pendingExit !== undefined) return state.pendingExit;
   }
   state.lastCode = code;
   return code;
@@ -1222,7 +1290,7 @@ async function runList(list: List, state: ShellState, io: ExecIo): Promise<numbe
  * 「这是脚本语法问题，不是安全拦截」：Agent 才能判断该改脚本还是换命令。
  * 安全拦截由守卫层负责，文案是 BLOCKED / 危险命令已拦截。
  */
-export async function runScript(source: string, state: ShellState, io: ExecIo): Promise<number> {
+export async function runScript(source: string, state: ShellState, io: ExecIo, runExitTrap = true): Promise<number> {
   const { parseScript } = await import("./parse.js");
   let list;
   try {
@@ -1261,7 +1329,7 @@ export async function runScript(source: string, state: ShellState, io: ExecIo): 
    * 与 bash 一致：EXIT trap 在脚本退出时触发，且只触发一次（触发后清掉，
    * 否则 `source` 进来的脚本会让同一个钩子反复执行）。
    */
-  const exitTrap = state.env["LSH_TRAP:EXIT"];
+  const exitTrap = runExitTrap ? state.env["LSH_TRAP:EXIT"] : undefined;
   if (exitTrap) {
     delete state.env["LSH_TRAP:EXIT"];
     try {
@@ -1273,18 +1341,3 @@ export async function runScript(source: string, state: ShellState, io: ExecIo): 
   return code;
 }
 
-/** 新建一个默认状态。 */
-export function createState(cwd: string, env: Record<string, string>): ShellState {
-  return {
-    cwd,
-    env,
-    lastCode: 0,
-    positional: [],
-    functions: new Map(),
-    aliases: new Map(),
-    errexit: false,
-    xtrace: false,
-    locals: [],
-    fds: new Map(),
-  };
-}

@@ -42,6 +42,9 @@ export default function VibeChatView({
   reasoningEffort,
   onReasoningEffortChange,
   effortLabel,
+  effortStatus,
+  effortError,
+  retryEffort,
   chatBuildMode,
   onToggleBuildMode,
   workspaces,
@@ -136,6 +139,9 @@ export default function VibeChatView({
               reasoningEffort={reasoningEffort}
               onReasoningEffortChange={onReasoningEffortChange}
               effortLabel={effortLabel}
+              effortStatus={effortStatus}
+              effortError={effortError}
+              retryEffort={retryEffort}
               chatBuildMode={chatBuildMode}
               onToggleBuildMode={onToggleBuildMode}
               workspaces={workspaces}

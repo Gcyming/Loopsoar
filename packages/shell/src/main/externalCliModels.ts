@@ -15,15 +15,14 @@ import {
   resolveFree,
   type ModelPriceIndex,
   genericModelCommands,
-  modelProbeCommand,
   parseClaudeModels,
+  parseCodexModels,
   parseGenericModels,
-  parseOpencodeModels,
   type CliModelOption,
   type ExternalCliKind,
 } from "loopsoar-core/externalCli";
 import { resolveExecutable } from "./externalCliRunner.js";
-import { listAcpModels } from "./acpRunner.js";
+import { listAcpModelOptions } from "./acpRunner.js";
 
 const CACHE_MS = 60_000;
 
@@ -64,32 +63,10 @@ function priceIndex(): ModelPriceIndex | null {
   return priceIndexCache;
 }
 
-/** 读 Hermes 的 provider 模型缓存（它没有列模型子命令，但缓存里就是完整清单）。 */
-function readHermesModels(): CliModelOption[] {
-  const home = process.env.USERPROFILE || process.env.HOME || os.homedir();
-  const file = path.join(home, "AppData", "Local", "hermes", "provider_models_cache.json");
-  try {
-    const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, { models?: unknown }>;
-    const out: CliModelOption[] = [];
-    const seen = new Set<string>();
-    for (const [provider, entry] of Object.entries(parsed)) {
-      const models = Array.isArray(entry?.models) ? entry.models : [];
-      for (const raw of models) {
-        const id = typeof raw === "string" ? raw.trim() : "";
-        if (!id || seen.has(id)) continue;
-        seen.add(id);
-        out.push({ id, label: id, source: "config", group: provider });
-      }
-    }
-    return out.slice(0, 500);
-  } catch {
-    return [];
-  }
-}
 const cache = new Map<string, { at: number; models: CliModelOption[]; note?: string }>();
 
 /** 跑一次 CLI 命令，收集 stdout（超时/失败返回 null，不抛）。 */
-function runCapture(bin: string, args: string[], timeoutMs = 20_000): Promise<string | null> {
+function runCapture(bin: string, args: string[], timeoutMs = 20_000, maxBytes = 262_144): Promise<string | null> {
   return new Promise((resolve) => {
     const viaShell = process.platform === "win32" && /\.(cmd|bat)$/i.test(bin);
     const command = viaShell ? process.env.ComSpec || "cmd.exe" : bin;
@@ -106,8 +83,8 @@ function runCapture(bin: string, args: string[], timeoutMs = 20_000): Promise<st
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => {
       out += chunk;
-      // 防御：某些 CLI 会刷巨量日志，超过 256KB 就截断（只需要模型名）。
-      if (out.length > 262_144) out = out.slice(0, 262_144);
+      // 防御：某些 CLI 会刷巨量日志。Codex 的调试目录本身可达 MB 级，由调用方显式放宽。
+      if (out.length > maxBytes) out = out.slice(0, maxBytes);
     });
     child.on("error", () => {
       if (settled) return;
@@ -138,9 +115,12 @@ function readClaudeSettingsEnv(): Record<string, unknown> | null {
 
 export interface CliModelListResult {
   kind: ExternalCliKind;
+  /** ACP 清单不可用时为 false：调用方必须显示错误，不能把空列表当成功或退回文本枚举。 */
+  ok: boolean;
   models: CliModelOption[];
   /** 列表来源说明（菜单/设置页显示，避免用户以为读到了全部）。 */
   note: string;
+  error?: string;
 }
 
 export async function listCliModels(input: { kind: ExternalCliKind; bin?: string }): Promise<CliModelListResult> {
@@ -148,12 +128,19 @@ export async function listCliModels(input: { kind: ExternalCliKind; bin?: string
   const bin = input.bin?.trim() || resolveExecutable(kind === "custom" ? "" : kind) || "";
   const cacheKey = `${kind}::${bin}`;
   const hit = cache.get(cacheKey);
-  if (hit && Date.now() - hit.at < CACHE_MS) return { kind, models: hit.models, note: hit.note ?? "" };
+  if (hit && Date.now() - hit.at < CACHE_MS) return { kind, ok: true, models: hit.models, note: hit.note ?? "" };
 
   const finish = (models: CliModelOption[], note: string): CliModelListResult => {
     cache.set(cacheKey, { at: Date.now(), models, note });
-    return { kind, models, note };
+    return { kind, ok: true, models, note };
   };
+  const fail = (error: string, note = `ACP 模型清单不可用：${error}`): CliModelListResult => ({
+    kind,
+    ok: false,
+    models: [],
+    note,
+    error,
+  });
 
   /**
    * 来源优先级（这是「刚下载的新 CLI 也要能列出模型」的关键）：
@@ -173,24 +160,22 @@ export async function listCliModels(input: { kind: ExternalCliKind; bin?: string
      * 超时就直接给兜底项并说明「可手填」，用户在设置里补一个模型名比等半分钟强。
      */
     const deadline = Date.now() + 6_000;
-    let fromAcp: { models: string[]; entries: { id: string; label: string }[] } | null = null;
+    let acpNote = "";
     try {
-      const acp = await listAcpModels({ kind, bin });
-      if (acp.models.length > 0) fromAcp = acp;
+      const acp = await listAcpModelOptions({ kind, bin });
+      // ACP 已给出本会话可接收的完整取值时只返回这一份权威清单，不能混入未经验证的文本枚举。
+      if (acp.ok && acp.models.length > 0) return finish(acp.models, acp.note);
+      acpNote = acp.note;
     } catch {
       // 没有 ACP：继续试命令。
     }
-    /**
-     * ACP 的 configOptions 不一定覆盖它的全部模型（实测有的 CLI 只把「已解锁」的放进去，
-     * 免费层/锁定层的条目只出现在它自己的列表里）。所以再跑一次它的列模型命令**合并**，
-     * 而不是二选一 —— 用户的原话是「部分免费层显示不出来，只会显示一个」。
-     */
-    const merged: CliModelOption[] = [];
+    /** 这个 CLI 没有可用的 ACP 模型清单时，才尝试通用的文本列模型命令并标明来源。 */
+    const listed: CliModelOption[] = [];
     const seen = new Set<string>();
         const pushEntry = (id: string, label: string, source: CliModelOption["source"]): void => {
       if (!id || seen.has(id)) return;
       seen.add(id);
-      merged.push({
+      listed.push({
         id,
         label: label || id,
         source,
@@ -198,59 +183,51 @@ export async function listCliModels(input: { kind: ExternalCliKind; bin?: string
         ...(id.includes("/") ? { group: id.slice(0, id.indexOf("/")) } : {}),
       });
     };
-    for (const entry of fromAcp?.entries ?? []) pushEntry(entry.id, entry.label, "probe");
     for (const args of genericModelCommands()) {
       if (Date.now() > deadline) break;
       const stdout = await runCapture(bin, args, 2_500);
       if (!stdout) continue;
       for (const item of parseGenericModels(stdout)) pushEntry(item.id, item.label, "probe");
     }
-    if (merged.length > 0) {
-      return finish(merged, fromAcp ? `ACP configOptions + 列模型命令（合并 ${merged.length} 条）` : `来自 ${bin} 的模型列表`);
+    if (listed.length > 0) {
+      return finish(listed, acpNote ? `${acpNote}；文本列模型命令（未校验 ACP 取值）` : `来自 ${bin} 的模型列表`);
     }
-    return finish(defaultModelOption(kind), "试过 ACP 与常见列模型命令，都没读到（可在设置里手填模型名）");
+    return finish(defaultModelOption(kind), acpNote ? `${acpNote}；常见列模型命令也未读到（可在设置里手填模型名）` : "试过 ACP 与常见列模型命令，都没读到（可在设置里手填模型名）");
   }
 
   if (acpCommandFor(kind)) {
+    let acp;
     try {
-      const acp = await listAcpModels({ kind, ...(bin ? { bin } : {}) });
-      if (acp.models.length > 0) {
-        // 用上游展示名（"Claude Sonnet 5"、"(FREE)" 这类），别把 CLI 自己的标签丢掉。
-        return finish(
-          acp.entries.map((entry) => ({
-            id: entry.id,
-            label: entry.name || entry.label,
-            source: "probe" as const,
-            free: resolveFree(entry.id, entry.name || entry.label, priceIndex()),
-            ...(entry.provider ? { group: entry.provider } : {}),
-          })),
-          acp.note,
-        );
-      }
-    } catch {
-      // ACP 不可用：继续走下面的文本来源，不让「列模型」这件事整体失败。
+      acp = await listAcpModelOptions({ kind, ...(bin ? { bin } : {}) });
+    } catch (err) {
+      return fail(err instanceof Error ? err.message : String(err));
     }
+    if (!acp.ok) return fail(acp.error ?? acp.note, acp.note);
+    if (acp.models.length === 0) return fail("该 CLI 的 ACP 会话未声明可选模型");
+    // 只返回 configOptions 实际声明的 value；失败立即结清，不偷偷退回 `opencode models` 或 provider 缓存。
+    return finish(
+      acp.models.map((model) => ({
+        ...model,
+        id: model.id.trim(),
+        free: resolveFree(model.id, model.label, priceIndex()),
+      })),
+      acp.note,
+    );
+  }
+
+  if (kind === "codex") {
+    // `codex debug models` 是本地目录输出，不发模型请求；内容包含完整提示词模板，可能超过 1MB。
+    const stdout = await runCapture(bin, ["debug", "models"], 20_000, 4_000_000);
+    const models = stdout ? parseCodexModels(stdout) : [];
+    if (models.length > 0) return finish(models, "来自 codex debug models");
+    return finish(defaultModelOption(kind), "Codex 模型目录不可用，保留默认模型");
   }
 
   if (kind === "claude") {
     const env = readClaudeSettingsEnv();
     return finish(parseClaudeModels(env), env ? "别名来自 ~/.claude/settings.json" : "内置别名（未找到 Claude 配置）");
   }
-  if (kind === "hermes") {
-    // Hermes 没有列模型子命令，但它的 provider 缓存在本机就有完整清单。
-    const cached = readHermesModels();
-    if (cached.length > 0) return finish(cached, "来自 Hermes 的 provider 模型缓存");
-  }
-
-  const probe = modelProbeCommand(kind);
-  if (!probe) return finish(defaultModelOption(kind), "该 CLI 没有可用的列模型命令");
-  if (!bin) return finish(defaultModelOption(kind), "未检测到可执行文件");
-
-  const stdout = await runCapture(bin, probe.args);
-  if (stdout === null) return finish(defaultModelOption(kind), "列模型命令执行失败");
-  const parsed = kind === "opencode" ? parseOpencodeModels(stdout) : [];
-  if (parsed.length === 0) return finish(defaultModelOption(kind), "命令没有返回可用模型");
-  return finish(parsed, `来自 ${bin} ${probe.args.join(" ")}`);
+  return finish(defaultModelOption(kind), "该 CLI 没有可用的列模型命令");
 }
 
 /** 测试用：清空缓存。 */

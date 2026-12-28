@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AskRespondSchema, SoulStateSchema, KernelBranchSchema, KernelEventsSchema, KernelRunLogSchema, KernelTreeSchema, KernelViewSchema, ChromePopoverActionSchema, LoopDeleteSchema, LoopGetSchema, LoopSaveSchema, LoopSetActiveSchema, MoveAgentWindowSchema, OpenAgentWindowSchema, OpenBrowserWindowSchema, OpenChromePopoverSchema, SetContextMenuSuppressedSchema, TerminalCloseSchema, TerminalHistorySchema, TerminalInputSchema, TerminalInterruptSchema, TerminalOpenSchema, TerminalRunSchema } from "../validators.js";
+import { AskRespondSchema, SoulStateSchema, KernelBranchSchema, KernelEventsSchema, KernelRunLogSchema, KernelTreeSchema, KernelViewSchema, ChromePopoverActionSchema, LoopDeleteSchema, LoopGetSchema, LoopSaveSchema, LoopSetActiveSchema, MoveAgentWindowSchema, OpenAgentWindowSchema, OpenBrowserWindowSchema, OpenChromePopoverSchema, ResizeChromePopoverSchema, SetContextMenuSuppressedSchema, TerminalCloseSchema, TerminalHistorySchema, TerminalInputSchema, TerminalInterruptSchema, TerminalOpenSchema, TerminalRunSchema } from "../validators.js";
 import type { ChannelBinding } from "../validators.js";
 
 /** 通道 system 域：按域拆分，键顺序由 ../channels/index.ts 统一恢复。 */
@@ -147,6 +147,12 @@ export const systemChannels: Record<string, ChannelBinding> = {
     domain: "ui",
     method: "togglePopover",
     request: OpenChromePopoverSchema,
+    sensitive: true,
+  },
+  "ui:resizePopover": {
+    domain: "ui",
+    method: "resizePopover",
+    request: ResizeChromePopoverSchema,
     sensitive: true,
   },
   "ui:closePopover": {

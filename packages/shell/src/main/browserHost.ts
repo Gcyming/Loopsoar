@@ -9,11 +9,7 @@
  *  ② 浮层打开时隐藏原生视图；
  *  ③ 几何来自 contracts/layout（含分隔条宽度让位）。
  */
-import { computeBrowserViewBounds,
-  LAYOUT,
-  type BrowserViewBounds,
-  type WindowSize,
-} from "loopsoar-contracts/layout";
+import { computeBrowserViewBounds, LAYOUT, type BrowserViewBounds, type WindowSize } from "loopsoar-contracts/layout";
 import { normalizeNavigateUrl } from "loopsoar-contracts/navigation";
 import { pathToFileURL } from "node:url";
 import { officeDocumentTitle, officeFileFromUrl } from "./officePreview.js";
@@ -28,7 +24,8 @@ import type { BrowserAdapter, BrowserLoadFailure, BrowserSnapshot } from "../bro
 import { buildAgentDrivingScript, buildUserLockScript } from "../browserAdapter/refs.js";
 import { uploadFileInput } from "./browserUpload.js";
 import { BrowserObservability } from "./browserObservability.js";
-import { sanitizeBrowserState, type PersistedBrowserState, type PersistedBrowserTab } from "./browserSessionState.js";
+import { bindSessionToUserTab, type PersistedBrowserState, type PersistedBrowserTab } from "./browserSessionState.js";
+import { restoreBrowserSession } from "./browserSessionRestore.js";
 import type { BrowserHostDeps, BrowserVisit, HostView, TabState } from "./browserHostTypes.js";
 import { AgentInputDriver } from "./agentInput.js";
 import { BrowserViewLayout, type LayoutGroup } from "./browserViewLayout.js";
@@ -37,6 +34,7 @@ import { mergeRecent, toTabStates } from "./browserTabView.js";
 import { ClosedTabStack, type ClosedTabView } from "./closedTabStack.js";
 import { downloadCompatibleReferer, refererForNavigation } from "./browserNavigationSupport.js";
 export type { BrowserHostDeps, BrowserVisit, HostView, TabState } from "./browserHostTypes.js";
+export { createDebouncedRunner } from "./debouncedRunner.js";
 
 /**
  * 单个标签最多向页面注入几次接管锁脚本。
@@ -84,6 +82,8 @@ interface TabEntry {
   muted?: boolean;
   /** 固定标签（持久化；固定标签排在最左侧）。 */
   pinned?: boolean;
+  /** 用户标签关联的聊天会话；任务组标签在创建时自动归属该组会话。 */
+  sessionId?: string;
   /** 本地文档预览：file:// PDF；不写入浏览器持久化状态，避免重启恢复时被 URL 策略拒绝。 */
   localPreview?: boolean;
   /** 接管锁脚本已推送到当前文档：导航/加载开始时会重置（用于去重与失败重试）。 */
@@ -282,6 +282,7 @@ export class BrowserHost {
       audible: view.webContents.isCurrentlyAudible?.() === true,
       muted: view.webContents.isAudioMuted?.() === true,
       pinned: false,
+      ...(sessionId !== USER_TABS_SESSION ? { sessionId } : {}),
       lockPushed: false,
     };
     entryRef = entry;
@@ -1030,6 +1031,8 @@ export class BrowserHost {
     // 关闭前先静音：视图销毁/分离的瞬间，页面仍可能继续播放声音。
     entry.view.webContents.setAudioMuted?.(true);
     if (entry.localPreview) this.deps.onLocalPreview?.(Number(entry.view.webContents.id ?? -1), entry.url, false);
+    // 关闭前的顺序快照：delete 之后 Map 里已没有 tabId，必须靠它定位原位置才能回落到左邻标签。
+    const order = [...group.tabs.keys()];
     group.tabs.delete(tabId);
     try {
       await entry.adapter.close();
@@ -1037,7 +1040,7 @@ export class BrowserHost {
       this.deps.detachView(entry.view);
     }
     if (group.activeId === tabId) {
-      group.activeId = activeAfterClose(group, tabId, entry.openerId);
+      group.activeId = activeAfterClose(group, tabId, entry.openerId, order);
     }
     // 关页即释放该标签的接管锁重试计数，否则 Map 随标签数单调增长（closeSessionTabs 才按会话清）。
     this.lockAttempts.delete(`${sid}::${tabId}`);
@@ -1190,15 +1193,18 @@ export class BrowserHost {
     const tabs: PersistedBrowserTab[] = [];
     let activeIndex = 0;
     for (const [id, entry] of group.tabs) {
-      if (!entry.url || entry.localPreview) continue;
+      if (entry.localPreview) continue;
+      const blank = !entry.url;
       if (id === group.activeId) activeIndex = tabs.length;
       tabs.push({
         url: entry.url,
+        ...(blank ? { blank: true } : {}),
         ...(entry.title ? { title: entry.title } : {}),
-        history: entry.history.slice(),
-        index: entry.index,
+        history: blank ? [] : entry.history.slice(),
+        index: blank ? -1 : entry.index,
         ...(entry.agentBound ? { agentBound: true } : {}),
         ...(entry.pinned ? { pinned: true } : {}),
+        ...(entry.sessionId ? { sessionId: entry.sessionId } : {}),
       });
     }
     return { tabs, activeIndex };
@@ -1266,6 +1272,7 @@ export class BrowserHost {
     if (!group) return;
     this.groups.delete(src);
     this.groups.set(dst, group);
+    for (const entry of group.tabs.values()) entry.sessionId = dst;
     this.forgetUserLock(src);
     if (this.activeSession === src) this.activeSession = dst;
     if (this.visibleSession === src) this.visibleSession = dst;
@@ -1284,6 +1291,21 @@ export class BrowserHost {
   /** 当前显示的标签组（USER_TABS_SESSION = 用户全局标签）。 */
   visibleSessionId(): string {
     return this.visibleSession;
+  }
+
+  /**
+   * 绑定/清空用户标签与聊天会话的关系。
+   *
+   * 关系必须落在浏览器标签本身：它和标签 URL 一样会被持久化。只存在渲染层 Map 时，
+   * 重启后标签还在、会话也还在，但二者关系已经丢失，切换标签会显示空白或另一段对话。
+   */
+  bindTabSession(tabId: string, sessionId: string | null): boolean {
+    const group = this.groups.get(USER_TABS_SESSION);
+    if (!group) return false;
+    const result = bindSessionToUserTab(group.tabs, tabId, sessionId);
+    if (result === "missing") return false;
+    if (result === "changed") this.emitTabs(USER_TABS_SESSION);
+    return true;
   }
 
   /** 所有「有 Agent 绑定页面」的任务（跨会话任务条的数据源）。 */
@@ -1313,7 +1335,16 @@ export class BrowserHost {
     // 任务会话：显示它自己的折叠工作区；普通会话：显示全局用户标签（绝不把会话的页面当门面）。
     const isTask = [...group.tabs.values()].some((entry) => entry.agentBound === true);
     if (isTask || willRestore) this.showTask(sid);
-    else this.showUserTabs();
+    else {
+      // 普通会话有自己的用户标签时，切回会话要同时选中那张标签；否则页面仍停在别的标签上，
+      // 会话关系只存在于数据里，用户看到的却是错页。
+      const users = this.groups.get(USER_TABS_SESSION);
+      const boundId = users
+        ? [...users.tabs.entries()].find(([, entry]) => entry.sessionId === sid)?.[0]
+        : undefined;
+      if (users && boundId) activateTab(users, boundId);
+      this.showUserTabs();
+    }
     return this.listTabs(sid);
   }
 
@@ -1326,46 +1357,34 @@ export class BrowserHost {
   /** 启动恢复全局用户标签（不属于任何会话）。 */
   async restoreUserTabs(restore: PersistedBrowserState): Promise<void> {
     const group = this.ensureGroup(USER_TABS_SESSION);
-    if (group.tabs.size === 0) await this.restoreInto(USER_TABS_SESSION, restore);
+    if (group.tabs.size === 0) {
+      // 先把可见组指向用户全局标签：restoreInto 建出标签骨架后会立刻 emitTabs（不等慢页 dom-ready），
+      // 渲染层启动轮询（useStartupTab）才能第一时间拿到恢复出来的标签，不会超时抢跑。
+      this.visibleSession = USER_TABS_SESSION;
+      await this.restoreInto(USER_TABS_SESSION, restore);
+    }
     this.showUserTabs();
   }
 
   private async restoreInto(sessionId: string, restore: PersistedBrowserState): Promise<void> {
-    // 持久化文件可能被手工改过/旧版本残留：只接受净化后的 http(s) 标签
-    const safe = sanitizeBrowserState(restore);
-    if (!safe) return;
     const group = this.ensureGroup(sessionId);
-    const ids: string[] = [];
-    const pending: { entry: TabEntry; url: string }[] = [];
-    for (const tab of safe.tabs) {
-      const entry = this.createTab(sessionId);
-      const id = group.activeId!;
-      ids.push(id);
-      entry.title = tab.title ?? this.hostnameOf(tab.url);
-      // 折叠标签页的归属必须跟着页面一起恢复：否则重启后 Agent 工作区凭空消失。
-      entry.agentBound = tab.agentBound === true;
-      entry.pinned = tab.pinned === true;
-      entry.history = Array.isArray(tab.history) && tab.history.length > 0 ? tab.history.slice() : [tab.url];
-      entry.index = typeof tab.index === "number" ? Math.max(0, Math.min(tab.index, entry.history.length - 1)) : entry.history.length - 1;
-      entry.navigating = true;
-      pending.push({ entry, url: tab.url });
-    }
-    // 并行导航：启动恢复不再一页一页串行等待（配合启动面板，恢复期用户看不到闪烁）。
-    await Promise.all(pending.map(async ({ entry, url }) => {
-      try {
-        const result = await entry.adapter.navigate(url);
-        entry.url = result.url;
-      } catch (err) {
-        // 加载失败也要把 URL 留在标签里（视图显示 Chromium 错误页，地址栏/刷新也能重试），不能留空白标签 + 静默。
-        entry.url = url;
-        console.warn("[browser] 恢复页面失败，保留 URL 供刷新重试", url, err instanceof Error ? err.message : String(err));
-      } finally {
-        entry.navigating = false;
-      }
-    }));
-    const active = ids[Math.max(0, Math.min(safe.activeIndex, ids.length - 1))];
-    if (active) group.activeId = active;
-    this.applyTabOrder(group);
+    await restoreBrowserSession({
+      restore,
+      sessionId,
+      userTabsSession: USER_TABS_SESSION,
+      create: (targetSessionId) => {
+        const entry = this.createTab(targetSessionId);
+        return { id: this.group(targetSessionId).activeId!, entry };
+      },
+      defaultTitle: (url, blank) => (blank ? "新标签页" : this.hostnameOf(url)),
+      setActive: (id) => {
+        group.activeId = id;
+      },
+      applyOrder: () => this.applyTabOrder(group),
+      publish: () => {
+        if (sessionId === this.visibleSession) this.emitTabs(sessionId);
+      },
+    });
   }
 
   /** 删除会话时销毁它的全部标签（页面/内存），不影响其它会话。 */
@@ -1383,36 +1402,4 @@ export class BrowserHost {
       this.emitTabs(this.activeSession);
     }
   }
-}
-
-/**
- * 窗口几何变化的重排防抖器（默认 50ms，纯定时器、不依赖 electron，可单测）。
- *
- * 为什么需要：一次窗口变化会连发多个事件——拖拽缩放连续 resize；maximize/unmaximize 在部分
- * 平台先发「中间尺寸」的 resize 再定格；全屏切换甚至可能不伴随 resize。每次都 applyLayout
- * 会让原生视图抖动并可能把旧尺寸设为最终值，因此统一「最后一次事件后 50ms 再重排」。
- */
-export function createDebouncedRunner(
-  run: () => void,
-  delayMs = 50,
-): { schedule(): void; cancel(): void; pending(): boolean } {
-  let timer: ReturnType<typeof setTimeout> | null = null;
-  return {
-    schedule(): void {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = null;
-        run();
-      }, Math.max(0, delayMs));
-    },
-    cancel(): void {
-      if (timer) {
-        clearTimeout(timer);
-        timer = null;
-      }
-    },
-    pending(): boolean {
-      return timer !== null;
-    },
-  };
 }

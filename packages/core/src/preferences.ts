@@ -27,6 +27,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
   memoryStorePath: "",
   memoryVectorBackend: "flat",
   memoryAutoCapture: true,
+  memoryMergeMaxChars: 5000,
+  memoryRerankMaxCandidates: 30,
+  memoryRerankMaxCandidateChars: 400,
   skillAutoCandidate: false,
   sidebarWidth: 360,
   theme: "soft",
@@ -89,6 +92,9 @@ export function mergePreferences(raw: unknown): Preferences {
     workspaceRoot: parsed.data.workspaceRoot ?? "",
     memoryStorePath: parsed.data.memoryStorePath ?? "",
     memoryVectorBackend: parsed.data.memoryVectorBackend ?? "flat",
+    memoryMergeMaxChars: parsed.data.memoryMergeMaxChars ?? 5000,
+    memoryRerankMaxCandidates: parsed.data.memoryRerankMaxCandidates ?? 30,
+    memoryRerankMaxCandidateChars: parsed.data.memoryRerankMaxCandidateChars ?? 400,
     // 旧默认 40 在长任务里频繁触发轮次闸；未显式改过的用户迁移到 80。
     agentMaxRounds: parsed.data.agentMaxRounds === undefined || parsed.data.agentMaxRounds === 40 ? 80 : parsed.data.agentMaxRounds,
     // 旧默认 100 是「一轮读几个文件就没了」的量级；未显式改过的用户迁移到 400。

@@ -207,7 +207,11 @@ export async function createCoreServices(input: CoreServiceInput) {
     };
   };
   /** 单个供应商 → LLM 客户端（请求头模板按 sessionId 渲染；缺 key 返回 undefined）。 */
-  const buildLlmForProvider = (item: ProviderEntry, sessionId?: string): LlmClient | undefined => {
+  const buildLlmForProvider = (
+    item: ProviderEntry,
+    sessionId?: string,
+    clientOptions?: { maxRetries?: number },
+  ): LlmClient | undefined => {
     const key = resolveProviderKey(item.id);
     if (!key) return undefined;
     // 请求头模板（{{sessionId}} / {{model}} / {{requestId}} …）：按请求渲染，
@@ -233,8 +237,15 @@ export async function createCoreServices(input: CoreServiceInput) {
             apiKey: key,
             model: item.model,
             resolveHeaders,
+            ...(clientOptions?.maxRetries === undefined ? {} : { maxRetries: clientOptions.maxRetries }),
           })
-        : createOpenAiClient({ baseUrl: item.baseUrl, apiKey: key, model: item.model, resolveHeaders });
+        : createOpenAiClient({
+            baseUrl: item.baseUrl,
+            apiKey: key,
+            model: item.model,
+            resolveHeaders,
+            ...(clientOptions?.maxRetries === undefined ? {} : { maxRetries: clientOptions.maxRetries }),
+          });
     return throttleByRpm(client, item);
   };
 
@@ -255,6 +266,9 @@ export async function createCoreServices(input: CoreServiceInput) {
   // 惰性引用：供应商增删改/切换活跃后立即生效（无需重启）
   // 活跃 LLM 由 index 惰性持有，确保设置切换即时生效。
 
+  // 技能宿主提前到记忆服务之前创建：记忆召回/失败证据需要只读技能目录，
+  // 但不能反向依赖技能子系统（SkillHost 本身只读 dataDir，无启动副作用）。
+  const skills = new SkillHost(path.join(dirs.dataDir, "skills"));
   // 记忆库（路径可在设置里改）+ 会话持久化
   const memoryFile = initialPrefs.memoryStorePath?.trim() || path.join(dirs.dataDir, "memory", "memory.json");
   const memory = new MemoryService({
@@ -262,9 +276,31 @@ export async function createCoreServices(input: CoreServiceInput) {
     filePath: memoryFile,
     // 用户显式选择 sqlite-vec 时才加载原生模块；加载/建表失败会自动降级 flat 并记录 note。
     vectorBackend: initialPrefs.memoryVectorBackend ?? "flat",
+    mergeMaxChars: initialPrefs.memoryMergeMaxChars,
+    rerankMaxCandidates: initialPrefs.memoryRerankMaxCandidates,
+    rerankMaxCandidateChars: initialPrefs.memoryRerankMaxCandidateChars,
+    // 只暴露已启用的技能；停用/未审阅候选不参与失败证据关联和召回增强。
+    skillCatalog: () =>
+      skills
+        .list()
+        .filter((skill) => skill.enabled)
+        .map((skill) => ({
+          id: skill.id,
+          name: skill.frontmatter.name,
+          description: skill.frontmatter.whenToUse
+            ? `${skill.frontmatter.description}；${skill.frontmatter.whenToUse}`
+            : skill.frontmatter.description,
+          tags: skill.frontmatter.tags ?? [],
+          enabled: true,
+        })),
   });
   // 可选 LLM 重排：只在显式搜索且模型可用时触发；失败/超时自动回退 ranker（fail-open）。
-  memory.setReranker(createMemoryReranker(() => buildLlmFromActive()));
+  memory.setReranker(
+    createMemoryReranker(() => buildLlmFromActive(), {
+      maxCandidates: initialPrefs.memoryRerankMaxCandidates,
+      maxCandidateChars: initialPrefs.memoryRerankMaxCandidateChars,
+    }),
+  );
   // 记忆加载不阻塞首次出窗：load() 在重建向量索引时会探测本地 embedding（最坏 embedTimeout=3000ms，
   // 见 memoryService.ts:84 + buildExternalIndex），等待它会把窗口创建一起拖住。
   // 读取路径在「尚未 loaded」时按空库返回空结果（MemoryService 的读方法直接读 store），
@@ -343,7 +379,6 @@ export async function createCoreServices(input: CoreServiceInput) {
     pushToRenderer("loop:changed", loopRuntime.list());
   });
   extensionContributions.sync();
-  const skills = new SkillHost(path.join(dirs.dataDir, "skills"));
   skills.watch((installed) => pushToRenderer("skills:updated", { action: "watch", installed }));
   const subagentTasks = new SubagentTaskStore(path.join(dirs.dataDir, "subagents"));
   const mcp = new McpHost(
@@ -433,6 +468,7 @@ export async function createCoreServices(input: CoreServiceInput) {
     secrets,
     providers,
     buildLlmFromActive,
+    buildLlmForProvider,
     memory,
     askBus,
     loopRuntime,

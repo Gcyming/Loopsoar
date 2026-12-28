@@ -17,7 +17,40 @@ import { createPortal } from "react-dom";
 import { BRAND, MOTION, RADIUS } from "./theme.js";
 import { Icon } from "./Icon.js";
 import { useT } from "./i18n.js";
+import HoverMarquee from "./HoverMarquee.js";
 import type { TabState } from "./types.js";
+
+/** 所有普通标签保持同一宽度；数量超过标题栏容量后横向滚动，不再压缩或裁掉半张标签。 */
+const TAB_WIDTH = 200;
+const TAB_EDGE_ZONE = 32;
+const TAB_EDGE_SPEED = 14;
+const TAB_COMMIT_FALLBACK_MS = 600;
+
+interface TabScrollState {
+  overflow: boolean;
+  canLeft: boolean;
+  canRight: boolean;
+  /** 左右两侧被视口裁掉一部分的标签（只用于渐隐和露出关闭键）。 */
+  partialLeftId: string | null;
+  partialRightId: string | null;
+  closeLeftId: string | null;
+  closeRightId: string | null;
+}
+
+const EMPTY_TAB_SCROLL: TabScrollState = {
+  overflow: false,
+  canLeft: false,
+  canRight: false,
+  partialLeftId: null,
+  partialRightId: null,
+  closeLeftId: null,
+  closeRightId: null,
+};
+
+function tabMotionReduced(): boolean {
+  return document.documentElement.dataset.animations === "off"
+    || Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+}
 
 export type TabMenuAction =
   | "new-right"
@@ -40,8 +73,6 @@ export interface BrowserTabsProps {
   boundTabs: TabState[];
   /** 点 chip：由 App 打开独立浮层（网页既不消失也不被挤）。 */
   onToggleWorkspace: () => void;
-  /** 关掉整个 Agent 工作区（chip 右侧 ×）：关闭全部绑定页，任务会话本身保留。 */
-  onCloseWorkspace: () => void;
   onSelectTab: (tabId: string) => void;
   /** 拖拽重排：把 tabId 插到 targetTabId 左侧/右侧。 */
   onMoveTab: (tabId: string, targetTabId: string, after: boolean) => void;
@@ -53,16 +84,12 @@ export interface BrowserTabsProps {
   onOpenTabMenu: (tabId: string, anchor: { x: number; y: number; width: number; height: number }) => void;
   /** 跨会话任务条：所有带 Agent 工作区的会话。 */
   agentTasks: { sessionId: string; tabs: TabState[] }[];
-  /** 当前会话（当前任务的 chip 由 boundTabs 那条渲染，避免重复）。 */
-  currentSessionId?: string | null;
-  onOpenTask: (sessionId: string) => void;
 }
 
 function BrowserTabs({
   tabs,
   boundTabs,
   onToggleWorkspace,
-  onCloseWorkspace,
   onSelectTab,
   onMoveTab,
   onCloseTab,
@@ -70,23 +97,47 @@ function BrowserTabs({
   onTabAction,
   onOpenTabMenu,
   agentTasks,
-  currentSessionId,
-  onOpenTask,
 }: BrowserTabsProps): React.ReactElement {
   const tr = useT();
-  const boundTabIds = new Set(boundTabs.map((tab) => tab.id));
+  const taskCount = Math.max(agentTasks.length, boundTabs.length > 0 ? 1 : 0);
   const [dragTabId, setDragTabId] = React.useState<string | null>(null);
   /** 拖拽期间的本地顺序：拖动时实时重排，松手才提交给宿主。 */
   const [dragOrder, setDragOrder] = React.useState<string[] | null>(null);
   /** 拖拽中的浮层标签：位置被限制在标签条内，绝不跟着鼠标跑到网页上。 */
   const [ghost, setGhost] = React.useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const stripRef = React.useRef<HTMLDivElement | null>(null);
+  const viewportRef = React.useRef<HTMLDivElement | null>(null);
   const tabElsRef = React.useRef(new Map<string, HTMLDivElement>());
-  const prevRectsRef = React.useRef(new Map<string, number>());
-  const flipPendingRef = React.useRef(false);
+  const knownIdsRef = React.useRef(new Set<string>());
+  const prevLayoutRectsRef = React.useRef(new Map<string, number>());
+  const motionAnimationsRef = React.useRef(new Map<string, Animation>());
+  const [scrollState, setScrollState] = React.useState<TabScrollState>(EMPTY_TAB_SCROLL);
+  const [hoveredTabId, setHoveredTabId] = React.useState<string | null>(null);
+  const [closeGhost, setCloseGhost] = React.useState<{
+    tab: TabState;
+    title: string;
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const closeGhostTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  React.useEffect(() => () => {
+    if (closeGhostTimerRef.current) clearTimeout(closeGhostTimerRef.current);
+    for (const animation of motionAnimationsRef.current.values()) animation.cancel();
+    motionAnimationsRef.current.clear();
+  }, []);
   const dragIdRef = React.useRef<string | null>(null);
   const dragOrderRef = React.useRef<string[] | null>(null);
   const ghostElRef = React.useRef<HTMLDivElement | null>(null);
+  const commitTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingOrderRef = React.useRef<string[] | null>(null);
+  const dragXRef = React.useRef(0);
+  const dragSpeedRef = React.useRef(0);
+  const dragFrameRef = React.useRef<number | null>(null);
+  const [pointerTracking, setPointerTracking] = React.useState(false);
+  const tabsRef = React.useRef(tabs);
+  tabsRef.current = tabs;
   const pointerRef = React.useRef<{
     tabId: string;
     pointerId: number;
@@ -115,81 +166,211 @@ function BrowserTabs({
     for (const tab of tabs) if (!dragOrder.includes(tab.id)) list.push(tab);
     return list;
   }, [dragOrder, tabs]);
+  const orderedTabsRef = React.useRef(orderedTabs);
+  orderedTabsRef.current = orderedTabs;
+
+  const measureScroll = React.useCallback((): void => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const overflow = strip.scrollWidth - strip.clientWidth > 1;
+    const next = {
+      overflow,
+      canLeft: overflow && strip.scrollLeft > 1,
+      canRight: overflow && strip.scrollLeft < strip.scrollWidth - strip.clientWidth - 1,
+      partialLeftId: null as string | null,
+      partialRightId: null as string | null,
+      closeLeftId: null as string | null,
+      closeRightId: null as string | null,
+    };
+    // 用布局坐标判断裁剪（不受 FLIP/拖拽浮层 transform 影响）。关闭键左右各有
+    // 6px 留白，所以只有它真的越过视口边缘时才需要另画一个贴边的关闭键。
+    const visibleStart = strip.scrollLeft;
+    const visibleEnd = visibleStart + strip.clientWidth;
+    for (const [id, el] of tabElsRef.current) {
+      if (id === dragIdRef.current || el.offsetWidth <= 0) continue;
+      const start = el.offsetLeft;
+      const end = start + el.offsetWidth;
+      if (end <= visibleStart + 1 || start >= visibleEnd - 1) continue;
+      if (start < visibleStart - 1) {
+        next.partialLeftId = id;
+        if (end - 24 < visibleStart - 1) next.closeLeftId = id;
+      }
+      if (end > visibleEnd + 1) {
+        next.partialRightId = id;
+        if (end - 6 > visibleEnd + 1) next.closeRightId = id;
+      }
+    }
+    setScrollState((previous) => (
+      previous.overflow === next.overflow && previous.canLeft === next.canLeft && previous.canRight === next.canRight
+        && previous.partialLeftId === next.partialLeftId && previous.partialRightId === next.partialRightId
+        && previous.closeLeftId === next.closeLeftId && previous.closeRightId === next.closeRightId
+        ? previous
+        : next
+    ));
+  }, []);
+
+  const stopAutoScroll = React.useCallback((): void => {
+    if (dragFrameRef.current !== null) cancelAnimationFrame(dragFrameRef.current);
+    dragFrameRef.current = null;
+    dragSpeedRef.current = 0;
+  }, []);
+
+  const clearCommitTimer = React.useCallback((): void => {
+    if (commitTimerRef.current !== null) clearTimeout(commitTimerRef.current);
+    commitTimerRef.current = null;
+  }, []);
+
+  React.useEffect(() => () => {
+    stopAutoScroll();
+    clearCommitTimer();
+  }, [clearCommitTimer, stopAutoScroll]);
+
+  const stopTabMotion = React.useCallback((id: string): void => {
+    const running = motionAnimationsRef.current.get(id);
+    if (!running) return;
+    running.cancel();
+    motionAnimationsRef.current.delete(id);
+  }, []);
+
+  const animateTabMotion = React.useCallback((id: string, el: HTMLElement, frames: Keyframe[], options: KeyframeAnimationOptions): void => {
+    stopTabMotion(id);
+    const animation = el.animate(frames, options);
+    animation.id = `tab-motion-${id}`;
+    motionAnimationsRef.current.set(id, animation);
+    const forget = (): void => {
+      if (motionAnimationsRef.current.get(id) === animation) motionAnimationsRef.current.delete(id);
+    };
+    animation.onfinish = forget;
+    animation.oncancel = forget;
+  }, [stopTabMotion]);
 
   const commitDrag = React.useCallback((): void => {
     const source = dragIdRef.current;
     const order = dragOrderRef.current;
     dragIdRef.current = null;
     dragOrderRef.current = null;
+    stopAutoScroll();
     setDragTabId(null);
-    setDragOrder(null);
     setGhost(null);
-    if (!source || !order) return;
-    if (order.join("\u0000") === tabs.map((tab) => tab.id).join("\u0000")) return;
+    if (!source || !order) {
+      setDragOrder(null);
+      return;
+    }
+    if (order.join("\u0000") === tabsRef.current.map((tab) => tab.id).join("\u0000")) {
+      setDragOrder(null);
+      return;
+    }
+    // 本地先保留落点顺序，等宿主的快照真正追上后再释放。否则松手瞬间会先弹回原位、
+    // 再跳到新位置；快速连续拖动/大量标签时还会把点击落点算错。
+    setDragOrder(order);
+    pendingOrderRef.current = order;
+    clearCommitTimer();
+    commitTimerRef.current = setTimeout(() => {
+      if (pendingOrderRef.current !== order) return;
+      pendingOrderRef.current = null;
+      setDragOrder(null);
+    }, TAB_COMMIT_FALLBACK_MS);
     const index = order.indexOf(source);
     const nextId = order[index + 1];
     const prevId = order[index - 1];
     if (nextId) onMoveTab(source, nextId, false);
     else if (prevId) onMoveTab(source, prevId, true);
-  }, [onMoveTab, tabs]);
+  }, [clearCommitTimer, onMoveTab, stopAutoScroll]);
 
   const cancelDrag = React.useCallback((): void => {
     dragIdRef.current = null;
     dragOrderRef.current = null;
+    stopAutoScroll();
     setDragTabId(null);
     setDragOrder(null);
     setGhost(null);
-  }, []);
+  }, [stopAutoScroll]);
 
-  const captureRects = React.useCallback((): void => {
-    const rects = new Map<string, number>();
-    for (const [id, el] of tabElsRef.current) rects.set(id, el.getBoundingClientRect().left);
-    prevRectsRef.current = rects;
-  }, []);
+  // 宿主快照与落点一致后释放乐观顺序；标签被外部关闭时也立即退出本地排序。
+  React.useEffect(() => {
+    if (dragTabId || !dragOrder) return;
+    const actual = tabs.map((tab) => tab.id);
+    const missing = dragOrder.some((id) => !actual.includes(id));
+    const settled = actual.length === dragOrder.length && actual.every((id, index) => id === dragOrder[index]);
+    if (!settled && !missing && actual.length === dragOrder.length) return;
+    pendingOrderRef.current = null;
+    clearCommitTimer();
+    setDragOrder(null);
+  }, [clearCommitTimer, dragOrder, dragTabId, tabs]);
 
-  // FLIP：顺序变化后让让位的标签从旧位置滑到新位置，而不是瞬移。
+  // 单一的布局位移 FLIP：排序、补位、关闭都只从上一次布局坐标平滑走到新坐标。
+  // offsetLeft 不受进行中的 transform 影响，避免把动画中间帧当成新的落点。
   React.useLayoutEffect(() => {
-    if (!flipPendingRef.current) return;
-    flipPendingRef.current = false;
-    for (const [id, el] of tabElsRef.current) {
-      if (id === dragTabId) continue;
-      const prev = prevRectsRef.current.get(id);
-      if (prev == null) continue;
-      // 先停掉上一段 FLIP，再量布局位置，避免把动画中的 transform 当成新位置。
-      for (const animation of el.getAnimations()) animation.cancel();
-      const next = el.getBoundingClientRect().left;
-      const delta = prev - next;
+    const previous = prevLayoutRectsRef.current;
+    const next = new Map<string, number>();
+    const reduced = tabMotionReduced();
+    if (reduced) for (const animation of motionAnimationsRef.current.values()) animation.cancel();
+    for (const tab of orderedTabs) {
+      const el = tabElsRef.current.get(tab.id);
+      if (!el) continue;
+      const left = el.offsetLeft;
+      next.set(tab.id, left);
+      const before = previous.get(tab.id);
+      if (reduced || before === undefined || dragTabId === tab.id) continue;
+      const delta = before - left;
       if (Math.abs(delta) < 0.5) continue;
-      el.animate(
-        [{ transform: `translateX(${delta}px)` }, { transform: "translateX(0)" }],
-        { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" },
+      animateTabMotion(
+        tab.id,
+        el,
+        [{ transform: `translate3d(${delta}px, 0, 0)` }, { transform: "translate3d(0, 0, 0)" }],
+        { duration: 160, easing: "cubic-bezier(0.2, 0, 0, 1)" },
       );
     }
-  }, [dragOrder, dragTabId]);
+    prevLayoutRectsRef.current = next;
+    measureScroll();
+  }, [dragTabId, orderedTabs]);
 
-  React.useEffect(() => {
-    flipPendingRef.current = false;
-  });
+  // 新标签只做一次“从压扁到舒展”的入场：单向缓出，不越过终态，也没有随后回弹。
+  React.useLayoutEffect(() => {
+    const known = knownIdsRef.current;
+    const reduced = tabMotionReduced();
+    for (const id of [...known]) if (!tabs.some((tab) => tab.id === id)) known.delete(id);
+    if (!reduced) {
+      for (const tab of tabs) {
+        if (known.has(tab.id)) continue;
+        const el = tabElsRef.current.get(tab.id);
+        if (!el) continue;
+        animateTabMotion(
+          tab.id,
+          el,
+          [
+            { opacity: 0, transform: "translate3d(0, 4px, 0) scale(0.95, 0.88)" },
+            { opacity: 1, transform: "translate3d(0, 0, 0) scale(1, 1)" },
+          ],
+          { duration: 220, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" },
+        );
+      }
+    }
+    for (const tab of tabs) known.add(tab.id);
+  }, [animateTabMotion, tabs]);
 
   const draggedTab = dragTabId ? orderedTabs.find((tab) => tab.id === dragTabId) ?? null : null;
+  const activeTabId = tabs.find((tab) => tab.active)?.id ?? null;
 
-  /** 指针落在哪个标签的哪一侧：以当前视觉顺序（orderedTabs）为准。 */
-  const findTarget = (clientX: number, dragId: string): { id: string; after: boolean } | null => {
+  /** 用滚动内容坐标找落点；布局坐标不受 FLIP transform 与瞬时滚动偏移影响。 */
+  const findTarget = React.useCallback((clientX: number, dragId: string): { id: string; after: boolean } | null => {
+    const strip = stripRef.current;
+    if (!strip) return null;
+    const x = clientX - strip.getBoundingClientRect().left + strip.scrollLeft;
     let last: string | null = null;
-    for (const tab of orderedTabs) {
+    for (const tab of orderedTabsRef.current) {
       if (tab.id === dragId) continue;
       const el = tabElsRef.current.get(tab.id);
       if (!el) continue;
       last = tab.id;
-      const rect = el.getBoundingClientRect();
-      if (clientX < rect.left + rect.width / 2) return { id: tab.id, after: false };
+      if (x < el.offsetLeft + el.offsetWidth / 2) return { id: tab.id, after: false };
     }
     return last ? { id: last, after: true } : null;
-  };
+  }, []);
 
-  const reorderTo = (target: { id: string; after: boolean }, dragId: string): void => {
-    const dragged = tabs.find((tab) => tab.id === dragId);
-    const targetTab = tabs.find((tab) => tab.id === target.id);
+  const reorderTo = React.useCallback((target: { id: string; after: boolean }, dragId: string): void => {
+    const dragged = tabsRef.current.find((tab) => tab.id === dragId);
+    const targetTab = tabsRef.current.find((tab) => tab.id === target.id);
     if (!dragged || !targetTab || (dragged.pinned === true) !== (targetTab.pinned === true)) return;
     const current = dragOrderRef.current;
     if (!current) return;
@@ -198,15 +379,33 @@ function BrowserTabs({
     if (targetIndex < 0) return;
     next.splice(target.after ? targetIndex + 1 : targetIndex, 0, dragId);
     if (next.join("\u0000") === current.join("\u0000")) return;
-    captureRects();
-    flipPendingRef.current = true;
     dragOrderRef.current = next;
     setDragOrder(next);
+  }, []);
+
+  /** 指针停在可视边缘时连续滚动。用布局坐标重算落点，滚动多少都不会被旧几何骗到。 */
+  const tickDragScroll = (): void => {
+    dragFrameRef.current = null;
+    const p = pointerRef.current;
+    const strip = stripRef.current;
+    const speed = dragSpeedRef.current;
+    if (!p?.started || !strip || speed === 0) return;
+    const max = Math.max(0, strip.scrollWidth - strip.clientWidth);
+    const before = strip.scrollLeft;
+    const after = Math.max(0, Math.min(max, before + speed));
+    if (after !== before) {
+      strip.scrollLeft = after;
+      measureScroll();
+      const target = findTarget(dragXRef.current, p.tabId);
+      if (target) reorderTo(target, p.tabId);
+    }
+    if (dragSpeedRef.current !== 0) dragFrameRef.current = requestAnimationFrame(tickDragScroll);
   };
 
   const beginPointer = (tab: TabState, event: React.PointerEvent<HTMLDivElement>): void => {
     if (event.button !== 0) return;
     if ((event.target as Element).closest("button")) return;
+    if (pointerRef.current) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const stripRect = stripRef.current?.getBoundingClientRect();
     if (!stripRect) return;
@@ -227,6 +426,7 @@ function BrowserTabs({
       maxRight,
       started: false,
     };
+    setPointerTracking(true);
     try {
       // 捕获在标签条上，而不是会被重排移动的标签本身：
       // 标签 DOM 一旦 insertBefore，元素级 pointer capture 可能丢失，拖动就“断”了。
@@ -242,8 +442,12 @@ function BrowserTabs({
     if (!p.started) {
       if (Math.hypot(event.clientX - p.startX, event.clientY - p.startY) < 4) return;
       p.started = true;
+      clearCommitTimer();
+      pendingOrderRef.current = null;
+      for (const animation of motionAnimationsRef.current.values()) animation.cancel();
+      motionAnimationsRef.current.clear();
       dragIdRef.current = p.tabId;
-      dragOrderRef.current = tabs.map((item) => item.id);
+      dragOrderRef.current = orderedTabsRef.current.map((item) => item.id);
       setDragTabId(p.tabId);
       setDragOrder(dragOrderRef.current);
       setGhost({ left: p.left, top: p.top, width: p.width, height: p.height });
@@ -260,12 +464,31 @@ function BrowserTabs({
     // 只要还在拖，就按横向位置继续让位；指针划到标签条上方/下方也不中断挤压效果。
     const target = findTarget(event.clientX, p.tabId);
     if (target) reorderTo(target, p.tabId);
+    dragXRef.current = event.clientX;
+    const viewport = p.stripRect;
+    const strip = stripRef.current;
+    let speed = 0;
+    if (strip) {
+      const fromLeft = event.clientX - viewport.left;
+      const fromRight = viewport.right - event.clientX;
+      const max = Math.max(0, strip.scrollWidth - strip.clientWidth);
+      if (fromLeft < TAB_EDGE_ZONE && strip.scrollLeft > 0) {
+        speed = -Math.max(4, Math.ceil((1 - Math.max(0, fromLeft) / TAB_EDGE_ZONE) * TAB_EDGE_SPEED));
+      } else if (fromRight < TAB_EDGE_ZONE && strip.scrollLeft < max - 1) {
+        speed = Math.max(4, Math.ceil((1 - Math.max(0, fromRight) / TAB_EDGE_ZONE) * TAB_EDGE_SPEED));
+      }
+    }
+    dragSpeedRef.current = speed;
+    if (speed !== 0 && dragFrameRef.current === null) dragFrameRef.current = requestAnimationFrame(tickDragScroll);
+    else if (speed === 0) stopAutoScroll();
   };
 
   const endPointer = (event: React.PointerEvent<HTMLDivElement>): void => {
     const p = pointerRef.current;
-    if (!p) return;
+    if (!p || event.pointerId !== p.pointerId) return;
     pointerRef.current = null;
+    setPointerTracking(false);
+    stopAutoScroll();
     try {
       stripRef.current?.releasePointerCapture(event.pointerId);
     } catch {
@@ -275,9 +498,22 @@ function BrowserTabs({
     else onSelectTab(p.tabId);
   };
 
+  const closeWithMotion = (tab: TabState, button: HTMLElement | null): void => {
+    const row = button?.closest<HTMLElement>(".tab-item") ?? tabElsRef.current.get(tab.id) ?? null;
+    const rect = row?.getBoundingClientRect();
+    if (rect && document.documentElement.dataset.animations !== "off") {
+      const title = tab.sessionTitle || (tab.url || tab.pageKind ? tab.title : tr("browser.startNewTabTitle"));
+      setCloseGhost({ tab, title, left: rect.left, top: rect.top, width: rect.width, height: rect.height });
+      if (closeGhostTimerRef.current) clearTimeout(closeGhostTimerRef.current);
+      closeGhostTimerRef.current = setTimeout(() => setCloseGhost(null), 170);
+    }
+    onCloseTab(tab.id);
+  };
+
   const cancelPointer = React.useCallback((): void => {
     const p = pointerRef.current;
     pointerRef.current = null;
+    setPointerTracking(false);
     if (p) {
       try {
         stripRef.current?.releasePointerCapture(p.pointerId);
@@ -289,7 +525,7 @@ function BrowserTabs({
   }, [cancelDrag]);
 
   React.useEffect(() => {
-    if (!dragTabId) return;
+    if (!dragTabId && !pointerTracking) return;
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === "Escape") cancelPointer();
     };
@@ -299,6 +535,8 @@ function BrowserTabs({
     };
     // 切到其他应用/最小化/指针捕获丢失时 pointerup 可能永远不来：主动复位。
     const onPointerEnd = (event: PointerEvent): void => {
+      const p = pointerRef.current;
+      if (!p || event.pointerId !== p.pointerId) return;
       const strip = stripRef.current;
       if (!strip || !(event.target instanceof Node) || !strip.contains(event.target)) cancelPointer();
     };
@@ -314,74 +552,150 @@ function BrowserTabs({
       window.removeEventListener("pointerup", onPointerEnd, true);
       window.removeEventListener("pointercancel", onPointerEnd, true);
     };
-  }, [cancelPointer, dragTabId]);
+  }, [cancelPointer, dragTabId, pointerTracking]);
+
+  React.useEffect(() => {
+    if (dragTabId && !tabs.some((tab) => tab.id === dragTabId)) cancelPointer();
+  }, [cancelPointer, dragTabId, tabs]);
+
+  /** 激活页切换或新标签插入后把它完整滚进视野；宽度固定，不会留下被裁半张的标签。 */
+  React.useLayoutEffect(() => {
+    if (!activeTabId || dragIdRef.current) return;
+    const strip = stripRef.current;
+    const el = tabElsRef.current.get(activeTabId);
+    if (!strip || !el) return;
+    const margin = 6;
+    const visibleStart = strip.scrollLeft;
+    const visibleEnd = visibleStart + strip.clientWidth;
+    let target = visibleStart;
+    if (el.offsetLeft < visibleStart + margin) target = el.offsetLeft - margin;
+    else if (el.offsetLeft + el.offsetWidth > visibleEnd - margin) target = el.offsetLeft + el.offsetWidth - strip.clientWidth + margin;
+    const max = Math.max(0, strip.scrollWidth - strip.clientWidth);
+    const clamped = Math.max(0, Math.min(max, target));
+    if (Math.abs(clamped - strip.scrollLeft) >= 1) {
+      strip.scrollLeft = clamped;
+      measureScroll();
+    }
+  }, [activeTabId, measureScroll, scrollState.overflow]);
+
+  // 垂直滚轮 / 横向触控板手势都驱动标签条；不依赖可见滚动条，也不把事件交给窗口滚动。
+  React.useEffect(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const onWheel = (event: WheelEvent): void => {
+      if (event.ctrlKey || event.altKey || strip.scrollWidth <= strip.clientWidth) return;
+      const unit = event.deltaMode === 1 ? 24 : event.deltaMode === 2 ? strip.clientWidth : 1;
+      const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+      if (delta === 0) return;
+      event.preventDefault();
+      strip.scrollLeft += delta * unit;
+      measureScroll();
+    };
+    strip.addEventListener("wheel", onWheel, { passive: false });
+    return () => strip.removeEventListener("wheel", onWheel);
+  }, [measureScroll]);
+
+  React.useEffect(() => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    measureScroll();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => measureScroll());
+    observer?.observe(strip);
+    window.addEventListener("resize", measureScroll);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measureScroll);
+    };
+  }, [measureScroll]);
+
+  const scrollTabsByPage = (direction: -1 | 1): void => {
+    const strip = stripRef.current;
+    if (!strip) return;
+    const distance = Math.max(120, Math.floor(strip.clientWidth * 0.72));
+    const target = Math.max(0, Math.min(strip.scrollWidth - strip.clientWidth, strip.scrollLeft + direction * distance));
+    if (typeof strip.scrollTo === "function") {
+      strip.scrollTo({ left: target, behavior: tabMotionReduced() ? "auto" : "smooth" });
+    } else {
+      strip.scrollLeft = target;
+      measureScroll();
+    }
+  };
+
+  // 被右侧裁掉的关闭键改在视口边缘绘制；它不属于滚动内容，因此渐隐遮罩不会把它一起遮住。
+  const edgeSide: "left" | "right" | null = !dragTabId && hoveredTabId
+    ? scrollState.closeRightId === hoveredTabId
+      ? "right"
+      : scrollState.closeLeftId === hoveredTabId ? "left" : null
+    : null;
+  const edgeCloseTab = edgeSide ? orderedTabs.find((tab) => tab.id === hoveredTabId) ?? null : null;
+  let edgeCloseTop = 6;
+  if (edgeCloseTab) {
+    const tabRect = tabElsRef.current.get(edgeCloseTab.id)?.getBoundingClientRect();
+    const viewportRect = viewportRef.current?.getBoundingClientRect();
+    if (tabRect && viewportRect) edgeCloseTop = Math.round(tabRect.top - viewportRect.top + (tabRect.height - 18) / 2);
+  }
+  const leaveEdgeClose = (event: React.MouseEvent<HTMLButtonElement>): void => {
+    const next = event.relatedTarget as Element | null;
+    if (next?.closest?.(".tab-item")?.getAttribute("data-tab-id") === edgeCloseTab?.id) return;
+    setHoveredTabId((current) => (current === edgeCloseTab?.id ? null : current));
+  };
 
   return (
-    // strip 的 overflow:hidden 负责标签超宽裁切；右键菜单已改由独立浮层窗口渲染，
-    // 不再需要为了露出 DOM 菜单而隐藏网页视图。
+    // strip 是独立横向滚动视口；新建键留在视口外始终可点。右键菜单由独立浮层窗口渲染。
     <div style={styles.wrap}>
+      {scrollState.overflow ? (
+        <button
+          type="button"
+          className="icon-btn tab-scroll-button"
+          aria-label={tr("browser.scrollTabsLeft")}
+          title={tr("browser.scrollTabsLeft")}
+          data-tab-scroll="left"
+          disabled={!scrollState.canLeft || dragTabId !== null}
+          style={styles.tabScroll}
+          onClick={() => scrollTabsByPage(-1)}
+        >
+          <Icon name="chevron-down" size={12} style={{ transform: "rotate(90deg)" }} />
+        </button>
+      ) : null}
+      <div ref={viewportRef} style={styles.viewport} className="tab-viewport">
       <div
         ref={stripRef}
         style={styles.strip}
+        className={`tab-strip${scrollState.partialLeftId ? " has-partial-left" : ""}${scrollState.partialRightId ? " has-partial-right" : ""}`}
         role="tablist"
         aria-label={tr("browser.tabsAria")}
+        onScroll={measureScroll}
         onPointerMove={movePointer}
         onPointerUp={endPointer}
         onPointerCancel={cancelPointer}
+        onLostPointerCapture={(event) => {
+          if (pointerRef.current?.pointerId === event.pointerId) cancelPointer();
+        }}
       >
-        {agentTasks
-          // 可见组的任务由 boundTabs 那条 chip 代表；即使 sessionId 还没对齐，
-          // 只要它包含当前工作区的标签，也不能再画第二个「任务工作区」。
-          .filter((task) => task.sessionId !== (currentSessionId ?? null) && !task.tabs.some((tab) => boundTabIds.has(tab.id)))
-          .map((task) => (
-            <button
-              key={task.sessionId}
-              type="button"
-              style={styles.chip}
-              title={tr("browser.agentWorkspace")}
-              onClick={() => onOpenTask(task.sessionId)}
-              data-agent-task={task.sessionId}
-            >
-              <Icon name="layers-linked" size={12} style={styles.chipIcon} />
-              <span style={styles.chipLabel}>{tr("browser.taskWorkspace")}</span>
-              <span style={styles.chipCount}>{task.tabs.length}</span>
-            </button>
-          ))}
-        {boundTabs.length > 0 ? (
-          <span className="workspace-chip-wrap" style={styles.chipWrap}>
-            <button
-              type="button"
-              style={styles.chip}
-              title={tr("browser.agentWorkspace")}
-              aria-label={`${tr("browser.agentWorkspace")} · ${tr("browser.agentWorkspaceCount", { n: boundTabs.length })}`}
-              aria-haspopup="menu"
-              data-chrome-popover-trigger=""
-              data-workspace-chip="1"
-              onClick={onToggleWorkspace}
-            >
-              <Icon name="layers-linked" size={12} style={styles.chipIcon} />
-              <span style={styles.chipLabel}>{tr("browser.agentWorkspace")}</span>
-              <span style={styles.chipCount}>{tr("browser.agentWorkspaceCount", { n: boundTabs.length })}</span>
-              <Icon name="chevron-down" size={10} style={{ flex: "none" }} />
-            </button>
-            <button
-              type="button"
-              className="workspace-chip-close"
-              title={tr("browser.closeWorkspace")}
-              aria-label={tr("browser.closeWorkspace")}
-              data-workspace-close="1"
-              onClick={(event) => {
-                event.stopPropagation();
-                onCloseWorkspace();
-              }}
-            >
-              <Icon name="close" size={10} />
-            </button>
-          </span>
+        {taskCount > 0 ? (
+          <button
+            type="button"
+            style={styles.chip}
+            className={`task-workspace-chip${boundTabs.length > 0 ? " is-active" : ""}`}
+            title={tr("browser.taskWorkspace")}
+            aria-label={`${tr("browser.taskWorkspace")} · ${taskCount}`}
+            aria-haspopup="menu"
+            data-chrome-popover-trigger=""
+            data-workspace-chip="1"
+            onClick={onToggleWorkspace}
+          >
+            <Icon name="layers-linked" size={12} style={styles.chipIcon} />
+            <span style={styles.chipLabel}>{tr("browser.taskWorkspace")}</span>
+            <span style={styles.chipCount}>{taskCount}</span>
+            <Icon name="chevron-down" size={10} style={{ flex: "none" }} />
+          </button>
         ) : null}
-        {orderedTabs.map((tab) => (
+        {orderedTabs.map((tab) => {
+          const tabTitle = tab.sessionTitle || (tab.url || tab.pageKind ? tab.title : tr("browser.startNewTabTitle"));
+          return (
           <div
             key={tab.id}
+            data-tab-id={tab.id}
             role="tab"
             aria-selected={tab.active}
             tabIndex={0}
@@ -397,6 +711,12 @@ function BrowserTabs({
             title={tab.url || tab.title}
             onPointerDown={(event) => beginPointer(tab, event)}
             onContextMenu={(event) => openMenu(event, tab.id)}
+            onMouseEnter={() => setHoveredTabId(tab.id)}
+            onMouseLeave={(event) => {
+              const next = event.relatedTarget as Element | null;
+              if (next?.closest?.("[data-tab-edge-close]")?.getAttribute("data-tab-edge-close") === tab.id) return;
+              setHoveredTabId((current) => (current === tab.id ? null : current));
+            }}
             onKeyDown={(event) => {
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
@@ -424,11 +744,13 @@ function BrowserTabs({
             ) : (
               <Icon name="globe" size={12} style={styles.tabFaviconFallback} />
             )}
-            <span style={styles.tabTitle}>
-              {/* vibecoding 空白会话标签：sessionTitle 是 App 注入的会话名，优先显示；
-                  没有会话名的纯空白标签才回退到「新建标签页」。 */}
-              {tab.sessionTitle || (tab.url || tab.pageKind ? tab.title : tr("browser.startNewTabTitle"))}
-            </span>
+            <HoverMarquee
+              text={tabTitle}
+              title={tabTitle}
+              className="tab-title ls-marquee"
+              triggerSelector=".tab-item"
+              style={styles.tabTitle}
+            />
             {tab.audible || tab.muted ? (
               <button
                 type="button"
@@ -454,18 +776,60 @@ function BrowserTabs({
               style={styles.tabClose}
               onClick={(event) => {
                 event.stopPropagation();
-                onCloseTab(tab.id);
+                closeWithMotion(tab, event.currentTarget);
               }}
             >
               <Icon name="close" size={10} />
             </button>
           </div>
-        ))}
+          );
+        })}
+      </div>
+      {edgeCloseTab && edgeSide ? (
         <button
           type="button"
-          className="icon-btn"
+          className="icon-btn tab-close tab-edge-close"
+          title={tr("browser.closeTab")}
+          aria-label={tr("browser.closeTab")}
+          data-tab-edge-close={edgeCloseTab.id}
+          data-tab-edge-side={edgeSide}
+          style={{
+            ...styles.tabClose,
+            ...styles.edgeClose,
+            ...(edgeSide === "right" ? { right: 6 } : { left: 6 }),
+            top: edgeCloseTop,
+          }}
+          onMouseEnter={() => setHoveredTabId(edgeCloseTab.id)}
+          onMouseLeave={leaveEdgeClose}
+          onClick={(event) => {
+            event.stopPropagation();
+            closeWithMotion(edgeCloseTab, event.currentTarget);
+          }}
+        >
+          <Icon name="close" size={10} />
+        </button>
+      ) : null}
+      </div>
+      {scrollState.overflow ? (
+        <button
+          type="button"
+          className="icon-btn tab-scroll-button"
+          aria-label={tr("browser.scrollTabsRight")}
+          title={tr("browser.scrollTabsRight")}
+          data-tab-scroll="right"
+          disabled={!scrollState.canRight || dragTabId !== null}
+          style={styles.tabScroll}
+          onClick={() => scrollTabsByPage(1)}
+        >
+          <Icon name="chevron-down" size={12} style={{ transform: "rotate(-90deg)" }} />
+        </button>
+      ) : null}
+        <button
+          type="button"
+          className="icon-btn tab-add-button"
           title={tr("browser.newTab")}
           aria-label={tr("browser.newTab")}
+          data-tab-add="1"
           style={{
             ...styles.tabAdd,
             opacity: dragTabId ? 0 : 1,
@@ -476,6 +840,31 @@ function BrowserTabs({
         >
           <Icon name="plus" size={13} />
         </button>
+        {closeGhost ? createPortal(
+          <div
+            className="tab-close-ghost"
+            aria-hidden="true"
+            style={{
+              ...styles.tab,
+              ...styles.ghost,
+              left: 0,
+              top: closeGhost.top,
+              width: closeGhost.width,
+              height: closeGhost.height,
+              transform: `translate3d(${closeGhost.left}px, 0, 0)`,
+              pointerEvents: "none",
+              zIndex: 9998,
+            }}
+          >
+            {closeGhost.tab.favicon ? (
+              <img src={closeGhost.tab.favicon} alt="" width={14} height={14} style={styles.tabFavicon} />
+            ) : (
+              <Icon name="globe" size={12} style={styles.tabFaviconFallback} />
+            )}
+            <span style={styles.tabTitle}>{closeGhost.title}</span>
+          </div>,
+          document.body,
+        ) : null}
         {draggedTab && ghost ? createPortal(
           <div
             ref={ghostElRef}
@@ -501,14 +890,17 @@ function BrowserTabs({
             ) : (
               <Icon name="globe" size={12} style={styles.tabFaviconFallback} />
             )}
-            <span style={styles.tabTitle}>
-              {draggedTab.sessionTitle || (draggedTab.url || draggedTab.pageKind ? draggedTab.title : tr("browser.startNewTabTitle"))}
-            </span>
+            <HoverMarquee
+              text={draggedTab.sessionTitle || (draggedTab.url || draggedTab.pageKind ? draggedTab.title : tr("browser.startNewTabTitle"))}
+              title={draggedTab.sessionTitle || draggedTab.title || draggedTab.url}
+              className="tab-title ls-marquee"
+              triggerSelector=".tab-item"
+              style={styles.tabTitle}
+            />
             <Icon name="close" size={10} style={{ ...styles.tabClose, opacity: 1 }} />
           </div>,
           document.body,
         ) : null}
-      </div>
     </div>
   );
 }
@@ -516,7 +908,8 @@ function BrowserTabs({
 export default React.memo(BrowserTabs);
 
 const styles: Record<string, React.CSSProperties> = {
-  wrap: { position: "relative", display: "flex", alignItems: "flex-end", minWidth: 0, height: "100%" },
+  wrap: { position: "relative", display: "flex", alignItems: "flex-end", minWidth: 0, maxWidth: "100%", height: "100%" },
+  viewport: { position: "relative", display: "flex", alignItems: "flex-end", flex: "1 1 auto", minWidth: 0, height: "100%" },
   strip: {
     position: "relative",
     display: "flex",
@@ -524,9 +917,15 @@ const styles: Record<string, React.CSSProperties> = {
     gap: 2,
     height: "100%",
     minWidth: 0,
-    flex: "0 1 auto",
-    overflow: "hidden",
+    flex: "1 1 auto",
+    overflowX: "auto",
+    overflowY: "hidden",
+    scrollbarWidth: "none",
+    msOverflowStyle: "none",
+    overscrollBehaviorX: "contain",
     paddingLeft: 6,
+    paddingRight: 6,
+    touchAction: "pan-x",
     WebkitAppRegion: "no-drag",
   } as React.CSSProperties,
   chipWrap: { position: "relative", display: "inline-flex", alignItems: "center", flex: "none" },
@@ -557,23 +956,26 @@ const styles: Record<string, React.CSSProperties> = {
     alignItems: "center",
     gap: 6,
     height: 30,
-    maxWidth: 200,
-    minWidth: 84,
+    width: TAB_WIDTH,
+    minWidth: TAB_WIDTH,
+    maxWidth: TAB_WIDTH,
+    boxSizing: "border-box",
     padding: "0 6px 0 11px",
-    borderRadius: "9px 9px 0 0",
+    borderRadius: "10px 10px 0 0",
     fontSize: 12,
     cursor: "pointer",
-    flex: "0 1 auto",
+    flex: `0 0 ${TAB_WIDTH}px`,
     minHeight: 0,
     userSelect: "none",
     overflow: "hidden",
+    transformOrigin: "center bottom",
   },
   /** 拖拽浮层：固定到视口，但 top 锁定在标题栏；形状与真实标签一致（上圆下方、无边框/阴影），和下方工具栏连成一片。 */
   ghost: {
     position: "fixed",
     zIndex: 9999,
     pointerEvents: "none",
-    borderRadius: "9px 9px 0 0",
+    borderRadius: "10px 10px 0 0",
     boxSizing: "border-box",
     opacity: 1,
     cursor: "grabbing",
@@ -581,9 +983,11 @@ const styles: Record<string, React.CSSProperties> = {
   tabFavicon: { flex: "none", borderRadius: 3, objectFit: "contain" },
   tabLetter: { flex: "none", width: 16, height: 16, borderRadius: 3, display: "inline-flex", alignItems: "center", justifyContent: "center", background: "rgba(255,255,255,0.06)", color: BRAND.linenMuted, fontSize: 10, fontWeight: 700 },
   tabFaviconFallback: { flex: "none", color: BRAND.linenFaint },
-  tabTitle: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flex: "1 1 auto" },
+  tabTitle: { minWidth: 0, flex: "1 1 auto", lineHeight: "20px" },
   tabPinned: { flex: "none", color: BRAND.linenFaint, transform: "rotate(45deg)" },
   tabAudio: { width: 20, height: 20, flex: "none", color: BRAND.linenMuted },
   tabClose: { width: 18, height: 18, flex: "none" },
+  edgeClose: { position: "absolute", zIndex: 4, opacity: 1, pointerEvents: "auto" },
   tabAdd: { width: 26, height: 26, flex: "none", marginBottom: 2, marginLeft: 2 },
+  tabScroll: { width: 20, height: 26, flex: "none", marginBottom: 2, borderRadius: 6, color: BRAND.linenMuted },
 };

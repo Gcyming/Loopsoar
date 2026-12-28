@@ -65,9 +65,10 @@ describe("dismissAllPopovers（全局收起入口）", () => {
       }
     };
     walk(UI_SRC);
-    // 浮层原语自身（AnchoredPopover 渲染 data-popover；popover.ts 是协调器）不需要再调用 usePopover。
+    // 浮层原语自身（AnchoredPopover 渲染 data-popover；AttachedMenu 只是带统一样式的纯包装；
+    // popover.ts 是协调器）不需要再调用 usePopover；使用 AttachedMenu 的调用方仍受本守卫检查。
     // PopoverApp 是独立浮层窗口（主进程按失焦/关闭管理），不属于主窗口内的列表浮层。
-    const primitive = new Set(["AnchoredPopover.tsx", "popover.ts", "PopoverApp.tsx"]);
+    const primitive = new Set(["AnchoredPopover.tsx", "AttachedMenu.tsx", "popover.ts", "PopoverApp.tsx"]);
     const offenders = files
       .filter((file) => {
         if (primitive.has(path.basename(file))) return false;
@@ -167,5 +168,59 @@ describe("dismissAllPopovers（全局收起入口）", () => {
     // switchSession 拆出 applySessionSwitch（外层登记模式 carry，内部先收浮层）
     expect(actions).toMatch(/const applySessionSwitch[\s\S]{0,200}dismissAllPopovers\(\)/);
     expect(actions).toMatch(/const switchSession[\s\S]{0,400}applySessionSwitch\(/);
+  });
+
+  it("网页翻译询问/进度面板走独立常驻浮层子窗口（不挤压原生网页，也不冻结页面）", () => {
+    const prompt = read("packages/ui/src/TranslationPrompt.tsx");
+    const popover = read("packages/ui/src/TranslationPopover.tsx");
+    const app = read("packages/ui/src/PopoverApp.tsx");
+    // 主窗口只保留图标入口：用 kind=translation + tabId + url 打开子窗口。
+    expect(prompt).toContain('kind: "translation"');
+    expect(prompt).toContain("tabId,");
+    expect(prompt).toContain("url,");
+    expect(prompt).toContain("data-chrome-popover-trigger");
+    expect(prompt).not.toContain("setTopInset");
+    expect(prompt).not.toContain("translation-panel");
+    // 询问/进度 UI 在独立窗口渲染，由 PopoverApp 根据 kind 分流。
+    expect(popover).toContain('data-testid="translation-close"');
+    expect(popover).toContain("translation.start({ tabId, url })");
+    expect(app).toContain('kind === "translation"');
+    expect(app).toContain("<TranslationPopover");
+    const settings = read("packages/ui/src/TranslationSettingsSection.tsx");
+    expect(settings).toContain("styles.modelField");
+    expect(settings).toMatch(/modelField:\s*\{[^}]*flexDirection:\s*"column"/);
+    expect(settings).toMatch(/modelList:\s*\{[^}]*width:\s*"100%"/);
+    // 模型列表是悬浮层，不留在 modelField 的文档流里撑高设置页。
+    expect(settings).toContain('usePopover("translation-model", modelOpen, setModelOpen)');
+    expect(settings).toContain("data-popover-trigger");
+    const floatingStart = settings.indexOf("<AnchoredPopover");
+    const floatingEnd = settings.indexOf("</AnchoredPopover>");
+    expect(floatingStart).toBeGreaterThan(-1);
+    expect(floatingEnd).toBeGreaterThan(floatingStart);
+    const floating = settings.slice(floatingStart, floatingEnd);
+    expect(floating).toContain("anchorRef={modelTriggerRef}");
+    expect(floating).toContain("open={modelOpen}");
+    expect(floating).toContain('data-testid="translation-model-panel"');
+    const field = settings.slice(settings.indexOf("<div style={styles.modelField}>"), floatingStart);
+    expect(field).not.toContain('data-testid="translation-model-panel"');
+    expect(field).not.toContain("role=\"listbox\"");
+    expect(settings).toMatch(/modelPanel:\s*\{[^}]*minWidth:\s*0/);
+    expect(settings).not.toMatch(/modelPanel:\s*\{[^}]*marginTop/);
+    // Esc 在触发按钮（不在 Portal 子树内）上只关闭模型列表，不能再关掉设置页。
+    const triggerStart = settings.indexOf('data-testid="translation-model-trigger"');
+    const triggerEnd = settings.indexOf("<AnchoredPopover", triggerStart);
+    const trigger = settings.slice(triggerStart, triggerEnd);
+    expect(trigger).toContain('event.key !== "Escape"');
+    expect(trigger).toContain("event.stopPropagation()");
+    expect(trigger).toContain("setModelOpen(false)");
+  });
+
+  it("翻译浮层常驻：失焦/悬停不关闭、以非激活方式显示、导航换页重建", () => {
+    const main = read("packages/shell/src/main/chromePopover.ts");
+    expect(main).toContain("isPersistentPopover");
+    expect(main).toContain("showInactive");
+    expect(main).toContain("if (persistent) return;");
+    expect(main).toContain("if (!persistent) startPolling(screenApi);");
+    expect(main).toContain("sessionKeyOf");
   });
 });

@@ -14,6 +14,7 @@ export * from "./journal.js";
 export * from "./toolBatch.js";
 export * from "./policy.js";
 export * from "./toolOutput.js";
+export * from "./readCache.js";
 export * from "./sessionTree.js";
 export * from "./request.js";
 export * from "./compaction.js";

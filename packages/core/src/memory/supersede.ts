@@ -8,6 +8,7 @@
  *  - 新内容带明确变更标记（改为/换成/不再/停止…）→ 相似度 ≥ 0.5 即取代；
  *  - 否定翻转（一方有「不/没/别」另一方没有）→ 相似度 ≥ 0.7 才取代；
  *  - 数字变化（端口/版本）→ 相似度 ≥ 0.45 且骨架相同。
+ *  - 跨分类仅当双方共享显式标签且新内容带变更标记时才取代：防止把普通相似事实误判为更新。
  */
 import { jaccardCJK } from "./fiveGate.js";
 import type { MemoryFact } from "./fact.js";
@@ -27,7 +28,7 @@ export interface SupersedeCandidate {
 }
 
 export function detectSupersede(
-  incoming: { content: string; category: string },
+  incoming: { content: string; category: string; tags?: readonly string[] },
   existing: readonly MemoryFact[],
 ): SupersedeCandidate[] {
   const text = incoming.content.trim();
@@ -39,7 +40,11 @@ export function detectSupersede(
 
   for (const fact of existing) {
     if (fact.status !== "active" || fact.invalidatedAt) continue;
-    if (fact.category !== incoming.category) continue;
+    const sameCategory = fact.category === incoming.category;
+    const sharedTag = Boolean(
+      incoming.tags?.some((tag) => tag.length >= 2 && fact.tags.includes(tag)),
+    );
+    if (!sameCategory && !(sharedTag && hasMarker)) continue;
     const similarity = jaccardCJK(text, fact.content);
     const factNeg = NEGATION.test(fact.content);
     const factNumbers = numbersOf(fact.content);

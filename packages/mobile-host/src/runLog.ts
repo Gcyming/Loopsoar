@@ -7,6 +7,9 @@
  * 为什么按会话分文件而不是一个全局日志：会话删除/导出只需动一个文件；
  * 单个会话的日志可独立截断（长会话再大也只影响自己）；多端并发写不同会话互不干扰。
  *
+ * 注意 seq 是内核级全局单调、跨会话唯一的，所以单个会话文件里的 seq 合法跳号：
+ * 读取时必须关闭「同文件连续」缺口检测，否则会把其它会话的事件误报成本会话缺帧。
+ *
  * 写入去重与补洞由 loopsoar-core/engine 的 appendEventStream/planAppend 承担：
  * 同 seq 已存 → 跳过（内容不同记 conflicts，绝不把两份历史接成一条）；
  * seq 落在磁盘既有空洞 → 允许补写。宿主只负责文件路径与失败记账（fail-visible）。
@@ -44,7 +47,7 @@ export class RunLogStore {
     const file = this.fileOf(sessionId);
     if (!fs.existsSync(file)) return { events: [], corrupt: [], lastSeq: 0, gaps: [] };
     try {
-      return readJournal(fs.readFileSync(file, "utf8"));
+      return readJournal(fs.readFileSync(file, "utf8"), { contiguousSeq: false });
     } catch (err) {
       return {
         events: [],
@@ -82,8 +85,10 @@ export class RunLogStore {
       append: (line: string) => {
         try {
           fs.appendFileSync(file, line, "utf8");
+          return true;
         } catch {
           this.stats.failed += 1;
+          return false;
         }
       },
       size: () => {

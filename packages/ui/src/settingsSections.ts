@@ -2,6 +2,7 @@
 export type SectionId =
   | "general"
   | "searchengine"
+  | "translation"
   | "appearance"
   | "permissions"
   | "providers"
@@ -34,6 +35,7 @@ export const SECTIONS: { id: SectionId; icon: string; group: SectionGroup }[] = 
   { id: "general", group: "basic", icon: "settings" },
   { id: "appearance", group: "basic", icon: "capture" },
   { id: "searchengine", group: "basic", icon: "search" },
+  { id: "translation", group: "basic", icon: "link" },
   { id: "permissions", group: "basic", icon: "check" },
   // 智能体排在供应商之后：先选模型服务，再决定「谁在用」（身份/角色/提示词/工具面）。
   { id: "providers", group: "agent", icon: "cloud-upload" },

@@ -8,132 +8,37 @@
 import * as React from "react";
 import { BRAND } from "./theme.js";
 import { Icon } from "./Icon.js";
-/** 非图片附件的类型徽标：DOCX / XLSX / PPTX / PDF / MD…（没有对应图标时比一个通用文件图标可读）。 */
-function attachmentExt(name: string): string {
-  const dot = name.lastIndexOf(".");
-  const ext = dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).toUpperCase() : "FILE";
-  return ext.slice(0, 4);
-}
-import type { AgentSummary, PermissionsState, ProviderStatus, WorkspaceRecord } from "./types.js";
-import type { ModelGroup } from "./modelGroups.js";
+import type { PermissionsState } from "./types.js";
 import { formatContextWindow, shortModelName, supportsImageInput } from "./modelGroups.js";
 import { usePopover } from "./popover.js";
 import { useLoopsoarApi } from "./useLoopsoarApi.js";
-import { useT, getLanguage, t } from "./i18n.js";
+import { useT } from "./i18n.js";
 import Popover from "./AnchoredPopover.js";
+import AttachedMenu from "./AttachedMenu.js";
+import {
+  StableWidthLabel,
+  CHIP_LABEL_MAX_WIDTH,
+  WORKSPACE_LABEL_MAX_WIDTH,
+} from "./StableWidthLabel.js";
+import {
+  sameAttachedGeometry,
+  type AttachedGeometry,
+} from "./attachedGeometry.js";
 import QuoteChips, { type QuoteChipItem } from "./QuoteChips.js";
 import ExecutorGroup from "./ExecutorGroup.js";
 import ModelMenu from "./ModelMenu.js";
 import { buildQuoteText } from "./quoteSelection.js";
 import { useComposerFileDrop } from "./composerDrop.js";
-import { applyPermissionMode, PERMISSION_MODE_META } from "loopsoar-contracts/schemas";
-
-export interface ComposerProps {
-  value: string;
-  onChange: (value: string) => void;
-  /** 发送；可传合成文本（附件标记 + 正文），缺省读输入框。 */
-  onSend: (text?: string) => void;
-  onStop: () => void;
-  busy: boolean;
-  /** 当前轮是否在进行浏览器操作：运行控制条（暂停/终止）仅在此期间显示。 */
-  browserActive?: boolean;
-  canSend: boolean;
-  mode: "build" | "plan";
-  onToggleMode: () => void;
-  compactUi: boolean;
-  squeezeRatio: number;
-  boxRef: React.RefObject<HTMLDivElement | null>;
-  measureRef: React.RefObject<HTMLDivElement | null>;
-  provider: ProviderStatus | null;
-  permSummary: PermissionsState | null;
-  onPermissionChange: (next: PermissionsState) => void;
-  onOpenSettings: (section?: string) => void;
-  modelMenuOpen: boolean;
-  onOpenModelMenu: () => void;
-  onCloseModelMenu: () => void;
-  /** 跨供应商模型清单（按供应商分组）；null = 加载中。 */
-  modelGroups: ModelGroup[] | null;
-  onChooseModel: (modelId: string, providerId: string) => void;
-  /** 可用智能体（内置 + 外部 CLI）：模型菜单里作为「执行者」分组与供应商并列。 */
-  agents?: AgentSummary[];
-  /** 切换执行者（写默认智能体 + 插入交接提示）。 */
-  onChooseAgent?: (agentId: string) => void;
-  /** 选了某个外部 CLI 的模型：同时切执行者 + 记住该 CLI 的模型。 */
-  onChooseAgentModel?: (agentId: string, modelId: string) => void;
-  /** 菜单里接入新 CLI 后刷新智能体列表（否则新条目要重开菜单才出现）。 */
-  onCliConnected?: () => void;
-  effortOptions: string[];
-  reasoningEffort: string;
-  onReasoningEffortChange: (value: string) => void;
-  effortLabel: (value: string) => string;
-  permissionLabel: (state: PermissionsState) => string;
-  onPickAttachment: () => void;
-  /**
-   * 选中即引用：消息区点了「引用」后由 App 递过来的引用块。
-   * id 变化代表一次新请求（同一段话连点两次也要能再引用一次）。
-   * role 决定胶囊上标「引用自你的提问」还是「引用自回复」。
-   */
-  quoteInsert?: { id: number; text: string; role?: "user" | "assistant" } | null;
-  /** 会话级「浏览器控制」开关：关闭（默认）时 browser_* 工具对模型不可见。 */
-  browserControl: boolean;
-  /** 切换「浏览器控制」（App 落库到会话；草稿态先记待落库标志）。 */
-  onToggleBrowserControl: () => void;
-  /** 斜杠命令执行入口（App 负责 /new /clear /stop /settings /compact /help 的实际动作）。 */
-  onCommand?: (command: string) => void;
-  /** 扩展贡献命令：选中后把 prompt 填进输入框（不直接发送、不执行扩展代码）。 */
-  onExtensionCommand?: (prompt: string) => void;
-  /** 组件内异步操作（粘贴图片/选文件/命令）的提示出口；缺省则静默。 */
-  onNotice?: (text: string) => void;
-  /** 工作区选择（输入框下方可展开按钮）：已有工作区 + 添加工作区。 */
-  workspaces?: WorkspaceRecord[];
-  activeWorkspaceId?: string | null;
-  onSelectWorkspace?: (workspaceId: string) => void;
-  onAddWorkspace?: () => void;
-}
-
-/** 权限模式的展示顺序与 i18n key（元信息文案在契约层单一产地）。 */
-const PERMISSION_MODES_UI = PERMISSION_MODE_META.map((item) => ({
-  mode: item.mode,
-  labelKey: `composer.permMode.${item.mode}.label`,
-  descKey: `composer.permMode.${item.mode}.desc`,
-})) as Array<{ mode: (typeof PERMISSION_MODE_META)[number]["mode"]; labelKey: string; descKey: string }>;
-
-interface SlashCommand {
-  cmd: string;
-  descKey?: string;
-  description?: string;
-  prompt?: string;
-  extensionId?: string;
-}
-
-/** 本地斜杠命令清单：解析在 Composer，执行交 onCommand（App 接线）。 */
-const SLASH_COMMANDS: SlashCommand[] = [
-  { cmd: "/new", descKey: "composer.command.new.desc" },
-  { cmd: "/clear", descKey: "composer.command.clear.desc" },
-  { cmd: "/stop", descKey: "composer.command.stop.desc" },
-  { cmd: "/settings", descKey: "composer.command.settings.desc" },
-  { cmd: "/compact", descKey: "composer.command.compact.desc" },
-  { cmd: "/help", descKey: "composer.command.help.desc" },
-];
-
-/** File → base64（去掉 dataURL 前缀，只留纯 base64 给 fs.saveImage）。 */
-function readFileAsBase64(file: File): Promise<string> {
-  const readFailed = (): Error => new Error(t(getLanguage(), "composer.imageReadFailed"));
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === "string" ? reader.result : "";
-      const comma = result.indexOf(",");
-      if (comma < 0) {
-        reject(readFailed());
-        return;
-      }
-      resolve(result.slice(comma + 1));
-    };
-    reader.onerror = () => reject(reader.error ?? readFailed());
-    reader.readAsDataURL(file);
-  });
-}
+import { applyPermissionMode } from "loopsoar-contracts/schemas";
+import {
+  PERMISSION_MODES_UI,
+  SLASH_COMMANDS,
+  attachmentExt,
+  attachedTriggerClass,
+  readFileAsBase64,
+  type ComposerProps,
+  type SlashCommand,
+} from "./composerDefinitions.js";
 
 function Composer({
   value,
@@ -166,6 +71,9 @@ function Composer({
   reasoningEffort,
   onReasoningEffortChange,
   effortLabel,
+  effortStatus = "ready",
+  effortError = "",
+  retryEffort,
   permissionLabel,
   onPickAttachment,
   quoteInsert,
@@ -181,6 +89,14 @@ function Composer({
 }: ComposerProps): React.ReactElement {
   // 输入区左下角「+」菜单 / 权限菜单 / 模型菜单互斥：同一时刻只开一个。
   const [openMenu, setOpenMenu] = React.useState<"plus" | "perm" | "model" | null>(null);
+  /** 贴合浮层实际落在触发框哪一侧、哪些角确实相接；只给相接的角去掉圆角。 */
+  const [attachedGeometry, setAttachedGeometry] = React.useState<Partial<Record<"plus" | "perm" | "model" | "workspace", AttachedGeometry>>>({});
+  const placementHandler = (key: "plus" | "perm" | "model" | "workspace") => (placement: string, geometry?: AttachedGeometry): void => {
+    if (!geometry) return;
+    setAttachedGeometry((previous) => (
+      sameAttachedGeometry(previous[key] ?? null, geometry) ? previous : { ...previous, [key]: geometry }
+    ));
+  };
   const permAnchorRef = React.useRef<HTMLSpanElement | null>(null);
   const modelAnchorRef = React.useRef<HTMLSpanElement | null>(null);
   const plusAnchorRef = React.useRef<HTMLSpanElement | null>(null);
@@ -545,6 +461,7 @@ function Composer({
     : provider?.configured
       ? (provider.model ?? "")
       : tr("composer.modelUnconfigured");
+  const permLabelFor = (state: PermissionsState): string => permissionLabel(state);
 
   const requestSend = (): void => {
     // 顺序：引用块 → 附件标记 → 用户正文。引用在前，模型读到的就是「先看引用、再看问题」；
@@ -726,19 +643,38 @@ function Composer({
         </div>
       ) : null}
       <div ref={boxRef} style={styles.composerBox} data-squeeze={squeezeRatio.toFixed(2)}>
+        {/* 只量当前这一行实际要显示的文字；切换模型/模式后重新计算，不按候选集最宽值占位。 */}
         <div ref={measureRef} aria-hidden style={styles.measureRow}>
-          <span style={styles.measureChip}><Icon name="bolt" size={12} style={{ marginRight: 4 }} />Build</span>
-          <span style={styles.measureChip}>
-            <Icon name="check" size={12} style={{ marginRight: 4 }} />
-            {permSummary ? permissionLabel(permSummary) : tr("composer.permissionFallback")}
+          <span style={styles.measureFixed}>
+            <Icon name="plus" size={14} />
           </span>
-          <span style={styles.measureChip}>
-            <Icon name="cloud-upload" size={12} style={{ marginRight: 4 }} />
-            {provider?.configured ? provider.model : tr("composer.modelUnconfigured")}
+          <span style={styles.measureGroup}>
+            <span style={styles.chip}>
+              <Icon name="bolt" size={13} style={{ marginRight: 4 }} />
+              <span className="ls-marquee" style={{ maxWidth: CHIP_LABEL_MAX_WIDTH }}>
+                {mode === "build" ? "Build" : "Plan"}
+              </span>
+            </span>
           </span>
-          <span style={styles.measureChip}><Icon name="file" size={12} style={{ marginRight: 4 }} />{tr("composer.attachLabel")}</span>
-          <span style={styles.measureChip}>{tr("composer.stop")}</span>
-          <span style={styles.measureChip}>{tr("composer.send")}</span>
+          <span style={styles.measureGroup}>
+            <span style={styles.chip}>
+              <Icon name="check" size={13} style={{ marginRight: 4 }} />
+              <span className="ls-marquee" style={{ maxWidth: CHIP_LABEL_MAX_WIDTH }}>
+                {permSummary ? permLabelFor(permSummary) : tr("composer.permissionFallback")}
+              </span>
+            </span>
+          </span>
+          <span style={styles.measureGroup}>
+            <span style={styles.chip}>
+              <Icon name="cloud-upload" size={13} style={{ marginRight: 4 }} />
+              <span className="ls-marquee" style={{ maxWidth: CHIP_LABEL_MAX_WIDTH }}>
+                {chipModelLabel}
+              </span>
+            </span>
+          </span>
+          <span style={styles.measureFixed}>
+            <Icon name="send" size={15} />
+          </span>
         </div>
         <QuoteChips items={quotes} onRemove={(id) => setQuotes((prev) => prev.filter((item) => item.id !== id))} />
         {attachments.length > 0 ? (
@@ -785,8 +721,12 @@ function Composer({
           <span ref={plusAnchorRef} style={styles.anchor} data-popover-trigger>
             <button
               type="button"
-              className="composer-plus"
-              style={styles.plusBtn}
+              className={`composer-plus ${attachedTriggerClass(openMenu === "plus", openMenu === "plus" ? attachedGeometry.plus : undefined)}`}
+              style={
+                openMenu === "plus"
+                  ? { ...styles.plusBtn, borderColor: BRAND.borderStrong, background: BRAND.inkRaised }
+                  : styles.plusBtn
+              }
               title={tr("composer.moreActions")}
               aria-label={tr("composer.moreActions")}
               aria-haspopup="menu"
@@ -795,7 +735,13 @@ function Composer({
             >
               <Icon name="plus" size={14} />
             </button>
-            <Popover anchorRef={plusAnchorRef} open={openMenu === "plus"} onClose={() => setOpenMenu(null)} width={200}>
+            <AttachedMenu
+              anchorRef={plusAnchorRef}
+              open={openMenu === "plus"}
+              onClose={() => setOpenMenu(null)}
+              onPlacementChange={placementHandler("plus")}
+              minWidth={200}
+            >
               <div style={styles.modelMenuHead}>{tr("composer.moreActions")}</div>
               <button
                 type="button"
@@ -811,7 +757,7 @@ function Composer({
                   {tr("composer.attachLabel")}
                 </span>
               </button>
-            </Popover>
+            </AttachedMenu>
           </span>
 
           <button
@@ -825,22 +771,40 @@ function Composer({
             onClick={onToggleMode}
           >
             <Icon name="bolt" size={13} style={compactUi ? undefined : { marginRight: 4 }} />
-            {compactUi ? null : mode === "build" ? "Build" : "Plan"}
+            {compactUi ? null : (
+              <StableWidthLabel
+                current={mode === "build" ? "Build" : "Plan"}
+                maxWidth={CHIP_LABEL_MAX_WIDTH}
+                triggerSelector=".chip"
+              />
+            )}
           </button>
 
           <span ref={permAnchorRef} style={styles.anchor} data-popover-trigger>
             <button
               type="button"
-              className="chip"
+              className={`chip ${attachedTriggerClass(openMenu === "perm" && Boolean(permSummary), openMenu === "perm" ? attachedGeometry.perm : undefined)}`}
               style={{ ...styles.chip, ...(compactUi ? styles.chipCompact : {}) }}
               title={`${tr("composer.permChipTitle")}${compactUi ? tr("composer.compactHint") : ""}`}
               aria-label={tr("composer.permChipTitle")}
               onClick={openPermissionMenu}
             >
               <Icon name="check" size={13} style={compactUi ? undefined : { marginRight: 4 }} />
-              {compactUi ? null : permSummary ? permissionLabel(permSummary) : tr("composer.permissionFallback")}
+              {compactUi ? null : (
+                <StableWidthLabel
+                  current={permSummary ? permLabelFor(permSummary) : tr("composer.permissionFallback")}
+                  maxWidth={CHIP_LABEL_MAX_WIDTH}
+                  triggerSelector=".chip"
+                />
+              )}
             </button>
-            <Popover anchorRef={permAnchorRef} open={openMenu === "perm" && Boolean(permSummary)} onClose={() => setOpenMenu(null)} width={280}>
+            <AttachedMenu
+              anchorRef={permAnchorRef}
+              open={openMenu === "perm" && Boolean(permSummary)}
+              onClose={() => setOpenMenu(null)}
+              onPlacementChange={placementHandler("perm")}
+              minWidth={260}
+            >
                 <div style={styles.modelMenuHead}>{tr("composer.permMenuTitle")}</div>
                 {PERMISSION_MODES_UI.map((item) => {
                   const active = permSummary?.permissions.mode === item.mode;
@@ -884,22 +848,34 @@ function Composer({
                 >
                   {tr("composer.permOpenFull")}
                 </div>
-            </Popover>
+            </AttachedMenu>
           </span>
 
           <span ref={modelAnchorRef} style={styles.anchor} data-popover-trigger>
             <button
               type="button"
-              className="chip"
+              className={`chip ${attachedTriggerClass(modelMenuOpen, modelMenuOpen ? attachedGeometry.model : undefined)}`}
               style={{ ...styles.chip, ...(compactUi ? styles.chipCompact : {}) }}
               title={tr("composer.modelChipTitle", { model: chipModelLabel })}
               aria-label={tr("composer.modelChipTitle", { model: chipModelLabel })}
               onClick={openModelMenuSafely}
             >
               <Icon name="cloud-upload" size={13} style={compactUi ? undefined : { marginRight: 4 }} />
-              {compactUi ? null : chipModelLabel}
+              {compactUi ? null : (
+                <StableWidthLabel
+                  current={chipModelLabel}
+                  maxWidth={CHIP_LABEL_MAX_WIDTH}
+                  triggerSelector=".chip"
+                />
+              )}
             </button>
-            <Popover anchorRef={modelAnchorRef} open={modelMenuOpen} onClose={onCloseModelMenu} width={340}>
+            <AttachedMenu
+              anchorRef={modelAnchorRef}
+              open={modelMenuOpen}
+              onClose={onCloseModelMenu}
+              onPlacementChange={placementHandler("model")}
+              minWidth={300}
+            >
               <ModelMenu
                 api={api}
                 agents={agents}
@@ -908,7 +884,13 @@ function Composer({
                 effortOptions={effortOptions}
                 reasoningEffort={reasoningEffort}
                 effortLabel={effortLabel}
-                onReasoningEffortChange={onReasoningEffortChange}
+                effortStatus={effortStatus}
+                effortError={effortError}
+                retryEffort={retryEffort}
+                onReasoningEffortChange={(effort) => {
+                  onReasoningEffortChange(effort);
+                  onCloseModelMenu();
+                }}
                 onChooseModel={onChooseModel}
                 onChooseAgent={onChooseAgent}
                 onChooseAgentModel={onChooseAgentModel}
@@ -919,7 +901,7 @@ function Composer({
                 }}
                 styles={styles}
               />
-            </Popover>
+            </AttachedMenu>
           </span>
 
           <span style={styles.spacer} />
@@ -976,6 +958,7 @@ function Composer({
         <span ref={workspaceAnchorRef} data-popover-trigger style={styles.anchor}>
           <button
             type="button"
+              className={attachedTriggerClass(workspaceOpen, workspaceOpen ? attachedGeometry.workspace : undefined)}
             style={styles.workspaceChip}
             title={tr("chat.workspaceTitle")}
             aria-haspopup="menu"
@@ -984,11 +967,22 @@ function Composer({
             onClick={() => setWorkspaceOpen((value) => !value)}
           >
             <Icon name="folder" size={11} style={{ marginRight: 4 }} />
-            <span style={styles.workspaceChipText}>{activeWorkspaceName}</span>
+            <StableWidthLabel
+              current={activeWorkspaceName}
+              maxWidth={WORKSPACE_LABEL_MAX_WIDTH}
+              triggerSelector='[data-testid="composer-workspace"]'
+              style={styles.workspaceChipText}
+            />
             <Icon name="chevron-down" size={10} style={{ marginLeft: 3, opacity: 0.65 }} />
           </button>
         </span>
-        <Popover anchorRef={workspaceAnchorRef} open={workspaceOpen} onClose={() => setWorkspaceOpen(false)} width={240}>
+        <AttachedMenu
+          anchorRef={workspaceAnchorRef}
+          open={workspaceOpen}
+          onClose={() => setWorkspaceOpen(false)}
+          onPlacementChange={placementHandler("workspace")}
+          minWidth={240}
+        >
           <div style={styles.modelMenuHead}>{tr("chat.workspaceTitle")}</div>
           <div style={styles.workspaceList}>
             {workspaces.length === 0 ? <div style={styles.workspaceEmpty}>{tr("chat.workspaceFallback")}</div> : null}
@@ -1021,7 +1015,7 @@ function Composer({
             <Icon name="workspace-add" size={13} style={{ marginRight: 6 }} />
             {tr("chat.addWorkspace")}
           </button>
-        </Popover>
+        </AttachedMenu>
         {/* 会话级「浏览器控制」开关：与工作区选择同一行、位于其右侧；开启时品牌色高亮 */}
         <button
           type="button"
@@ -1102,7 +1096,7 @@ const styles: Record<string, React.CSSProperties> = {
     flexShrink: 0,
   },
   runActionPrimary: {
-    border: `1px solid ${BRAND.ochre}`,
+    border: `1px solid ${BRAND.borderStrong}`,
     background: BRAND.ochreSoft,
     color: BRAND.ochreHover,
     borderRadius: 7,
@@ -1146,48 +1140,52 @@ const styles: Record<string, React.CSSProperties> = {
   },
   resumeActions: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 },
   resumeHint: { fontSize: 10, color: BRAND.linenFaint },
-  workspaceRow: { display: "flex", alignItems: "center", gap: 6, marginTop: 6, minWidth: 0 },
+  workspaceRow: { display: "flex", alignItems: "center", flexWrap: "wrap", gap: 6, marginTop: 6, minWidth: 0 },
   workspaceChip: {
-    maxWidth: 240,
-    height: 26,
-    padding: "0 10px",
+    maxWidth: "100%",
+    minHeight: 30,
+    padding: "0 12px",
     fontSize: 12,
     fontWeight: 600,
+    lineHeight: 1.35,
     display: "inline-flex",
     alignItems: "center",
     minWidth: 0,
-    color: BRAND.ochreHover,
-    background: BRAND.ochreSoft,
-    border: "1px solid rgba(200,118,60,0.55)",
+    whiteSpace: "nowrap",
+    textAlign: "center",
+    color: BRAND.linenMuted,
+    background: "rgba(255,255,255,0.045)",
+    border: `1px solid ${BRAND.borderStrong}`,
     borderRadius: 999,
-    boxShadow: "0 2px 10px rgba(200,118,60,0.12)",
     cursor: "pointer",
     transition: "background 120ms, border-color 120ms, color 120ms",
   },
-  workspaceChipText: { maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  workspaceChipText: { whiteSpace: "nowrap", textAlign: "center", lineHeight: 1.35 },
   /** 「浏览器控制」胶囊：沿用工作区胶囊的品牌色语言，但不带 .chip 类（见 ADR-0085 补充2）。 */
   browserChip: {
     display: "inline-flex",
     alignItems: "center",
-    height: 24,
-    padding: "0 8px",
+    minHeight: 30,
+    padding: "0 12px",
     borderRadius: 999,
     fontSize: 11,
     fontWeight: 600,
     color: BRAND.ochreHover,
     background: BRAND.ochreSoft,
-    border: "1px solid rgba(200,118,60,0.55)",
-    boxShadow: "0 2px 10px rgba(200,118,60,0.12)",
+    border: `1px solid ${BRAND.borderStrong}`,
     whiteSpace: "nowrap",
+    maxWidth: "100%",
+    lineHeight: 1.35,
+    textAlign: "center",
     flexShrink: 0,
   },
-  browserChipCompact: { width: 24, padding: 0, justifyContent: "center" },
+  browserChipCompact: { width: 30, padding: 0, justifyContent: "center" },
   /** 「浏览器控制」关闭态：不抢眼（无底无边），但仍可点击开关。 */
   browserChipOff: {
     display: "inline-flex",
     alignItems: "center",
-    height: 24,
-    padding: "0 8px",
+    minHeight: 30,
+    padding: "0 12px",
     borderRadius: 999,
     fontSize: 11,
     fontWeight: 600,
@@ -1195,6 +1193,9 @@ const styles: Record<string, React.CSSProperties> = {
     background: "transparent",
     border: "1px solid transparent",
     whiteSpace: "nowrap",
+    maxWidth: "100%",
+    lineHeight: 1.35,
+    textAlign: "center",
     flexShrink: 0,
     transition: "background 120ms, color 120ms",
   },
@@ -1213,8 +1214,9 @@ const styles: Record<string, React.CSSProperties> = {
     border: `1px solid ${BRAND.border}`,
     background: BRAND.ink,
   },
-  measureRow: { display: "flex", gap: 6, height: 0, overflow: "hidden", opacity: 0, pointerEvents: "none" },
-  measureChip: { display: "inline-flex", alignItems: "center", fontSize: 12, whiteSpace: "nowrap" },
+  measureRow: { display: "flex", alignItems: "center", gap: 5, height: 0, overflow: "hidden", opacity: 0, pointerEvents: "none" },
+  measureGroup: { display: "inline-grid", alignItems: "center", flex: "none" },
+  measureFixed: { display: "inline-flex", alignItems: "center", justifyContent: "center", flex: "none", boxSizing: "border-box", width: 30, height: 30, padding: 0, border: "1px solid transparent", borderRadius: "50%" },
   textarea: {
     resize: "none",
     border: "none",
@@ -1247,13 +1249,13 @@ const styles: Record<string, React.CSSProperties> = {
   attachmentName: { fontSize: 11, color: BRAND.linenMuted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
   attachmentRemove: { display: "inline-flex", alignItems: "center", justifyContent: "center", padding: 0, border: "none", background: "transparent", color: BRAND.linenFaint, cursor: "pointer", flex: "none" },
   chipRow: { display: "flex", alignItems: "center", gap: 5, flexWrap: "nowrap" },
-  /** 左下角圆形「+」：圆形框格（用户 2026-11-10）；与 chip 同高但更圆、更醒目一点。 */
+  /** 左下角圆形「+」：与同排胶囊同为 30px 高，圆形更醒目。 */
   plusBtn: {
     display: "inline-flex",
     alignItems: "center",
     justifyContent: "center",
-    width: 26,
-    height: 26,
+    width: 30,
+    height: 30,
     padding: 0,
     borderRadius: "50%",
     border: `1px solid ${BRAND.borderStrong}`,
@@ -1265,23 +1267,30 @@ const styles: Record<string, React.CSSProperties> = {
   chip: {
     display: "inline-flex",
     alignItems: "center",
-    height: 24,
-    padding: "0 8px",
-    borderRadius: 12,
+    justifyContent: "center",
+    minHeight: 30,
+    padding: "0 12px",
+    borderRadius: 15,
     border: `1px solid ${BRAND.border}`,
     background: "transparent",
     color: BRAND.linenMuted,
-    fontSize: 11,
+    fontFamily: "inherit",
+    fontSize: 12,
+    lineHeight: 1.35,
+    fontWeight: 500,
     cursor: "pointer",
     whiteSpace: "nowrap",
+    maxWidth: "100%",
+    textAlign: "center",
+    boxSizing: "border-box",
   },
-  chipCompact: { width: 24, padding: 0, justifyContent: "center" },
-  chipActive: { borderColor: BRAND.ochre, color: BRAND.ochreHover, background: "rgba(var(--ls-accent-rgb, 200, 118, 60),0.10)" },
+  chipCompact: { width: 30, minHeight: 30, padding: 0, justifyContent: "center" },
+  chipActive: { borderColor: BRAND.borderStrong, color: BRAND.ochreHover, background: "rgba(var(--ls-accent-rgb, 200, 118, 60),0.10)" },
   anchor: { position: "relative", display: "inline-flex" },
   spacer: { flex: 1 },
   sendBtn: {
-    width: 28,
-    height: 28,
+    width: 32,
+    height: 32,
     borderRadius: "50%",
     border: "none",
     background: BRAND.ochre,
@@ -1324,7 +1333,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   permModeItemOn: {
     color: BRAND.ochreHover,
-    borderColor: BRAND.ochre,
+    borderColor: BRAND.borderStrong,
     background: "rgba(var(--ls-accent-rgb, 200, 118, 60),0.12)",
   },
   permModeRow: { display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" },
@@ -1336,6 +1345,9 @@ const styles: Record<string, React.CSSProperties> = {
     alignItems: "center",
     gap: 6,
     width: "100%",
+    minWidth: 0,
+    maxWidth: "100%",
+    boxSizing: "border-box",
     padding: "5px 6px",
     borderRadius: 6,
     border: "none",
@@ -1370,7 +1382,7 @@ const styles: Record<string, React.CSSProperties> = {
     padding: "0 4px",
     borderRadius: 999,
     color: BRAND.ochreHover,
-    border: `1px solid ${BRAND.ochre}`,
+    border: `1px solid ${BRAND.borderStrong}`,
     flexShrink: 0,
     whiteSpace: "nowrap",
   },

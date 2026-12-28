@@ -19,7 +19,9 @@ function tempDir(): string {
   return dir;
 }
 afterEach(() => {
-  for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  for (const dir of dirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  }
 });
 
 function git(cwd: string, args: string[]): string {
@@ -93,7 +95,7 @@ describe.skipIf(!gitAvailable)("worktree 服务", () => {
     });
     expect(removed.ok).toBe(true);
     expect(fs.existsSync(worktree.path)).toBe(false);
-  });
+  }, 20_000);
 
   it("非 git 目录拒绝创建；主工作区有未提交改动时拒绝合并", async () => {
     const plain = tempDir();

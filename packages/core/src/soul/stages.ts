@@ -47,7 +47,9 @@ export const STAGE_TRIGGERS: Readonly<Record<LoopStageId, readonly string[]>> = 
   workspace: [
     "文件", "文件夹", "代码", "脚本", "运行", "执行", "命令", "excel", "xlsx",
     "word", "docx", "pdf", "表格", "保存", "写入", "读取", "导出", "改成",
-    "整理成", "汇总", "合并", "重命名", "删除",
+    "整理成", "汇总", "合并", "重命名", "删除", "项目", "仓库", "配置",
+    "package.json", "json", "yaml", "toml", "bug", "报错", "错误", "修复",
+    "重构", "实现", "编译", "构建", "测试",
   ],
   delegate: [
     "并行", "同时", "几个任务", "多个任务", "子任务", "委派", "分工",

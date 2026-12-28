@@ -125,16 +125,35 @@ function scheduleE2EScreenshot(win: BrowserWindow): void {
         try {
           await new Promise((r) => setTimeout(r, Number(process.env.LOOPSOAR_E2E_HOLD_MS ?? 800))); // 等 React 首帧与 IPC 数据渲染
           const navUrl = process.env.LOOPSOAR_E2E_NAV_URL;
+          const navHost = ctx.getBrowserHost();
+          const navSessionId = navHost?.visibleSessionId();
+          let navTabId: string | undefined;
           if (navUrl) {
-            const outcome = await ctx.getBrowserHost()?.navigate(navUrl);
+            const outcome = await navHost?.newTabInVisibleSession(navUrl);
+            navTabId = outcome?.tabId;
             console.log("E2E_NAV", JSON.stringify(outcome));
             await new Promise((r) => setTimeout(r, Number(process.env.LOOPSOAR_E2E_NAV_WAIT_MS ?? 2500))); // 等真实页面渲染完成
             if (process.env.LOOPSOAR_E2E_BROWSER_EVAL) {
               try {
-                const result = await ctx.getBrowserHost()?.executeInActiveTab(process.env.LOOPSOAR_E2E_BROWSER_EVAL);
+                const result = await navHost?.debugEval(process.env.LOOPSOAR_E2E_BROWSER_EVAL, navSessionId);
                 console.log("E2E_BROWSER_EVAL", JSON.stringify(result ?? null));
               } catch (err) {
                 console.log("E2E_BROWSER_EVAL", JSON.stringify({ error: err instanceof Error ? err.message : String(err) }));
+              }
+            }
+            if (process.env.LOOPSOAR_E2E_BROWSER_CLICK_SELECTOR) {
+              try {
+                const selector = process.env.LOOPSOAR_E2E_BROWSER_CLICK_SELECTOR;
+                const point = await navHost?.debugEval(
+                  `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`,
+                  navSessionId,
+                );
+                const clicked = point && typeof point === "object" && "x" in point && "y" in point
+                  ? await navHost?.agentClick(navSessionId, navTabId, point as { x: number; y: number })
+                  : false;
+                console.log("E2E_BROWSER_CLICK", JSON.stringify({ selector, point, clicked: Boolean(clicked) }));
+              } catch (err) {
+                console.log("E2E_BROWSER_CLICK", JSON.stringify({ selector: process.env.LOOPSOAR_E2E_BROWSER_CLICK_SELECTOR, error: err instanceof Error ? err.message : String(err) }));
               }
             }
             if (process.env.LOOPSOAR_E2E_STORE_INSTALL) {

@@ -6,8 +6,9 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildModelGroups, type ModelGroup } from "./modelGroups.js";
-import { cliEffortOptions } from "loopsoar-contracts/cliEffort";
 import type { AgentSummary, LoopsoarAPI, ProviderStatus } from "./types.js";
+
+export type EffortStatus = "loading" | "ready" | "unsupported" | "error";
 
 export interface UseModelPickerOptions {
   api: LoopsoarAPI | null;
@@ -25,6 +26,8 @@ export interface UseModelPickerOptions {
 export function useModelPicker({ api, provider, setProvider, setNotice, openSettings, agents = [], reasoningEffort = "", setReasoningEffort }: UseModelPickerOptions) {
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [modelGroups, setModelGroups] = useState<ModelGroup[] | null>(null);
+  // 外部执行者不要求另外配置内置供应商；否则只有 CLI 的机器点模型胶囊会被送进供应商设置。
+  const externalAgent = agents.find((a) => a.isDefault && a.cliKind) ?? null;
   const loadingRef = useRef(false);
   const reloadQueuedRef = useRef(false);
 
@@ -78,7 +81,7 @@ export function useModelPicker({ api, provider, setProvider, setNotice, openSett
   }, [api, loadGroups]);
 
   const openModelMenu = useCallback((): void => {
-    if (!api || !provider?.configured) {
+    if (!api || (!externalAgent?.cliKind && !provider?.configured)) {
       openSettings("providers");
       return;
     }
@@ -89,11 +92,10 @@ export function useModelPicker({ api, provider, setProvider, setNotice, openSett
     setModelMenuOpen(true);
     // 打开时后台刷新最新清单；保留旧清单做 stale-while-revalidate，避免「点了先空白再加载」。
     loadGroups();
-  }, [api, loadGroups, modelMenuOpen, openSettings, provider]);
+  }, [api, externalAgent?.cliKind, loadGroups, modelMenuOpen, openSettings, provider]);
 
   const chooseModel = useCallback(
     (modelId: string, providerId: string): void => {
-      setModelMenuOpen(false);
       if (!api) return;
       const group = modelGroups?.find((item) => item.providerId === providerId);
       if (!group) return;
@@ -112,12 +114,10 @@ export function useModelPicker({ api, provider, setProvider, setNotice, openSett
 
   /**
    * 推理档位**跟着执行者走**（这是用户要的「切换供应方要自动跟进上游的档位」）：
-   *   · 外部 CLI：用该家自己的白名单（claude: low..max；hermes: none..ultra；opencode 不支持 → 空）；
+   *   · 外部 CLI：只使用该执行者当前模型实际声明的档位，探测中/失败时不摆出可点击的假选项；
    *   · 内置：用当前模型在供应商里声明的 thinkingEfforts；没声明时给三档兜底。
    * 返回空数组 = 这家不支持档位，UI 应当**隐藏**选择器而不是给一个点了没用的按钮。
    */
-  const externalAgent = agents.find((a) => a.isDefault && a.cliKind) ?? null;
-
   /**
    * 外部 CLI 的档位来自**它自己的 ACP configOptions**（按当前模型问一次）。
    *
@@ -125,14 +125,24 @@ export function useModelPicker({ api, provider, setProvider, setNotice, openSett
    * 用户看到的就是「无论选什么都全是 off」。实测：同一个会话切成 deepseek-v4.1-flash-free
    * 才有 effort(low/high/max/default)，big-pickle 则没有。
    */
-  const [cliEffortState, setCliEffortState] = useState<{ key: string; options: string[] }>({ key: "", options: [] });
+  const [effortReload, setEffortReload] = useState(0);
+  const [cliEffortState, setCliEffortState] = useState<{
+    key: string;
+    status: EffortStatus;
+    options: string[];
+    error?: string;
+  }>({ key: "", status: "loading", options: [] });
+  const effortRequestKey = externalAgent?.cliKind
+    ? JSON.stringify([externalAgent.id, externalAgent.cliKind, externalAgent.cliBin ?? "", externalAgent.cliModel ?? "", effortReload])
+    : "";
   useEffect(() => {
     if (!api || !externalAgent?.cliKind) {
-      setCliEffortState({ key: "", options: [] });
+      setCliEffortState({ key: "", status: "loading", options: [] });
       return;
     }
-    const key = `${externalAgent.cliKind}::${externalAgent.cliModel ?? ""}`;
+    const key = effortRequestKey;
     let alive = true;
+    setCliEffortState({ key, status: "loading", options: [] });
     void api.agents
       .cliEfforts({
         kind: externalAgent.cliKind,
@@ -140,25 +150,36 @@ export function useModelPicker({ api, provider, setProvider, setNotice, openSett
         ...(externalAgent.cliModel ? { model: externalAgent.cliModel } : {}),
       })
       .then((result) => {
-        if (!alive || !result.ok) return;
-        setCliEffortState({ key, options: result.options ?? [] });
+        if (!alive) return;
+        if (!result.ok) {
+          const detail = result.error ?? result.note ?? "";
+          setCliEffortState({ key, status: "error", options: [], error: detail });
+          return;
+        }
+        const options = Array.from(new Set(result.options.filter((v: string): v is string => typeof v === "string" && Boolean(v.trim()))));
+        setCliEffortState({ key, status: options.length > 0 ? "ready" : "unsupported", options });
       })
-      .catch(() => undefined);
+      .catch((err: unknown) => {
+        if (alive) setCliEffortState({ key, status: "error", options: [], error: err instanceof Error ? err.message : String(err) });
+      });
     return () => {
       alive = false;
     };
-  }, [api, externalAgent?.cliKind, externalAgent?.cliBin, externalAgent?.cliModel]);
+  }, [api, effortRequestKey, externalAgent?.cliKind, externalAgent?.cliBin, externalAgent?.cliModel]);
 
   const effortOptions = useMemo(() => {
-    if (externalAgent?.cliKind) {
-      // 问回来之前先按「该家白名单」兜底（claude/hermes 有静态档位）；
-      // 问到之后一律以它自己声明的为准（opencode 这类随模型变的就靠这个）。
-      const probed = cliEffortState.key === `${externalAgent.cliKind}::${externalAgent.cliModel ?? ""}` ? cliEffortState.options : null;
-      return probed && probed.length > 0 ? probed : [...cliEffortOptions(externalAgent.cliKind)];
-    }
+    if (externalAgent?.cliKind) return cliEffortState.key === effortRequestKey && cliEffortState.status === "ready" ? cliEffortState.options : [];
     const spec = provider?.models?.find((m) => m.id === provider.model);
     return spec?.thinkingEfforts && spec.thinkingEfforts.length > 0 ? spec.thinkingEfforts : ["low", "medium", "high"];
-  }, [agents, cliEffortState, externalAgent, provider]);
+  }, [cliEffortState, effortRequestKey, externalAgent, provider]);
+
+  const effortStatus: EffortStatus = externalAgent?.cliKind
+    ? (cliEffortState.key === effortRequestKey ? cliEffortState.status : "loading")
+    : "ready";
+  const effortError = externalAgent?.cliKind && cliEffortState.key === effortRequestKey
+    ? cliEffortState.error ?? ""
+    : "";
+  const retryEffort = useCallback((): void => setEffortReload((n) => n + 1), []);
 
   /**
    * 推理档位取值收敛在「生效值」上，不再直接清空用户的选择：
@@ -182,5 +203,8 @@ export function useModelPicker({ api, provider, setProvider, setNotice, openSett
     effortOptions,
     effortLabel,
     effectiveReasoningEffort,
+    effortStatus,
+    effortError,
+    retryEffort,
   };
 }

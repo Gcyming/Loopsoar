@@ -9,12 +9,12 @@
 
 import { BudgetUsage, budgetReason, clampLimits } from "./budget.js";
 import { ADVICE_MAX_ITEMS, dedupeAdvice, renderAdvice, type AdviceItem } from "./soul/advice.js";
-import { compressForLoop, estimateMessagesTokens, estimateToolsTokens } from "./contextCompress.js";
+import { compressForLoop, estimateMessagesTokens, estimateTokens, estimateToolsTokens } from "./contextCompress.js";
 import { LoopEvent, EventSink } from "./events.js";
 import { BUDGET_HARD, LOOP_HEALTH, HEARTBEAT_MS } from "loopsoar-contracts/security-policy";
 import { LlmClient, LlmRequest, type LlmMessage } from "./llm/index.js";
 import { SteerBus } from "./steerBus.js";
-import { NoProgressTracker, RepeatGuard } from "./engine/policy.js";
+import { NoProgressTracker, RepeatGuard, ToolCallIdRegistry } from "./engine/policy.js";
 import {
   RESEARCH_TOOLS,
   ResearchSaturation,
@@ -22,7 +22,8 @@ import {
   type ResearchVerdict,
 } from "./engine/researchSaturation.js";
 import { runToolBatch } from "./engine/toolBatch.js";
-import { DEFAULT_TOOL_OUTPUT_MAX_CHARS, clipToolOutput } from "./engine/toolOutput.js";
+import { DEFAULT_TOOL_OUTPUT_MAX_CHARS, clipToolOutput, planRoundToolResultBudget } from "./engine/toolOutput.js";
+import { SafeReadCache } from "./engine/readCache.js";
 import type { ToolResult } from "./tools/registry.js";
 export type { ToolResult } from "./tools/registry.js";
 
@@ -110,6 +111,11 @@ export interface ToolLoopOpts {
    * 判定应由调用方按**工具声明的权限类别**给出（只读才安全），不要按工具名猜。
    */
   toolConcurrency?: (call: ToolCall) => boolean;
+  /**
+   * 是否复用同一 run 内并发安全（纯读）工具的成功结果（默认 true）。
+   * 任何非并发安全工具执行前会清空缓存（写后读不得复用旧结果）；设为 false 可完全关闭。
+   */
+  reuseSafeReads?: boolean;
   /** 单批并发上限（默认 4；1 = 串行）。 */
   maxParallelTools?: number;
   /**
@@ -287,6 +293,13 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
   let conversation: LlmMessage[] | null = null;
   /** 防循环：相同工具+参数的计数（策略见 engine/policy.ts，语义与内联实现逐字一致） */
   const repeatGuard = new RepeatGuard({ warnAt: repeatWarnAt, stopAt: repeatStopAt });
+  /** 工具调用 ID 规范化：空/重复 id 按 run 内唯一生成，保证 assistant/tool 配对与 UI 卡片不串。 */
+  const toolCallIds = new ToolCallIdRegistry();
+  /** 安全只读工具结果缓存：纯读重复调用不重跑；任何非纯读调用前清空。 */
+  const readCache = new SafeReadCache();
+  const reuseSafeReads = opts.reuseSafeReads !== false;
+  /** 上下文压力收紧工具结果预算的提示只发一次。 */
+  let toolBudgetPressureWarned = false;
   /** 本轮已登记、尚未执行的工具调用（收齐后按并发安全分组执行）。 */
   const pendingCalls: ToolCall[] = [];
   /** 本轮每个待执行调用的防循环判定（preflight 按源序计算，回灌时套用）。 */
@@ -591,9 +604,12 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
               const tc = chunk as { kind: "tool_call"; toolCall: { id: string; name: string; args: unknown } };
               // 只登记、不执行：一轮里的全部调用先收齐，再按「并发安全分组」执行（见下方工具批）。
               // 为什么必须收齐：串行执行让 3 个只读工具排队等 IO；边收边执行又无法保证结果顺序。
-              pendingCalls.push({ id: tc.toolCall.id, name: tc.toolCall.name, args: tc.toolCall.args });
+              // id 为空/重复/跨轮复用会撞配对与工具卡 → 先规范化为 run 内唯一 id。
+              const callId = toolCallIds.reserve(tc.toolCall.id, round + 1, pendingCalls.length);
+              const callName = typeof tc.toolCall.name === "string" ? tc.toolCall.name.trim() : "";
+              pendingCalls.push({ id: callId, name: callName, args: tc.toolCall.args });
               if (chunk.tokens !== undefined) usage.totalTokens += chunk.tokens;
-              emit("tool_start", { toolCallId: tc.toolCall.id, toolName: tc.toolCall.name, args: tc.toolCall.args });
+              emit("tool_start", { toolCallId: callId, toolName: callName, args: tc.toolCall.args });
               break;
             }
 
@@ -674,10 +690,35 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
         if (abortController.signal.aborted) {
           return { status: "aborted", reason: "工具开始前收到外部中止信号", finalText, usage };
         }
+        // 执行前预算闸：模型流期间 token/墙钟可能已经越线（此时下一轮必定以 budget 收束，
+        // 再执行工具只会产生无人接收的副作用）。这里先把本轮调用以「未执行」收尾，再按预算结束。
+        usage.wallClockMs = Date.now() - startTime;
+        let preToolBudgetStop: string | null = null;
+        if (usage.totalTokens >= clamped.maxTotalTokens) {
+          preToolBudgetStop = `预算收束（Token 闸）：已用 ${usage.totalTokens} Tokens，达上限 ${clamped.maxTotalTokens}。本轮工具调用未执行；已收集信息，建议基于现有结果继续或结束。`;
+        } else if (usage.wallClockMs >= clamped.maxWallClockMs) {
+          preToolBudgetStop = `预算收束（墙钟时间闸）：已用 ${usage.wallClockMs} ms，达上限 ${clamped.maxWallClockMs}。本轮工具调用未执行；已收集信息，建议基于现有结果继续或结束。`;
+        }
+        if (preToolBudgetStop) {
+          for (const call of pendingCalls) {
+            emit("tool", {
+              toolCallId: call.id,
+              toolName: call.name,
+              args: call.args,
+              result: {
+                ok: false,
+                content: "[未执行] 预算已用尽，工具未执行（避免产生无人接收的副作用）。",
+                error: "budget-stop",
+              },
+            });
+          }
+          return { status: "budget", reason: preToolBudgetStop, finalText, usage };
+        }
         // 截断的工具参数一律不执行：残缺 JSON 生成的调用几乎必然是错的，
         // 执行它等于让模型基于假结果继续（Pi 的「截断即失败」）。
-        const truncatedRound =
-          (roundFinishReason === "length" || roundFinishReason === "max_tokens") && lengthContinuations < maxLengthContinuations;
+        // 只要上游因长度上限收尾，本轮工具参数就可能是不完整的。续写次数是否还有额度只影响
+        // 后面要不要自动续写，绝不能反过来让截断调用在额度用尽后被执行。
+        const truncatedRound = roundFinishReason === "length" || roundFinishReason === "max_tokens";
         // 截断重试必须有界：与「正文续写」共用同一个计数器，否则模型可以每轮截断一次无限重发。
         if (truncatedRound) {
           lengthContinuations += 1;
@@ -685,22 +726,22 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
             note: `工具调用参数被上游长度上限截断，本轮调用已丢弃并要求重发（第 ${lengthContinuations}/${maxLengthContinuations} 次）…`,
           });
         }
+        const isConcurrencySafeCall = (call: ToolCall): boolean => {
+          if (truncatedRound) return false;
+          if (blockedTools.has(call.name) || longRunningTools.has(call.name)) return false;
+          try {
+            return opts.toolConcurrency?.(call) === true;
+          } catch {
+            return false;
+          }
+        };
         const batch = await runToolBatch({
           calls: pendingCalls,
           signal: abortController.signal,
           maxParallel: Math.max(1, Math.floor(opts.maxParallelTools ?? 4)),
-          isConcurrencySafe: (call) => {
-            if (truncatedRound) return false;
-            if (blockedTools.has(call.name) || longRunningTools.has(call.name)) return false;
-            try {
-              return opts.toolConcurrency?.(call) === true;
-            } catch {
-              return false;
-            }
-          },
+          isConcurrencySafe: isConcurrencySafeCall,
           preflight: (call) => {
-            // 防循环判定按源序在这里算：与旧实现「每次执行后计数」同义，但不再依赖执行时序。
-            repeatNotes.set(call.id, repeatGuard.note(call.name, call.args));
+            // 拒绝的调用不执行，也不该消耗防循环计数（否则被拒的截断/封禁调用会误触停止）。
             if (truncatedRound) {
               return { ok: false, content: "[未执行] 本轮工具参数被上游长度上限截断，已丢弃；请重新发起完整调用。", error: "truncated-args" };
             }
@@ -711,9 +752,41 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
                 error: "loop-stage-denied",
               };
             }
+            if (!call.name) {
+              return {
+                ok: false,
+                content: "[未执行] 工具名为空（模型返回了不完整的工具调用），请重新发起完整调用。",
+                error: "invalid-tool-name",
+              };
+            }
+            // 防循环判定按源序在这里算：与旧实现「每次执行后计数」同义，但不再依赖执行时序。
+            const note = repeatGuard.note(call.name, call.args);
+            repeatNotes.set(call.id, note);
+            // 达到停止阈值的那一次调用也不执行：否则边界的写操作已经产生副作用才报 no-progress。
+            if (note.stop) {
+              return {
+                ok: false,
+                content: `[未执行] 工具 ${call.name} 以相同参数已调用 ${note.count} 次，触发防循环停止。`,
+                error: "repeat-loop-stop",
+              };
+            }
             return { ok: true };
           },
           execute: async (call) => {
+            // 只读复用：同 run 内相同只读工具+参数直接复用成功结果；写/终端/浏览器等
+            // 非纯读调用执行前先清空缓存，避免写后仍读到旧内容。
+            const canReuseRead = reuseSafeReads && isConcurrencySafeCall(call);
+            if (!canReuseRead) readCache.invalidate();
+            if (canReuseRead) {
+              const cached = readCache.lookup(call.name, call.args);
+              if (cached) {
+                return {
+                  ok: true,
+                  content: `${cached.content}\n[缓存命中] 相同工具与参数此前已成功执行，且之后没有写操作；以上为当时结果。若需最新内容，请先执行写/刷新操作或调整参数。`,
+                  ...(cached.error ? { error: cached.error } : {}),
+                };
+              }
+            }
             const heartbeatInterval = setInterval(() => {
               if (!abortController.signal.aborted) emit("heartbeat", { silentMs: heartbeatMs });
             }, heartbeatMs);
@@ -746,7 +819,9 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
                 }
               }, silentWarnMs);
               warnTimer.unref?.();
-              return await Promise.race(races);
+              const result = await Promise.race(races);
+              if (canReuseRead && result.ok) readCache.store(call.name, call.args, result);
+              return result;
             } catch (err) {
               // 中止与旧实现同一文案：UI 的「已停止」横幅与工具卡靠这个值收敛，
               // 换成底层 "loop-aborted" 会让用户看到一条莫名其妙的红色错误。
@@ -770,18 +845,20 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
           },
         });
 
+        // preflight 拒绝 / 未启动的调用也发 tool 事件：tool_start 已发，必须让 UI 卡片落定，
+        // 否则截断参数 / 封禁工具 / 空工具名会永远显示「执行中」。
+        for (const entry of batch.results) {
+          if (!entry.executed) {
+            emit("tool", {
+              toolCallId: entry.call.id,
+              toolName: entry.call.name,
+              args: entry.call.args,
+              result: { ok: entry.result.ok, content: entry.result.content, error: entry.result.error },
+            });
+          }
+        }
         // 中止优先：工具恰好在中止前落定（竞速落败）时也不能继续本轮/下一轮。
         if (abortController.signal.aborted) {
-          for (const entry of batch.results) {
-            if (!entry.executed) {
-              emit("tool", {
-                toolCallId: entry.call.id,
-                toolName: entry.call.name,
-                args: entry.call.args,
-                result: { ok: false, content: "", error: "已停止" } as ToolResult,
-              });
-            }
-          }
           return { status: "aborted", reason: "工具执行期间收到外部中止信号", finalText, usage };
         }
         if (silentState.info) {
@@ -799,18 +876,19 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
         for (const entry of batch.results) {
           const call = entry.call;
           let toolResult: ToolResult = entry.result;
+          const repeatNote = repeatNotes.get(call.id);
+          if (repeatNote?.stop) {
+            emit("progress", { note: `工具 ${call.name} 相同参数已调用 ${repeatNote.count} 次，触发防循环停止` });
+            return {
+              status: "no-progress",
+              reason: `工具 ${call.name} 以相同参数连续调用 ${repeatNote.count} 次，触发防循环停止。`,
+              finalText,
+              usage,
+            };
+          }
           if (entry.executed) {
             usage.toolCalls += 1;
-            const note = repeatNotes.get(call.id);
-            if (note?.stop) {
-              emit("progress", { note: `工具 ${call.name} 相同参数已调用 ${note.count} 次，触发防循环停止` });
-              return {
-                status: "no-progress",
-                reason: `工具 ${call.name} 以相同参数连续调用 ${note.count} 次，触发防循环停止。`,
-                finalText,
-                usage,
-              };
-            }
+            const note = repeatNote;
             if (note?.warn && toolResult.ok) {
               toolResult = {
                 ok: toolResult.ok,
@@ -886,6 +964,39 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
           });
         }
         const toolImages = opts.toolImages === false ? [] : imageResults.slice(0, MAX_TOOL_IMAGES_PER_ROUND);
+        const rawToolResults = roundToolCalls.map((call) => {
+          // 失败也要保留人读原因：error 只是机器码（denied / NAV_FAILED），
+          // 真正的「为什么失败、下一步怎么办」在 content 里，丢掉它模型只会盲重试。
+          const readable = (call.result.content ?? "").trim();
+          const code = (call.result.error ?? "").trim();
+          return call.result.ok
+            ? readable
+            : `[工具失败] ${readable || code || "未知错误"}${code && !readable.includes(code) ? ` (${code})` : ""}`;
+        });
+        // 上下文压力感知：有 context 时按当前已用 token 与目标占比分配本轮每条结果上限；
+        // 没有 context 时保持旧的固定 20k 上限（完全向后兼容）。
+        const roundToolBudget = planRoundToolResultBudget({
+          rawTexts: rawToolResults,
+          defaultMaxChars: MAX_TOOL_RESULT_IN_CONTEXT,
+          ...(opts.context && opts.context.windowTokens > 0
+            ? {
+                windowTokens: opts.context.windowTokens,
+                ...(opts.context.triggerRatio !== undefined ? { triggerRatio: opts.context.triggerRatio } : {}),
+                ...(opts.context.targetRatio !== undefined ? { targetRatio: opts.context.targetRatio } : {}),
+                usedTokens:
+                  estimateMessagesTokens(conversation ?? []) + estimateToolsTokens(toolList) + estimateTokens(roundText) + 16,
+              }
+            : {}),
+        });
+        if (roundToolBudget.tightened && !toolBudgetPressureWarned) {
+          toolBudgetPressureWarned = true;
+          emit("progress", {
+            note: `本轮工具结果预计占用较多上下文，已按剩余窗口收紧回灌（目标 ${Math.round(
+              (opts.context?.targetRatio ?? 0.55) * 100,
+            )}%）。完整内容见工具卡片或落盘文件。`,
+            toolBudgetTightened: true,
+          });
+        }
         conversation = [
           ...conversation,
           {
@@ -894,18 +1005,13 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
             ...reasoningFields(),
             tool_calls: roundToolCalls.map((call) => ({ id: call.id, name: call.name, args: call.args })),
           },
-          ...roundToolCalls.map((call) => {
-            // 失败也要保留人读原因：error 只是机器码（denied / NAV_FAILED），
-            // 真正的「为什么失败、下一步怎么办」在 content 里，丢掉它模型只会盲重试。
-            const readable = (call.result.content ?? "").trim();
-            const code = (call.result.error ?? "").trim();
-            const raw = call.result.ok
-              ? readable
-              : `[工具失败] ${readable || code || "未知错误"}${code && !readable.includes(code) ? ` (${code})` : ""}`;
+          ...roundToolCalls.map((call, index) => {
+            const raw = rawToolResults[index] ?? "";
+            const maxChars = roundToolBudget.maxChars[index] ?? MAX_TOOL_RESULT_IN_CONTEXT;
             // 首尾保留：工具输出里的结论常在尾部（失败原因、测试汇总、退出前的报错），
             // 只切开头会让模型"看不到却以为看全了"。溢出可选落盘，路径写进省略标注。
             let spillPath: string | undefined;
-            if (raw.length > MAX_TOOL_RESULT_IN_CONTEXT && opts.spillToolResult) {
+            if (raw.length > maxChars && opts.spillToolResult) {
               try {
                 spillPath = opts.spillToolResult({ toolCallId: call.id, toolName: call.name, text: raw }) ?? undefined;
               } catch {
@@ -913,7 +1019,7 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
               }
             }
             const clipped = clipToolOutput(raw, {
-              maxChars: MAX_TOOL_RESULT_IN_CONTEXT,
+              maxChars,
               ...(spillPath ? { spillPath } : {}),
             }).text;
             return { role: "tool" as const, tool_call_id: call.id, content: clipped };
@@ -1087,6 +1193,31 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
             finalText,
             usage,
           };
+        }
+        // 核验 await 期间到达的 steer：模型此刻已准备 done，若不在这里再 drain 一次就会被直接丢掉。
+        // 与本轮开始处的边界注入同语义：先发 steer 事件，再把用户请求作为新消息继续下一轮。
+        const racingSteers = steers.drain();
+        if (racingSteers.length > 0) {
+          emit("steer", {
+            items: racingSteers.map((it) => ({
+              id: it.id,
+              text: it.text,
+              kind: it.kind ?? "user",
+              fromName: it.fromName,
+            })),
+          });
+          conversation = [
+            ...conversation,
+            { role: "assistant", content: roundText, ...reasoningFields() },
+            {
+              role: "user",
+              content: `\n【运行中插入的指令】\n用户在你运行期间插入了下面的请求（把它们当作本轮新增的指令一并考虑）：\n${racingSteers
+                .map((it) => `- ${it.text}`)
+                .join("\n")}\n`,
+            },
+          ];
+          noProgress.progress();
+          continue;
         }
         if (verifyFailed) {
           if (forcedVerifyRounds < maxVerifyForcedRounds) {

@@ -14,7 +14,13 @@
  *
  * 为什么 A 缺失时用 min(1, effectiveValue) 兜底：方案 §10「usage 稀疏 → 新记忆 A=0 永远排不上」，
  * effectiveValue 已含重要度 / 置信度 / 时间衰减，是现成的冷启动先验；不用再拍一个魔法常数。
+ *
+ * 召回质量增强（全部 opt-in，缺省保持旧公式与顺序）：
+ *  - confidenceWeight / freshnessWeight：显式接入置信度与时间衰减，避免旧条目仅靠激活值长期霸榜；
+ *  - diversity（0..1，类似 MMR lambda）+ dedupeSimilarity + maxPerCategory：抑制近似重复与单分类刷屏。
+ * 缺省不启用任何增强，因此既有 similarity/hybrid 数字断言零回归。
  */
+import { jaccardCJK } from "./fiveGate.js";
 
 export type MemoryRankingMode = "similarity" | "hybrid" | "distance";
 
@@ -37,6 +43,14 @@ export interface RankCandidate {
   graph?: number;
   /** 层级；缺省按 L1 处理。 */
   band?: MemoryBand;
+  /** 原文（仅 MMR/去重使用；缺省不计算冗余度）。 */
+  text?: string;
+  /** 分类（用于 maxPerCategory 多样性上限）。 */
+  category?: string;
+  /** 0..1 置信度（置信度加权排序）。 */
+  confidence?: number;
+  /** 最近访问时间（毫秒，时间衰减排序）。 */
+  lastAccessed?: number;
 }
 
 export interface RankedHit {
@@ -65,6 +79,23 @@ export interface RankOptions {
    * （用户主动搜索，允许弱相关结果，保持旧 memory_search 语义）。
    */
   requireQualification?: boolean;
+  /**
+   * MMR 多样性系数（0..1；1=关闭，0=只看新颖度）；缺省关闭。
+   * 1 与未提供等价，因此旧调用结果完全不变；<1 时对已选结果的词法相似度做惩罚。
+   */
+  diversity?: number;
+  /** 去重阈值：只启用多样性时默认 0.92；相似度 ≥ 阈值的候选被直接丢弃。 */
+  dedupeSimilarity?: number;
+  /** 每个 category 最多保留多少条（仅当候选携带 category）；缺省不限。 */
+  maxPerCategory?: number;
+  /** 置信度权重 0..1（0=关闭）：score *= 1-w + w*confidence。 */
+  confidenceWeight?: number;
+  /** 新近度权重 0..1（0=关闭）：score *= 1-w + w*2^(-ageDays/halfLifeDays)。 */
+  freshnessWeight?: number;
+  /** 新近度半衰期（天），默认 30。 */
+  freshnessHalfLifeDays?: number;
+  /** 时间基准（毫秒），缺省 Date.now()（只有启用 freshnessWeight 时才读取）。 */
+  now?: number;
 }
 
 /** 方案 §3.3 的权重。 */
@@ -152,13 +183,101 @@ export function rankMemory(candidates: readonly RankCandidate[], opts: RankOptio
   const minSimilarity = Math.max(0, opts.minSimilarity ?? DEFAULT_MIN_SIMILARITY);
   const includeL3 = Boolean(opts.includeL3);
   const requireQualification = opts.requireQualification !== false;
+  const confidenceWeight = clamp01(opts.confidenceWeight ?? 0);
+  const freshnessWeight = clamp01(opts.freshnessWeight ?? 0);
+  const nowMs = opts.now ?? Date.now();
+  const halfLifeDays = Math.max(0.01, opts.freshnessHalfLifeDays ?? 30);
+  const candidateById = new Map<string, RankCandidate>();
+  for (const candidate of candidates) if (!candidateById.has(candidate.id)) candidateById.set(candidate.id, candidate);
   const scored: RankedHit[] = [];
   for (const candidate of candidates) {
     const hit = scoreOf(candidate, mode, l2Penalty, minSimilarity, includeL3, requireQualification);
-    if (hit && hit.score > minScore) scored.push(hit);
+    if (!hit) continue;
+    let score = hit.score;
+    // 两项增强都只乘在最终分上（资格/层级规则不变），且权重为 0 时逐项等于旧结果。
+    if (confidenceWeight > 0 && typeof candidate.confidence === "number") {
+      const factor = 1 - confidenceWeight + confidenceWeight * clamp01(candidate.confidence);
+      score *= factor;
+      if (factor < 0.999) hit.reasons.push("confidence");
+    }
+    if (freshnessWeight > 0 && typeof candidate.lastAccessed === "number") {
+      const ageDays = Math.max(0, (nowMs - candidate.lastAccessed) / 86_400_000);
+      const decay = Math.pow(0.5, ageDays / halfLifeDays);
+      const factor = 1 - freshnessWeight + freshnessWeight * decay;
+      score *= factor;
+      if (factor < 0.999) hit.reasons.push("freshness");
+    }
+    hit.score = score;
+    if (score > minScore) scored.push(hit);
   }
   scored.sort((a, b) => (b.score - a.score) || a.id.localeCompare(b.id));
-  return scored.slice(0, limit);
+  const diversity = opts.diversity ?? 1;
+  const maxPerCategory = opts.maxPerCategory === undefined
+    ? Number.POSITIVE_INFINITY
+    : Math.max(1, Math.floor(opts.maxPerCategory));
+  if (diversity >= 1) {
+    if (maxPerCategory === Number.POSITIVE_INFINITY) return scored.slice(0, limit);
+    const counts = new Map<string, number>();
+    const limited: RankedHit[] = [];
+    for (const hit of scored) {
+      const category = candidateById.get(hit.id)?.category;
+      if (category) {
+        const count = counts.get(category) ?? 0;
+        if (count >= maxPerCategory) continue;
+        counts.set(category, count + 1);
+      }
+      limited.push(hit);
+      if (limited.length >= limit) break;
+    }
+    return limited;
+  }
+
+  const lambda = clamp01(diversity);
+  const dedupeThreshold = opts.dedupeSimilarity ?? 0.92;
+  const textOf = (id: string): string => candidateById.get(id)?.text ?? "";
+  const categoryOf = (id: string): string | undefined => candidateById.get(id)?.category;
+  const selected: RankedHit[] = [];
+  const selectedIds = new Set<string>();
+  const categoryCounts = new Map<string, number>();
+  const maxScore = scored.reduce((max, hit) => Math.max(max, Math.abs(hit.score)), 0) || 1;
+
+  while (selected.length < limit && selectedIds.size < scored.length) {
+    let picked: RankedHit | null = null;
+    let pickedRedundancy = 0;
+    let pickedScore = -1;
+    for (const hit of scored) {
+      if (selectedIds.has(hit.id)) continue;
+      const category = categoryOf(hit.id);
+      if (category && (categoryCounts.get(category) ?? 0) >= maxPerCategory) continue;
+      const text = textOf(hit.id);
+      let maxSim = 0;
+      if (text) {
+        for (const prior of selected) {
+          const priorText = textOf(prior.id);
+          if (!priorText) continue;
+          maxSim = Math.max(maxSim, jaccardCJK(text, priorText));
+        }
+      }
+      // 近似重复直接跳过（只对携带原文的候选生效）。
+      if (selected.length > 0 && text && maxSim >= dedupeThreshold) continue;
+      const mmr = selected.length === 0
+        ? hit.score / maxScore
+        : lambda * (hit.score / maxScore) - (1 - lambda) * maxSim;
+      if (mmr > pickedScore + 1e-12 || (Math.abs(mmr - pickedScore) <= 1e-12 && picked && hit.id.localeCompare(picked.id) < 0)) {
+        picked = hit;
+        pickedScore = mmr;
+        pickedRedundancy = maxSim;
+      }
+    }
+    if (!picked) break;
+    selected.push(picked);
+    selectedIds.add(picked.id);
+    const category = categoryOf(picked.id);
+    if (category) categoryCounts.set(category, (categoryCounts.get(category) ?? 0) + 1);
+    // 只用于诊断：被 MMR 惩罚过但仍入选的条目标注多样性权衡（首个/无冗余不加）。
+    if (selected.length > 1 && pickedRedundancy > 0.15) picked.reasons.push("diversity");
+  }
+  return selected;
 }
 
 /**

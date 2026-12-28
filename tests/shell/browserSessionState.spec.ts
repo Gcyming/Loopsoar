@@ -57,4 +57,36 @@ describe("浏览器会话状态净化", () => {
     expect(state?.activeIndex).toBe(1);
     expect(state?.tabs[1].index).toBe(1);
   });
+
+  it("持久化空白新标签与会话归属，重启后不把标签关系丢掉", () => {
+    const state = sanitizeBrowserState({
+      tabs: [
+        { url: "", blank: true, title: "新标签页", sessionId: "sess-alpha" },
+        { url: "https://a.example/", sessionId: "sess-beta" },
+      ],
+      activeIndex: 0,
+    });
+    expect(state).toEqual({
+      tabs: [
+        { url: "", blank: true, title: "新标签页", history: [], index: -1, sessionId: "sess-alpha" },
+        { url: "https://a.example/", history: ["https://a.example/"], index: 0, sessionId: "sess-beta" },
+      ],
+      activeIndex: 0,
+    });
+  });
+
+  it("空白非 http(s) 地址仍拒绝，非法 sessionId 丢弃", () => {
+    const state = sanitizeBrowserState({
+      tabs: [
+        { url: "", blank: false, sessionId: "sess-a" },
+        { url: "file:///etc/passwd", blank: true, sessionId: "sess-b" },
+        { url: "https://ok.example/", sessionId: "../../escape" },
+      ],
+      activeIndex: 9,
+    });
+    expect(state).toEqual({
+      tabs: [{ url: "https://ok.example/", history: ["https://ok.example/"], index: 0 }],
+      activeIndex: 0,
+    });
+  });
 });

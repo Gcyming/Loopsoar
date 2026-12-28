@@ -102,6 +102,25 @@ describe("意向判断", () => {
     expect(d.stages).toEqual([]);
     expect(d.acceptance).toBeNull();
   });
+
+  it("查看项目文件属于文件与执行能力，不能只给一个空泛的 plan", () => {
+    const d = decide("帮我看下 package.json");
+    expect(d.stages).toContain("workspace");
+    expect(d.acceptance).toBeNull();
+  });
+
+  it("解释代码不是生成可运行文件，不能强迫模型落盘", () => {
+    const d = decide("解释这段代码");
+    expect(d.mode).toBe("delegate");
+    expect(d.stages).toContain("workspace");
+    expect(d.acceptance).toBeNull();
+  });
+
+  it("修登录页 bug 同时需要浏览、页面交互和工作区能力", () => {
+    const d = decide("修一下登录页面的 bug");
+    expect(d.stages).toEqual(expect.arrayContaining(["browse", "interact", "workspace"]));
+    expect(d.acceptance).toBeNull();
+  });
 });
 
 describe("不冒充能力", () => {
@@ -118,6 +137,11 @@ describe("不冒充能力", () => {
     const r = extractAcceptance("帮我看一下");
     expect(r.acceptance).toBeNull();
     expect(r.note.length).toBeGreaterThan(0);
+  });
+
+  it("只有产出/修改动作才把代码形态上升成落盘验收", () => {
+    expect(extractAcceptance("解释这段代码").acceptance).toBeNull();
+    expect(extractAcceptance("把这段代码重构一下").acceptance).toContain("可运行");
   });
 
   it("置信度永远在 [0, 0.95]，不会给出『确定』的错觉", () => {

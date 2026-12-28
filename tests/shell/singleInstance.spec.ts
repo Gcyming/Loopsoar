@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ensureSingleInstance } from "../../packages/shell/src/main/singleInstance.js";
+import { ensureSingleInstance, releaseSingleInstanceLock } from "../../packages/shell/src/main/singleInstance.js";
 
 let dir = "";
 
@@ -52,6 +52,15 @@ describe("ensureSingleInstance", () => {
     expect(app.requestSingleInstanceLock).toHaveBeenCalled();
     expect(app.quit).toHaveBeenCalled();
     expect(logs.join("\n")).toContain("已有实例在运行");
+  });
+
+  it("启动失败显式释放 PID 锁 → 不残留 instance.lock，释放可重复调用", () => {
+    const app = fakeApp(true);
+    expect(ensureSingleInstance(app as never, () => undefined, { dataDir: dir, log: () => undefined })).toBe(true);
+    expect(fs.existsSync(path.join(dir, "instance.lock"))).toBe(true);
+    releaseSingleInstanceLock(dir);
+    releaseSingleInstanceLock(dir);
+    expect(fs.existsSync(path.join(dir, "instance.lock"))).toBe(false);
   });
 
   it("残留的死 PID 锁 → 清理后继续", () => {

@@ -7,6 +7,7 @@
 import type { AgentRegistry } from "loopsoar-core/agent";
 import type { AgentProfile, AgentProfileStore } from "loopsoar-core/agentProfile";
 import { registerAgentsDomain } from "./domains/agents.js";
+import { canonicalAcpBin, setAcpBinHealedHandler } from "./acpRunner.js";
 import type { ExternalSessionStore } from "./externalSessionStore.js";
 import { loadPreferences, savePreferencesPatch } from "./domains/settings.js";
 import type { TrustedIpcDeps } from "./trustedIpc.js";
@@ -81,5 +82,32 @@ export function installAgentsWiring(deps: AgentWiringDeps): void {
     setDefaultAgentId: (id) => {
       savePreferencesPatch(deps.configDir, { agentId: id });
     },
+  });
+
+  /**
+   * ACP 自动切换入口后的配置自愈。
+   *
+   * Hermes 等 CLI 升级后旧入口可能失效（启动即退出），而 PATH 里还有可用入口。
+   * 执行器握手成功后会通知这里；把仍指向旧入口的档案改写成实际可用路径，
+   * 这样文本模式回退与下次启动也不会再撞坏入口。
+   */
+  setAcpBinHealedHandler(({ kind, previousBin, bin }) => {
+    const previousCanon = canonicalAcpBin(previousBin);
+    const nextCanon = canonicalAcpBin(bin);
+    if (previousCanon === nextCanon) return;
+    let changed = false;
+    for (const profile of deps.agentStore.list()) {
+      if (profile.cliKind !== kind || !profile.cliBin) continue;
+      if (canonicalAcpBin(profile.cliBin) !== previousCanon) continue;
+      try {
+        deps.agentStore.save({ ...profile, cliBin: bin });
+        changed = true;
+      } catch {
+        // 档案写回失败不影响本轮已找到的可用进程
+      }
+    }
+    if (!changed) return;
+    deps.reloadAgentProfiles();
+    deps.push("agents:updated", {});
   });
 }

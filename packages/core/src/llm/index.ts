@@ -35,8 +35,10 @@ export interface LlmRequest {
   messages: LlmMessage[];
   tools?: readonly { name: string; description: string; parameters: unknown }[];
   maxTokens?: number;
-  /** 推理等级（low/medium/high 或厂商自定义）；不支持的模型应忽略。 */
+  /** 推理等级（minimal/low/medium/high/xhigh/max 或厂商自定义）；不支持的模型应忽略。 */
   reasoningEffort?: string;
+  /** 显式思考预算（tokens）；与 reasoningEffort 同时存在时以显式预算为准（Anthropic 用）。 */
+  thinkingBudget?: number;
   signal?: AbortSignal;
 }
 
@@ -100,4 +102,5 @@ export type { OpenAiClientOptions, NormalizedUsage } from "./openai.js";
 export { createOpaqueReasoningGuard, isOpaqueReasoning } from "./opaqueReasoning.js";
 export type { OpaqueReasoningGuard } from "./opaqueReasoning.js";
 
+export * from "./reasoning.js";
 export * from "./anthropic.js";

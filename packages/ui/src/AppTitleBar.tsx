@@ -17,8 +17,6 @@ export interface AppTitleBarProps {
   browserVisibleSession: string | null;
   currentSession: string | null;
   onToggleWorkspace: () => void;
-  onCloseWorkspace: () => void;
-  onOpenTask: (sessionId: string) => void;
   onSelectTab: (tabId: string) => void;
   onMoveTab: (tabId: string, targetTabId: string, after: boolean) => void;
   onCloseTab: (tabId: string) => void;
@@ -42,8 +40,6 @@ function AppTitleBar({
   browserVisibleSession,
   currentSession,
   onToggleWorkspace,
-  onCloseWorkspace,
-  onOpenTask,
   onSelectTab,
   onMoveTab,
   onCloseTab,
@@ -70,10 +66,7 @@ function AppTitleBar({
                 tabs={userTabs}
                 boundTabs={boundTabs}
                 onToggleWorkspace={toggleWorkspace}
-                onCloseWorkspace={onCloseWorkspace}
                 agentTasks={agentTasks}
-                currentSessionId={browserVisibleSession ?? currentSession}
-                onOpenTask={onOpenTask}
                 onSelectTab={onSelectTab}
                 onMoveTab={onMoveTab}
                 onCloseTab={onCloseTab}

@@ -45,6 +45,9 @@ export default function NewTabPage({
   reasoningEffort,
   onReasoningEffortChange,
   effortLabel,
+  effortStatus,
+  effortError,
+  retryEffort,
   chatBuildMode,
   onToggleBuildMode,
   workspaces,
@@ -193,6 +196,9 @@ export default function NewTabPage({
                 reasoningEffort={reasoningEffort}
                 onReasoningEffortChange={onReasoningEffortChange}
                 effortLabel={effortLabel}
+                effortStatus={effortStatus}
+                effortError={effortError}
+                retryEffort={retryEffort}
                 chatBuildMode={chatBuildMode}
                 onToggleBuildMode={onToggleBuildMode}
                 workspaces={workspaces}

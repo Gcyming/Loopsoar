@@ -26,6 +26,7 @@ const PRELOAD = "packages/shell/src/preload/index.cjs";
 const TRUSTED_IPC = "packages/shell/src/main/trustedIpc.ts";
 const NAVIGATION = "packages/contracts/src/navigation.ts";
 const BROWSER_HOST = "packages/shell/src/main/browserHost.ts";
+const EXTENSION_IPC = "packages/shell/src/main/browserExtensionIpc.ts";
 const BROWSER_TOOLS_DIR = "packages/shell/src/main/browserTools";
 
 /**
@@ -66,13 +67,19 @@ describe("守卫：浏览器桥隔离（发布门 2 四攻击路径）", () => {
 
     // shell 内除 trustedIpc.ts 自身外，原则上不得直接调用 ipcMain.handle/on/once；
     // 唯一例外：浏览器页 preload 的商店安装通道（发送者是 https 页面，不属于 loopsoar:// 受信帧），
-    // 必须显式校验 sender 是本应用浏览器标签（BrowserHost.hasWebContents），且只接受 id 一个字段。
-    const shellIndex = read(INDEX);
-    const bareHandlers = [...shellIndex.matchAll(/ipcMain\.(handle|on|once)\s*\(\s*"([^"]+)"/g)].map((m) => m[2]);
+    // 已从 index.ts 拆到 browserExtensionIpc.ts（ipcMain 由组合根注入）；仍必须显式校验 sender 是本应用
+    // 浏览器标签（BrowserHost.hasWebContents），且只接受 id 一个字段。
+    const extIpc = read(EXTENSION_IPC);
+    const bareHandlers = [...extIpc.matchAll(/\.(handle|on|once)\s*\(\s*"([^"]+)"/g)].map((m) => m[2]);
     expect(bareHandlers).toEqual(["loopsoar-browser:install-extension"]);
-    expect(shellIndex).toContain("hasWebContents(event.sender.id)");
-    expect(shellIndex).toContain("/^[a-p]{32}$/");
-    // 域文件统一走 handleTrusted
+    expect(extIpc).toContain("hasWebContents(event.sender.id)");
+    expect(extIpc).toContain("/^[a-p]{32}$/");
+    expect(extIpc).toContain("installFromStore(id)");
+    // 组合根自身不再挂裸通道，且把注入对象接进拆出的模块；域文件统一走 handleTrusted
+    const shellIndex = read(INDEX);
+    expect(shellIndex).not.toMatch(/ipcMain\.(handle|on|once)\s*\(\s*["']/);
+    expect(shellIndex).toContain("registerBrowserExtensionStoreIpc({");
+    expect(shellIndex).toContain("ipc: ipcMain");
     expect(shellIndex).toContain("handleTrusted");
   });
 

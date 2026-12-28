@@ -168,7 +168,15 @@ export const BrowserNewTabSchema = z.object({
   /** 管理页/链接打开的网页：指定母页标签，关闭时优先回到它。 */
   openerTabId: z.string().min(1).max(160).optional(),
 });
+/** 在目标任务内创建 Agent 绑定的网页；普通「+」仍走 browser:newTab。 */
+export const BrowserNewAgentTabSchema = z.object({
+  sessionId: z.string().min(1).max(128),
+});
 export const BrowserTabIdSchema = z.object({ tabId: z.string().min(1) });
+export const BrowserTabSessionSchema = z.object({
+  tabId: z.string().min(1),
+  sessionId: SessionIdSchema.nullable(),
+});
 /** 拖拽重排：把 tabId 移到 targetTabId 之前/之后（after=true 表示插到右侧）。 */
 export const BrowserMoveTabSchema = z.object({
   tabId: z.string().min(1),
@@ -183,7 +191,10 @@ export const BrowserCloseTabsSchema = z.object({ tabIds: z.array(z.string().min(
 /** 删除会话时一并关闭该会话名下的全部网页（工作区 > 会话 > 网页）。 */
 export const BrowserSessionIdSchema = z.object({ sessionId: z.string().min(1).max(128) });
 export const BrowserCornerColorSchema = z.object({ color: z.string().regex(/^#[0-9a-fA-F]{6}$/) });
-export const BrowserSetOverlaySchema = z.object({ open: z.boolean() });
+/** open=是否让原生视图让位；页面保持实时，不再通过抓图冻结。 */
+export const BrowserSetOverlaySchema = z.object({
+  open: z.boolean(),
+});
 export const BrowserTabRefSchema = z.object({ tabId: z.string().optional() });
 /** 开发者工具开关（缺省作用于当前会话活动标签）。 */
 export const BrowserDevToolsSchema = BrowserTabRefSchema;
@@ -557,7 +568,7 @@ export const ChatResumeSchema = z.object({
 /* ───────────────────────── 浏览器工具栏浮层（独立窗口渲染） ───────────────────────── */
 
 /** 浮层种类：更多菜单 / 收藏夹 / 历史记录 / 下载 / 标签页右键菜单。 */
-export const PopoverKindSchema = z.enum(["more", "bookmarks", "history", "downloads", "workspaces", "workspace", "tabmenu"]);
+export const PopoverKindSchema = z.enum(["more", "bookmarks", "history", "downloads", "workspaces", "workspace", "tabmenu", "translation"]);
 
 /** 锚点矩形（相对主窗口内容区的 CSS px；主进程换算为屏幕坐标并做边缘翻转/夹取）。 */
 export const PopoverAnchorSchema = z.object({
@@ -574,6 +585,13 @@ export const OpenChromePopoverSchema = z.object({
   lang: z.enum(["zh-CN", "en-US"]).optional(),
   /** tabmenu 专用：被右键的标签 id。 */
   tabId: z.string().min(1).max(64).optional(),
+  /** 网页翻译浮层：要翻译的页面地址（随子窗口 URL 传入，不反向查询主窗口状态）。 */
+  url: z.string().min(1).max(8192).optional(),
+});
+
+/** 浮层内容量高后请求主进程贴合内容：只允许当前浮层窗口调用，高度为 CSS px。 */
+export const ResizeChromePopoverSchema = z.object({
+  height: z.number().int().min(64).max(2400),
 });
 
 /* ───────────────────────── 新标签页快捷方式（用户主动添加） ───────────────────────── */
@@ -609,6 +627,7 @@ export const ChromePopoverActionSchema = z.object({
   action: z.string().min(1).max(40),
   payload: z.unknown().optional(),
 });
+
 
 /* ───────────────────────── Agent 会话栏独立窗口（真·小窗化） ───────────────────────── */
 
@@ -648,6 +667,20 @@ export const BookmarkUpdateSchema = z.object({
   url: z.string().url().max(2000).optional(),
 });
 
+/* ───────────────────────── 密码库管理（仅应用受信渲染器） ───────────────────────── */
+
+export const PasswordEntryIdSchema = z.object({ id: z.string().min(1).max(128) });
+/** 密码不 trim（首尾空格也可能是密码的一部分）；账号由存储层 trim，密码永不回传渲染器。 */
+export const PasswordUpdateSchema = z
+  .object({
+    id: z.string().min(1).max(128),
+    username: z.string().max(320).optional(),
+    password: z.string().min(1).max(4096).optional(),
+  })
+  .refine((value) => value.username !== undefined || value.password !== undefined, {
+    message: "至少提供账号或新密码",
+  });
+
 /* ───────────────────────── 页面保存（全文保存） ───────────────────────── */
 
 export const SavePageSchema = z.object({ tabId: z.string().min(1).max(120).optional() });
@@ -671,6 +704,10 @@ export const TerminalHistorySchema = z.object({ terminalId: TerminalIdSchema });
 /** 底部面板（全宽终端）占用的高度：原生网页视图必须让出，避免被 DOM 面板遮挡。 */
 export const BrowserBottomInsetSchema = z.object({
   bottom: z.number().int().min(0).max(2000),
+});
+/** 顶部浮层（翻译等）占用的高度：原生网页视图下移，浮层保持可交互且不遮住页首。 */
+export const BrowserTopInsetSchema = z.object({
+  top: z.number().int().min(0).max(2000),
 });
 
 // 收起态宽度可以是 48（图标条）：下限不能沿用拖拽宽度 240，否则收起后原生视图仍让出 240px
@@ -768,6 +805,12 @@ export const PreferencesSchema = z.object({
   memoryVectorBackend: z.enum(["flat", "sqlite-vec"]).optional(),
   /** 会话结束时自动从对话抽取记忆。 */
   memoryAutoCapture: z.boolean(),
+  /** 单条记忆自动合并后的最大字符数（默认 5000）；超限时保留为独立条目，不截断原文。 */
+  memoryMergeMaxChars: z.number().int().min(200).max(20_000).optional(),
+  /** 显式记忆搜索送给 LLM 重排器的候选条数上限（默认 30，与召回池一致）。 */
+  memoryRerankMaxCandidates: z.number().int().min(1).max(30).optional(),
+  /** 送给重排器的单条候选内容最大字符数（默认 400），用于控制模型上下文成本。 */
+  memoryRerankMaxCandidateChars: z.number().int().min(100).max(8_000).optional(),
   /** 任务成功后自动生成低置信度技能候选（默认关闭；候选默认禁用，需人工启用）。 */
   skillAutoCandidate: z.boolean().optional(),
   /** 右侧 Agent 面板宽度（可拖拽调整，持久化）。 */

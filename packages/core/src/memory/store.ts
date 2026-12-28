@@ -29,7 +29,9 @@ import {
   type MemoryBand,
   type MemoryRankingMode,
   type RankCandidate,
+  type RankOptions,
 } from "./ranker.js";
+import { expandQuery, withExpansions } from "./retrieval.js";
 
 export interface MemoryCandidate {
   content: string;
@@ -89,6 +91,96 @@ export interface RecallRankingSignal {
   };
 }
 
+/**
+ * 召回/注入选项（全部可选，缺省保持旧结果）。
+ *  - expansions/queryExpansion：同义词扩展；调用方可传入缓存结果避免重复计算；
+ *  - diversity/dedupeSimilarity/maxPerCategory/置信度/时间衰减：透传给 rankMemory（opt-in）；
+ *  - tokenBudget/maxContentChars：注入预算；仅 MemoryService/显式调用启用，直接 store.recall 不截断。
+ */
+export interface RecallOptions {
+  workspaceId?: string;
+  ranking?: RecallRankingSignal;
+  expansions?: readonly string[];
+  queryExpansion?: boolean;
+  diversity?: number;
+  dedupeSimilarity?: number;
+  maxPerCategory?: number;
+  confidenceWeight?: number;
+  freshnessWeight?: number;
+  freshnessHalfLifeDays?: number;
+  requireQualification?: boolean;
+  includeL3?: boolean;
+  minSimilarity?: number;
+  /** 注入上下文总 token 预算（含标题）；缺省不截断。 */
+  tokenBudget?: number;
+  /** 单条正文最多字符数；缺省不截断。 */
+  maxContentChars?: number;
+  /** 命中被预算节选时是否附「按需 memory_search」提示；缺省 false。 */
+  onDemandHint?: boolean;
+}
+
+/** 轻量 token 估算：CJK 逐字 ≈1 token，连续 ASCII 字母数字 ≈4 字符/token。确定性、零依赖。 */
+export function estimateTokenCount(text: string): number {
+  let tokens = 0;
+  let ascii = 0;
+  const flush = (): void => {
+    if (ascii > 0) {
+      tokens += Math.ceil(ascii / 4);
+      ascii = 0;
+    }
+  };
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    const asciiAlnum = (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code === 95;
+    if (asciiAlnum) {
+      ascii += 1;
+      continue;
+    }
+    flush();
+    // 汉字/假名/全角标点等按 1 token；空白/普通标点不另计。
+    if (code >= 0x2e80) tokens += 1;
+    else if (!/\s/.test(ch) && !/[\p{P}\p{S}]/u.test(ch)) tokens += 1;
+  }
+  flush();
+  return tokens;
+}
+
+export const DEFAULT_MERGE_MAX_CHARS = 5_000;
+
+/** 合并后装不下单条容量：调用方必须保留两条原文，不能靠截断冒充合并成功。 */
+export class MemoryMergeOverflowError extends Error {
+  readonly code = "MEMORY_MERGE_OVERFLOW";
+  constructor(
+    readonly mergedChars: number,
+    readonly maxChars: number,
+  ) {
+    super(`记忆合并需要 ${mergedChars} 字符，超过单条容量 ${maxChars}；保留为独立条目`);
+    this.name = "MemoryMergeOverflowError";
+  }
+}
+
+/**
+ * 合并正文：包含关系不重复叠加；超出单条容量时抛 MemoryMergeOverflowError，
+ * 由写入/巩固调用方改为保留两条原文。正文不再静默截断（旧实现会丢掉尾部信息）。
+ */
+export function mergeContent(base: string, addition: string, maxChars = DEFAULT_MERGE_MAX_CHARS): string {
+  const a = base.trim();
+  const b = addition.trim();
+  if (!b || a.includes(b)) return a;
+  if (b.includes(a)) return b;
+  let overlap = 0;
+  const maxOverlap = Math.min(a.length, b.length, 80);
+  for (let k = maxOverlap; k >= 4; k -= 1) {
+    if (a.endsWith(b.slice(0, k))) {
+      overlap = k;
+      break;
+    }
+  }
+  const combined = overlap > 0 ? `${a}${b.slice(overlap)}` : `${a}；${b}`;
+  if (combined.length > maxChars) throw new MemoryMergeOverflowError(combined.length, maxChars);
+  return combined;
+}
+
 export const USAGE_EVENT_CAP = 50;
 export const GHOST_IDLE_DAYS = 90;
 export const GHOST_MAX_CHARS = 120;
@@ -103,6 +195,14 @@ export interface MemoryStoreState {
   usage?: Record<string, UsageEvent[]>;
 }
 
+export interface RecallPromptMeta {
+  budgetTokens?: number;
+  usedTokens: number;
+  truncated: boolean;
+  totalHits: number;
+  includedHits: number;
+}
+
 export class MemoryStore {
   private facts: MemoryFact[] = [];
   private archived: MemoryFact[] = [];
@@ -110,11 +210,28 @@ export class MemoryStore {
   private seq = 0;
 
   constructor(
-    private opts: { capacity?: number; now?: () => number; agentId?: string; workspaceId?: string } = {},
+    private opts: {
+      capacity?: number;
+      now?: () => number;
+      agentId?: string;
+      workspaceId?: string;
+      /** 单条合并后的最大字符数；超出时保留两条独立原文，绝不截断。 */
+      mergeMaxChars?: number;
+    } = {},
   ) {}
 
   private now(): number {
     return this.opts.now ? this.opts.now() : Date.now();
+  }
+
+  private mergeMaxChars(): number {
+    const raw = this.opts.mergeMaxChars ?? DEFAULT_MERGE_MAX_CHARS;
+    return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : DEFAULT_MERGE_MAX_CHARS;
+  }
+
+  /** 设置页可在线调整单条合并容量；只影响之后的合并判定，已有的两条原文原样保留。 */
+  setMergeMaxChars(maxChars: number): void {
+    if (Number.isFinite(maxChars) && maxChars > 0) this.opts.mergeMaxChars = Math.floor(maxChars);
   }
 
   snapshot(): MemoryStoreState {
@@ -180,6 +297,8 @@ export class MemoryStore {
     crossAgent: number;
     /** D2：本次被取代（失效）的旧条目 id。 */
     superseded: string[];
+    /** 合并超出容量：入参保留为独立新条目，不回写旧条目。 */
+    mergeOverflow: { incoming: string; targetId: string; mergedChars: number; maxChars: number }[];
   } {
     const nowMs = this.now();
     const defaultAgent = this.opts.agentId ?? DEFAULT_AGENT_ID;
@@ -190,6 +309,7 @@ export class MemoryStore {
     let linked = 0;
     let crossAgent = 0;
     const superseded: string[] = [];
+    const mergeOverflow: { incoming: string; targetId: string; mergedChars: number; maxChars: number }[] = [];
 
     for (const candidate of candidates) {
       const content = candidate.content.trim();
@@ -250,6 +370,9 @@ export class MemoryStore {
         dedupe.hit.repeated += 1;
         dedupe.hit.lastAccessed = nowMs;
         dedupe.hit.confidence = Math.min(1, dedupe.hit.confidence + 0.05);
+        // 重复写入不是空操作：同步更高重要度与分类标签，避免早写的一条永远占着低权重。
+        dedupe.hit.importance = Math.max(dedupe.hit.importance, incoming.importance);
+        dedupe.hit.tags = [...new Set([...dedupe.hit.tags, ...incoming.tags])];
         deduped.push({ id: dedupe.hit.id, content: dedupe.hit.content });
         continue;
       }
@@ -258,14 +381,31 @@ export class MemoryStore {
       const merge = gateMerge(activeScoped, incoming);
       if (merge.mergeInto) {
         const target = merge.mergeInto;
-        target.content = `${target.content}；${incoming.content}`;
-        // tags 是分类并集，不是合并的否决票；去重后保留双方分类。
-        target.tags = [...new Set([...target.tags, ...incoming.tags])];
-        target.lastAccessed = nowMs;
-        target.repeated += 1;
-        target.mergeTrail.push({ mergedAt: nowMs, reason: `相似度合并（${incoming.source}）` });
-        merged.push({ into: target.id, content: incoming.content });
-        continue;
+        let nextContent: string | null = null;
+        try {
+          nextContent = mergeContent(target.content, incoming.content, this.mergeMaxChars());
+        } catch (error) {
+          if (!(error instanceof MemoryMergeOverflowError)) throw error;
+          // 合并需要截断才能装下 → 放弃合并，下面走新增分支保留 incoming 全部正文与溯源。
+          mergeOverflow.push({
+            incoming: incoming.id,
+            targetId: target.id,
+            mergedChars: error.mergedChars,
+            maxChars: error.maxChars,
+          });
+        }
+        if (nextContent !== null) {
+          target.content = nextContent;
+          // tags 是分类并集，不是合并的否决票；去重后保留双方分类。
+          target.tags = [...new Set([...target.tags, ...incoming.tags])];
+          target.lastAccessed = nowMs;
+          target.repeated += 1;
+          target.importance = Math.max(target.importance, incoming.importance);
+          target.confidence = Math.max(target.confidence, incoming.confidence);
+          target.mergeTrail.push({ mergedAt: nowMs, reason: `相似度合并（${incoming.source}）` });
+          merged.push({ into: target.id, content: incoming.content });
+          continue;
+        }
       }
 
       // ③ 新增
@@ -307,6 +447,7 @@ export class MemoryStore {
       linked,
       crossAgent,
       superseded,
+      mergeOverflow,
     };
   }
 
@@ -328,16 +469,27 @@ export class MemoryStore {
   consolidate(
     nowMs = this.now(),
     opts: { workspaceId?: string; maxAgeDays?: number; minValue?: number } = {},
-  ): { merged: number; archived: string[]; scanned: number } {
+  ): {
+    merged: number;
+    archived: string[];
+    scanned: number;
+    mergeOverflow: { keptId: string; droppedId: string; mergedChars: number; maxChars: number }[];
+  } {
     const maxAgeDays = opts.maxAgeDays ?? 180;
     const minValue = opts.minValue ?? 0.02;
     const inScope = (fact: MemoryFact): boolean =>
       !opts.workspaceId || (fact.workspaceId ?? DEFAULT_WORKSPACE_ID) === opts.workspaceId;
-    const scanned = this.facts.filter(inScope).length;
+    const scanned = this.facts.filter(
+      (fact) => inScope(fact) && fact.status === "active" && !fact.invalidatedAt,
+    ).length;
 
     // ① 合并近似重复（跳过带 tags 的条目：tags 是显式「同族」信号，合并会丢信息）
+    // 说明：只巩固 active 条目；已取代/已失效记录不再二次合并或归档，保留审计轨迹。
     let merged = 0;
-    const pool = this.facts.filter(inScope);
+    const mergeOverflow: { keptId: string; droppedId: string; mergedChars: number; maxChars: number }[] = [];
+    const pool = this.facts.filter(
+      (fact) => inScope(fact) && fact.status === "active" && !fact.invalidatedAt,
+    );
     for (let i = 0; i < pool.length; i += 1) {
       const keep = pool[i];
       if (!this.facts.includes(keep)) continue;
@@ -349,11 +501,26 @@ export class MemoryStore {
         if (keep.category !== drop.category) continue;
         if ((keep.workspaceId ?? DEFAULT_WORKSPACE_ID) !== (drop.workspaceId ?? DEFAULT_WORKSPACE_ID)) continue;
         if (jaccardCJK(keep.content, drop.content) < 0.9) continue;
+        let combined: string;
+        try {
+          combined = mergeContent(keep.content, drop.content, this.mergeMaxChars());
+        } catch (error) {
+          if (!(error instanceof MemoryMergeOverflowError)) throw error;
+          // 放不下就不合并、不删任何一条；两条完整记忆继续独立存在。
+          mergeOverflow.push({
+            keptId: keep.id,
+            droppedId: drop.id,
+            mergedChars: error.mergedChars,
+            maxChars: error.maxChars,
+          });
+          continue;
+        }
+        keep.content = combined;
         keep.mergeTrail.push({ mergedAt: nowMs, reason: "巩固：近似重复合并" });
-        if (drop.content.length > keep.content.length) keep.content = drop.content;
         keep.repeated += drop.repeated + 1;
         keep.lastAccessed = Math.max(keep.lastAccessed, drop.lastAccessed);
         keep.confidence = Math.max(keep.confidence, drop.confidence);
+        keep.importance = Math.max(keep.importance, drop.importance);
         this.facts = this.facts.filter((f) => f.id !== drop.id);
         merged += 1;
       }
@@ -367,6 +534,8 @@ export class MemoryStore {
       const scoped = inScope(fact);
       const stale =
         scoped &&
+        fact.status === "active" &&
+        !fact.invalidatedAt &&
         fact.lastAccessed < staleCutoff &&
         fact.accessCount === 0 &&
         fact.repeated === 0 &&
@@ -383,7 +552,7 @@ export class MemoryStore {
     }
     this.facts = survivors;
     this.trimArchived();
-    return { merged, archived, scanned };
+    return { merged, archived, scanned, mergeOverflow };
   }
 
   /** 使用事件快照（图谱/诊断用）。 */
@@ -559,34 +728,42 @@ export class MemoryStore {
   recall(
     query: string,
     limit = 6,
-    opts: { workspaceId?: string; ranking?: RecallRankingSignal } = {},
+    opts: RecallOptions = {},
   ): { fact: MemoryFact; score: number }[] {
     return this.recallDetailed(query, limit, opts).map(({ fact, score }) => ({ fact, score }));
   }
 
   /** 召回（含命中理由）：UI 诊断/「为什么召回这条」用；recall/recallPrompt 共用同一套排序。 */
-  recallDetailed(
-    query: string,
-    limit = 6,
-    opts: { workspaceId?: string; ranking?: RecallRankingSignal } = {},
-  ): RecallHit[] {
+  recallDetailed(query: string, limit = 6, opts: RecallOptions = {}): RecallHit[] {
     const nowMs = this.now();
     // D2：失效条目默认不参与召回（可被显式查回，但不再自动注入）。
     const pool = (opts.workspaceId
       ? this.facts.filter((f) => (f.workspaceId ?? DEFAULT_WORKSPACE_ID) === opts.workspaceId)
       : this.facts
     ).filter((f) => f.status === "active" && !f.invalidatedAt);
+    const expansions = opts.expansions ?? (opts.queryExpansion === false ? [] : expandQuery(query));
+    const expandedQuery = withExpansions(query, expansions);
     const byId = new Map<string, MemoryFact>();
     const candidates: RankCandidate[] = [];
     for (const fact of pool) {
-      const similarity = jaccardCJK(query, fact.content);
-      const tagHit = fact.tags.some((tag) => query.includes(tag));
+      const baseSimilarity = jaccardCJK(query, fact.content);
+      const tagHit = fact.tags.some((tag) => tag.length > 0 && expandedQuery.includes(tag));
+      const gate = sharedBigrams(expandedQuery, fact.content);
       // 拒答门控（D4）：只共享单字（「的」「是」）不算相关，必须共享实词 bigram 或 tag 命中。
-      if (!tagHit && sharedBigrams(query, fact.content) === 0) continue;
+      if (!tagHit && gate === 0) continue;
+      let similarity = baseSimilarity;
+      // 原查询无字面重合、仅扩展词命中时给弱相似度（≤0.2）；旧候选的分数逐项不变。
+      if (similarity === 0 && expansions.length > 0 && gate > 0) {
+        similarity = Math.min(0.2, Math.round((0.08 + 0.04 * gate) * 100) / 100);
+      }
       const extra = opts.ranking?.signal?.(fact);
       byId.set(fact.id, fact);
       candidates.push({
         id: fact.id,
+        text: fact.content,
+        category: fact.category,
+        confidence: fact.confidence,
+        lastAccessed: fact.lastAccessed,
         similarity,
         value: effectiveValue(fact, nowMs),
         tagHit,
@@ -596,7 +773,25 @@ export class MemoryStore {
         band: extra?.band,
       });
     }
-    return rankMemory(candidates, { mode: opts.ranking?.mode, limit }).map((hit) => ({
+    // 时间基准必须与 effectiveValue 共用 store.now()；否则注入固定时钟的调用方
+    //（基准测试/回放/单测）会在时间衰减项上得到不一致的排序。
+    const rankOpts: RankOptions = { mode: opts.ranking?.mode, limit, now: nowMs };
+    const passthrough: (keyof Pick<RankOptions, "diversity" | "dedupeSimilarity" | "maxPerCategory" | "confidenceWeight" | "freshnessWeight" | "freshnessHalfLifeDays" | "requireQualification" | "includeL3" | "minSimilarity">)[] = [
+      "diversity",
+      "dedupeSimilarity",
+      "maxPerCategory",
+      "confidenceWeight",
+      "freshnessWeight",
+      "freshnessHalfLifeDays",
+      "requireQualification",
+      "includeL3",
+      "minSimilarity",
+    ];
+    for (const key of passthrough) {
+      const value = opts[key];
+      if (value !== undefined) (rankOpts as Record<string, unknown>)[key] = value;
+    }
+    return rankMemory(candidates, rankOpts).map((hit) => ({
       fact: byId.get(hit.id) as MemoryFact,
       score: hit.score,
       reasons: hit.reasons,
@@ -604,32 +799,164 @@ export class MemoryStore {
   }
 
   /** 召回结果格式化为提示词片段（空 = 不注入）。 */
-  recallPrompt(
-    query: string,
-    limit = 6,
-    opts: { workspaceId?: string; ranking?: RecallRankingSignal } = {},
-  ): string {
+  recallPrompt(query: string, limit = 6, opts: RecallOptions = {}): string {
     return this.recallPromptWithHits(query, limit, opts).text;
   }
 
-  /** 同 recallPrompt，但同时返回命中条目与理由（壳层缓存给 UI 诊断用）。 */
+  /**
+   * 同 recallPrompt，同时返回命中条目、理由与预算元数据。
+   * 注入预算（可选）：按排序顺序装配，超出时只截断/省略尾部；至少保证总 token ≤ tokenBudget。
+   * 只有确实发生节选且 onDemandHint=true 才附 memory_search 提示，未节选时输出与旧版逐字一致。
+   */
   recallPromptWithHits(
     query: string,
     limit = 6,
-    opts: { workspaceId?: string; ranking?: RecallRankingSignal } = {},
-  ): { text: string; hits: RecallHit[] } {
+    opts: RecallOptions = {},
+  ): { text: string; hits: RecallHit[]; meta?: RecallPromptMeta } {
     const hits = this.recallDetailed(query, limit, opts);
-    if (hits.length === 0) return { text: "", hits };
+    if (hits.length === 0) {
+      return opts.tokenBudget !== undefined || opts.maxContentChars !== undefined || opts.onDemandHint !== undefined
+        ? {
+            text: "",
+            hits,
+            meta: {
+              ...(opts.tokenBudget !== undefined ? { budgetTokens: opts.tokenBudget } : {}),
+              usedTokens: 0,
+              truncated: false,
+              totalHits: 0,
+              includedHits: 0,
+            },
+          }
+        : { text: "", hits };
+    }
     // 读取侧格式（D1 轻量版）：每条带分类 / 时间 / 来源，模型与用户都能判断「这条从哪来」。
-    const lines = hits.map(({ fact }) => {
+    const lineFor = (hit: RecallHit, content: string): string => {
+      const fact = hit.fact;
       const day = new Date(fact.timestamp).toISOString().slice(0, 10);
       const source = fact.provenance?.sessionId ? "会话" : fact.provenance?.trust === "web" ? "网页" : "记录";
-      return `- [${fact.category}] ${day} · ${source} · ${fact.content}`;
-    });
+      return `- [${fact.category}] ${day} · ${source} · ${content}`;
+    };
     const scope = opts.workspaceId ? "本工作区" : "过往会话";
+    const header = `以下是${scope}的长期记忆（共 ${hits.length} 条，可能过时，按需使用）：`;
+    const hint = "（已按预算节选；更多细节请调用 memory_search 按需召回）";
+    let truncated = false;
+    let contentClipped = false;
+    const maxChars = opts.maxContentChars;
+    const preClipped: string[] = hits.map(({ fact }) => {
+      if (maxChars === undefined || fact.content.length <= maxChars) return fact.content;
+      contentClipped = true;
+      return maxChars <= 1 ? "…" : `${fact.content.slice(0, maxChars - 1)}…`;
+    });
+    let selectedHits: RecallHit[];
+    let selectedLines: string[];
+    let finalText: string;
+    if (opts.tokenBudget === undefined) {
+      selectedHits = hits;
+      selectedLines = hits.map((hit, index) => lineFor(hit, preClipped[index]));
+      const fullText = `${header}\n${selectedLines.join("\n")}`;
+      // 无 token 预算时（或预算足够容纳）不额外加提示，保持旧版文本。
+      truncated = contentClipped;
+      finalText = fullText;
+      if (contentClipped && opts.onDemandHint) {
+        truncated = true;
+        finalText = `${fullText}\n${hint}`;
+      }
+    } else {
+      const budget = Math.max(0, Math.floor(opts.tokenBudget));
+      if (budget === 0) {
+        return {
+          text: "",
+          hits: [],
+          meta: { budgetTokens: 0, usedTokens: 0, truncated: true, totalHits: hits.length, includedHits: 0 },
+        };
+      }
+      const fullLines = hits.map((hit, index) => lineFor(hit, preClipped[index]));
+      const fullText = `${header}\n${fullLines.join("\n")}`;
+      if (estimateTokenCount(fullText) <= budget) {
+        selectedHits = hits;
+        selectedLines = fullLines;
+        truncated = contentClipped;
+        finalText = fullText;
+        // 这里 fullText 已含剪裁后的正文；若正文被 maxChars 剪裁且开启 hint，仅在预算允许时附。
+        if (contentClipped && opts.onDemandHint) {
+          const withHint = `${fullText}\n${hint}`;
+          truncated = true;
+          if (estimateTokenCount(withHint) <= budget) finalText = withHint;
+        }
+      } else {
+        truncated = true;
+        selectedHits = [];
+        selectedLines = [];
+        const hintCost = opts.onDemandHint ? estimateTokenCount(hint) + 1 : 0;
+        const headerCost = estimateTokenCount(header) + 1;
+        let remaining = budget - headerCost - hintCost;
+        for (let index = 0; index < hits.length; index += 1) {
+          const line = fullLines[index];
+          const lineCost = estimateTokenCount(line) + 1;
+          if (lineCost <= remaining) {
+            selectedHits.push(hits[index]);
+            selectedLines.push(line);
+            remaining -= lineCost;
+            continue;
+          }
+          if (selectedHits.length === 0) {
+            // 至少尝试把首条正文截到可容纳；若连前缀都放不下则放弃注入（绝不超预算）。
+            const fact = hits[index].fact;
+            const content = preClipped[index];
+            let lo = 0;
+            let hi = content.length;
+            let best = -1;
+            while (lo <= hi) {
+              const mid = Math.floor((lo + hi) / 2);
+              const candidate = mid >= content.length ? content : `${content.slice(0, mid)}…`;
+              const cost = estimateTokenCount(lineFor(hits[index], candidate)) + 1;
+              if (cost <= remaining) {
+                best = mid;
+                lo = mid + 1;
+              } else {
+                hi = mid - 1;
+              }
+            }
+            if (best >= 0) {
+              const candidate = best >= content.length ? content : `${content.slice(0, best)}…`;
+              selectedHits.push(hits[index]);
+              selectedLines.push(lineFor(hits[index], candidate));
+              contentClipped = true;
+            }
+          }
+          break;
+        }
+        if (selectedHits.length === 0) {
+          return {
+            text: "",
+            hits: [],
+            meta: { budgetTokens: budget, usedTokens: 0, truncated: true, totalHits: hits.length, includedHits: 0 },
+          };
+        }
+        const shouldHint = opts.onDemandHint === true && (selectedHits.length < hits.length || contentClipped);
+        // 截断后标题里的条数必须是「实际注入条数」，不能仍宣称全部命中条数。
+        // 预算核算沿用 hits.length 的标题（位数只会更多），换成更短的标题不会超预算。
+        const outputHeader = selectedHits.length === hits.length ? header : `以下是${scope}的长期记忆（共 ${selectedHits.length} 条，可能过时，按需使用）：`;
+        finalText = `${outputHeader}\n${selectedLines.join("\n")}${shouldHint ? `\n${hint}` : ""}`;
+        // 防御：浮点/边界误差下再检查一次，超出则去掉提示（提示非关键内容）。
+        if (estimateTokenCount(finalText) > budget && shouldHint) {
+          finalText = `${outputHeader}\n${selectedLines.join("\n")}`;
+        }
+      }
+    }
+    const meta: RecallPromptMeta = {
+      ...(opts.tokenBudget !== undefined ? { budgetTokens: Math.max(0, Math.floor(opts.tokenBudget)) } : {}),
+      usedTokens: estimateTokenCount(finalText),
+      truncated: truncated || selectedHits.length < hits.length,
+      totalHits: hits.length,
+      includedHits: selectedHits.length,
+    };
     return {
-      text: `以下是${scope}的长期记忆（共 ${hits.length} 条，可能过时，按需使用）：\n${lines.join("\n")}`,
-      hits,
+      text: finalText,
+      hits: selectedHits,
+      ...(opts.tokenBudget !== undefined || opts.maxContentChars !== undefined || opts.onDemandHint !== undefined
+        ? { meta }
+        : {}),
     };
   }
 

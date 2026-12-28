@@ -21,6 +21,9 @@ import { usePopover } from "./popover.js";
 import { useLoopsoarApi } from "./useLoopsoarApi.js";
 import { getLanguage, useT } from "./i18n.js";
 import type { BookmarkItem, ChromePopoverKind, TabState } from "./types.js";
+import TranslationPrompt from "./TranslationPrompt.js";
+import AttachedMenu from "./AttachedMenu.js";
+import { useAttachedTrigger } from "./attachedMenuHook.js";
 
 export interface BrowserChromeProps {
   tabs: TabState[];
@@ -42,6 +45,8 @@ export interface BrowserChromeProps {
   onNotice: (text: string) => void;
   /** 下载状态摘要：只有存在进行中的下载任务时才出现按钮；脉冲 + 点击展开下载浮层。 */
   downloadsSummary?: { active: number; percent: number; visible: boolean };
+  /** 打开发置页的「网页翻译」分区（翻译浮层“选择模型”）。 */
+  onOpenSettings?: () => void;
 }
 
 /** 地址栏引擎下拉可选项（与 Preferences.searchEngine 枚举一致）。 */
@@ -103,6 +108,7 @@ function BrowserChrome({
   onSnapshot,
   onNotice,
   downloadsSummary,
+  onOpenSettings,
 }: BrowserChromeProps): React.ReactElement {
   const api = useLoopsoarApi();
   const downloadsButtonRef = React.useRef<HTMLButtonElement | null>(null);
@@ -115,7 +121,11 @@ function BrowserChrome({
   const suppressHoverRef = React.useRef(false);
   /** 地址栏左侧搜索引擎下拉（只在新建标签页显示；页面打开后恢复普通放大镜）。 */
   const [engineMenuOpen, setEngineMenuOpen] = React.useState(false);
-  usePopover("browser-engine", engineMenuOpen, setEngineMenuOpen);
+  const {
+    triggerRef: engineButtonRef,
+    triggerClass: engineTriggerClass,
+    onPlacementChange: onEnginePlacementChange,
+  } = useAttachedTrigger<HTMLButtonElement>("browser-engine", engineMenuOpen, setEngineMenuOpen);
   /** 当前打开的是哪一类工具栏浮层（主进程推送）：在“更多”左侧显示对应的“认领”按钮。 */
   const [popoverKind, setPopoverKind] = React.useState<ChromePopoverKind | null>(null);
   /** 收起时保留最后一次的认领类型，让按钮能把渐出动画播完。 */
@@ -128,13 +138,19 @@ function BrowserChrome({
     const offKind = api.on("chrome:popoverAction", (payload) => {
       const p = payload as { action?: string; payload?: { kind?: string } } | null;
       if (p?.action === "popoverKind") setPopoverKind((p.payload?.kind as ChromePopoverKind) ?? null);
+      // 翻译浮层里的「选择翻译模型…」：打开设置的网页翻译分区；主窗口的地址栏翻译入口
+      // 监听这个 DOM 事件，记住「保存后把浮层接回来」。动作链本身由主进程关闭浮层。
+      if (p?.action === "openSettings") {
+        window.dispatchEvent(new Event("loopsoar:translation-settings-opened"));
+        onOpenSettings?.();
+      }
     });
     const offClosed = api.on("chrome:popoverClosed", () => setPopoverKind(null));
     return () => {
       offKind?.();
       offClosed?.();
     };
-  }, [api]);
+  }, [api, onOpenSettings]);
 
   const [bookmarks, setBookmarks] = React.useState<BookmarkItem[]>([]);
   const refreshBookmarks = React.useCallback(async (): Promise<void> => {
@@ -300,11 +316,21 @@ function BrowserChrome({
           {currentUrl ? (
             <Icon name="search" size={14} style={styles.omniboxIcon} />
           ) : (
-            <span style={styles.engineWrap} data-popover-trigger>
+            <span style={styles.engineWrap}>
               <button
+                ref={engineButtonRef}
                 type="button"
-                className="icon-btn"
-                style={styles.engineButton}
+                data-popover-trigger
+                className={`icon-btn ${engineTriggerClass}`}
+                style={{
+                  ...styles.engineButton,
+                  ...(engineMenuOpen
+                    ? {
+                        border: "1px solid var(--ls-border-strong, #333842)",
+                        background: "var(--ls-surface, #101318)",
+                      }
+                    : {}),
+                }}
                 title={tr("browser.searchEngineChoose", { engine: engineName(searchEngine) })}
                 aria-label={tr("browser.searchEngineChoose", { engine: engineName(searchEngine) })}
                 aria-haspopup="menu"
@@ -320,8 +346,15 @@ function BrowserChrome({
                   style={styles.engineIcon}
                 />
               </button>
-              {engineMenuOpen ? (
-                <div className="engine-menu" data-popover role="menu" style={styles.engineMenu}>
+              <AttachedMenu
+                anchorRef={engineButtonRef}
+                open={engineMenuOpen}
+                onClose={() => setEngineMenuOpen(false)}
+                onPlacementChange={onEnginePlacementChange}
+                minWidth={168}
+                className="engine-menu"
+                testId="search-engine-menu"
+              >
                   {ENGINE_OPTIONS.map((engine) => {
                     const activeEngine = engine.id === searchEngine;
                     return (
@@ -350,8 +383,7 @@ function BrowserChrome({
                       </button>
                     );
                   })}
-                </div>
-              ) : null}
+              </AttachedMenu>
             </span>
           )}
           <input
@@ -369,6 +401,13 @@ function BrowserChrome({
             aria-label={tr("browser.addressAria")}
           />
           <span style={styles.starWrap}>
+            <TranslationPrompt
+              api={api}
+              tabId={active?.id}
+              url={active?.url || currentUrl}
+              loading={Boolean(active?.loading)}
+              onOpenSettings={onOpenSettings}
+            />
             <button
               ref={starButtonRef}
               type="button"
@@ -521,22 +560,6 @@ const styles: Record<string, React.CSSProperties> = {
   engineWrap: { position: "relative", display: "inline-flex", alignItems: "center", flex: "none" },
   engineButton: { width: 24, height: 24, padding: 0, borderRadius: 7, flex: "none" },
   engineIcon: { display: "block", borderRadius: 4 },
-  engineMenu: {
-    position: "absolute",
-    top: 32,
-    left: -6,
-    zIndex: 60,
-    minWidth: 168,
-    display: "flex",
-    flexDirection: "column",
-    gap: 2,
-    padding: 5,
-    borderRadius: 10,
-    border: `1px solid ${BRAND.borderStrong}`,
-    background: BRAND.inkRaised,
-    boxShadow: "0 12px 32px rgba(0,0,0,0.45)",
-    animation: "fadeUp 120ms ease both",
-  },
   engineItem: {
     display: "flex",
     alignItems: "center",

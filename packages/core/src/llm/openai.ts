@@ -8,9 +8,11 @@
  */
 import type { LlmChunk, LlmClient, LlmMessage, LlmRequest } from "./index.js";
 import { createOpaqueReasoningGuard, isOpaqueReasoning } from "./opaqueReasoning.js";
+import { openAiReasoningEffort } from "./reasoning.js";
 import {
   classifyFatalUpstreamError,
   humanizeWait,
+  isRetryableUpstreamStatus,
   MAX_429_RETRIES,
   MAX_RETRY_AFTER_MS,
   parseRetryAfterMs,
@@ -110,7 +112,7 @@ export function normalizeUsage(raw: {
 class RetryableError extends Error {
   constructor(
     message: string,
-    readonly retryAfterMs: number,
+    readonly retryAfterMs?: number,
     /** 本次请求内最多重试次数（缺省用客户端 maxRetries）。 */
     readonly maxAttempts?: number,
   ) {
@@ -119,7 +121,6 @@ class RetryableError extends Error {
   }
 }
 
-const RETRYABLE_STATUS = new Set([408, 429, 500, 502, 503, 504, 529]);
 const DEFAULT_RETRY_BACKOFF = [1000, 3000, 7000];
 
 /**
@@ -142,13 +143,29 @@ export function isTransientNetworkError(err: unknown): boolean {
   );
 }
 
-function safeParseArgs(raw: string | undefined): unknown {
-  if (!raw) return {};
+function safeParseArgs(raw: unknown): unknown {
+  if (raw === undefined || raw === null || raw === "") return {};
+  // 非流式兜底/自定义网关偶尔直接把 arguments 给成对象/数组；原样接受，避免变成 {_raw}。
+  if (typeof raw !== "string") return raw;
   try {
     return JSON.parse(raw);
   } catch {
     return { _raw: raw };
   }
+}
+
+/**
+ * 流式 delta 的工具名合并。正常情况下首帧给全名、后续帧缺省；
+ * 个别网关每帧重复带全名（旧实现 `+=` 后会变成 `file_readfile_read`），
+ * 也有网关按字符分片（需追加）。用前后缀幂等规则同时兼容两者。
+ */
+function mergeToolName(current: string, incoming: string): string {
+  if (!incoming) return current;
+  if (!current) return incoming;
+  if (incoming === current) return current;
+  if (incoming.startsWith(current)) return incoming;
+  if (current.startsWith(incoming)) return current;
+  return current + incoming;
 }
 
 function toOpenAiContent(content: LlmMessage["content"]): unknown {
@@ -173,6 +190,7 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
   const firstByteTimeoutMs = opts.firstByteTimeoutMs ?? 120_000;
 
   async function* invokeOnce(req: LlmRequest): AsyncGenerator<LlmChunk> {
+    const reasoningEffort = openAiReasoningEffort(req);
     const controller = new AbortController();
     // 超时语义：首包超时只用于「连不上/没有响应头」；空闲超时用于「流中途卡死」；
     // 硬总超时默认关闭（它会截断正常的长输出）。三者都 abort 同一个 controller，
@@ -270,7 +288,7 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
               }
             : {}),
           ...(req.maxTokens ? { max_tokens: req.maxTokens } : {}),
-          ...(req.reasoningEffort ? { reasoning_effort: req.reasoningEffort } : {}),
+          ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         }),
         signal: controller.signal,
       });
@@ -287,7 +305,7 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
           yield { kind: "error", message: `${fatal}（HTTP ${res.status}：${info.message}）` };
           return;
         }
-        if (RETRYABLE_STATUS.has(res.status)) {
+        if (isRetryableUpstreamStatus(res.status)) {
           const retryAfterMs = parseRetryAfterMs(res.headers);
           if (res.status === 429) {
             // retry-after 很大：额度类限流，重试只会让用户空等 → 立即报错。
@@ -302,12 +320,12 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
             // 旧实现直接报「请稍后手动重试」，用户频繁手动重发。这里用短退避自动重试 2 次。
             throw new RetryableError(
               `HTTP ${res.status}: ${info.message}`,
-              retryAfterMs ?? 800,
+              retryAfterMs,
               MAX_429_RETRIES,
             );
           }
           const capped = retryAfterMs !== undefined ? Math.min(retryAfterMs, 60_000) : undefined;
-          throw new RetryableError(`HTTP ${res.status}: ${info.message}`, capped ?? 1000);
+          throw new RetryableError(`HTTP ${res.status}: ${info.message}`, capped);
         }
         yield { kind: "error", message: `HTTP ${res.status}: ${friendlyHttpError(bodyText)}` };
         return;
@@ -318,7 +336,7 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
       if (!res.body || contentType.includes("application/json")) {
         const data = (await res.json()) as {
           choices?: {
-            message?: { content?: string; reasoning_content?: unknown; reasoning?: unknown; reasoning_details?: unknown; tool_calls?: { id?: string; function?: { name?: string; arguments?: string } }[] };
+            message?: { content?: string | { type?: string; text?: string }[]; reasoning_content?: unknown; reasoning?: unknown; reasoning_details?: unknown; tool_calls?: { id?: string; function?: { name?: string; arguments?: unknown } }[] };
             finish_reason?: string;
           }[];
           usage?: { total_tokens?: number; prompt_tokens?: number; completion_tokens?: number };
@@ -332,7 +350,13 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
         // 加密/不透明推理（`rt1.0.<base64url>`）不是给人看的：上游要求原样回灌，
         // 旧实现直接渲染 → 思考区满屏乱码。非流式只有一整段，整段判定即可。
         if (reasoningText && !isOpaqueReasoning(reasoningText)) yield { kind: "reasoning", text: reasoningText };
-        if (msg.content) yield { kind: "text", text: msg.content };
+        const contentText =
+          typeof msg.content === "string"
+            ? msg.content
+            : Array.isArray(msg.content)
+              ? msg.content.map((part) => (part && typeof part.text === "string" ? part.text : "")).join("")
+              : "";
+        if (contentText) yield { kind: "text", text: contentText };
         for (const tc of msg.tool_calls ?? []) {
           yield {
             kind: "tool_call",
@@ -358,6 +382,9 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       const toolCalls = new Map<number, { id: string; name: string; args: string }>();
+      const toolCallIndexById = new Map<string, number>();
+      let nextToolIndex = 0;
+      let lastToolIndex: number | undefined;
       let usageTokens: number | undefined;
       let usageInput: number | undefined;
       let usageOutput: number | undefined;
@@ -456,10 +483,34 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
           yield { kind: "text", text: delta.content };
         }
         for (const tc of delta.tool_calls ?? []) {
-          const key = tc.index ?? 0;
+          sawToolCall = true;
+          // index 缺失时不能一律并到 0（多工具调用会互相污染参数）：
+          // 优先按 id 复用槽位，否则分配新的唯一槽位。
+          let key: number;
+          if (typeof tc.index === "number" && Number.isFinite(tc.index) && tc.index >= 0) {
+            key = tc.index;
+          } else if (tc.id && toolCallIndexById.has(tc.id)) {
+            key = toolCallIndexById.get(tc.id)!;
+          } else if (tc.id) {
+            // 新调用显式带 id 但省略 index：分配新槽位，并记入 id 映射以便后续按 id 续传。
+            key = nextToolIndex;
+            while (toolCalls.has(key)) key += 1;
+          } else if (lastToolIndex !== undefined && toolCalls.has(lastToolIndex)) {
+            // 同一调用的后续分片（通常只有 arguments，无 id/index）：续到最近槽位，避免被拆成多个调用。
+            key = lastToolIndex;
+          } else {
+            key = nextToolIndex;
+            while (toolCalls.has(key)) key += 1;
+          }
+          nextToolIndex = Math.max(nextToolIndex, key + 1);
+          lastToolIndex = key;
           const cur = toolCalls.get(key) ?? { id: "", name: "", args: "" };
-          if (tc.id) cur.id = tc.id;
-          if (tc.function?.name) cur.name += tc.function.name;
+          if (tc.id) {
+            if (!cur.id) cur.id = tc.id;
+            else if (tc.id !== cur.id && tc.id.startsWith(cur.id)) cur.id = tc.id;
+            toolCallIndexById.set(cur.id, key);
+          }
+          if (tc.function?.name) cur.name = mergeToolName(cur.name, tc.function.name);
           if (tc.function?.arguments) cur.args += tc.function.arguments;
           toolCalls.set(key, cur);
         }
@@ -576,7 +627,7 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
               };
               return;
             }
-            const waitMs = retryErr?.retryAfterMs || DEFAULT_RETRY_BACKOFF[Math.min(attempt, DEFAULT_RETRY_BACKOFF.length - 1)];
+            const waitMs = retryErr?.retryAfterMs ?? DEFAULT_RETRY_BACKOFF[Math.min(attempt, DEFAULT_RETRY_BACKOFF.length - 1)];
             // 退避等待也要可中止：否则停止后还要空等 1~7s 才轮到下一次（或下一次 invokeOnce）观察信号
             await new Promise<void>((resolve) => {
               const done = (): void => {

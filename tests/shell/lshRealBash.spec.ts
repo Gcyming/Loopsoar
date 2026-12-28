@@ -109,23 +109,23 @@ describe("真 bash 探测（注入桩，不依赖本机安装）", () => {
   const gitUsrBin = "C:\\Program Files\\Git\\usr\\bin\\bash.exe";
   const wsl = "C:\\Windows\\System32\\bash.exe";
 
-  it("按顺序命中：Git\\bin 优先于 Git\\usr\\bin", () => {
+  it("按顺序命中：Git\\usr\\bin 优先于 Git\\bin 启动器", () => {
     const fsStub = stubFs([gitBin, gitUsrBin]);
     const found = probeRealBash({
       platform: "win32",
       env: { ProgramFiles: "C:\\Program Files", SystemRoot: "C:\\Windows", PATH: "" },
       isFile: fsStub.isFile,
     });
-    expect(found).toEqual({ path: gitBin, source: "git-bin" });
+    expect(found).toEqual({ path: gitUsrBin, source: "git-usr-bin" });
   });
 
-  it("Git\\bin 不存在时退回 Git\\usr\\bin", () => {
+  it("Git\\usr\\bin 不存在时退回 Git\\bin 启动器", () => {
     const found = probeRealBash({
       platform: "win32",
       env: { ProgramFiles: "C:\\Program Files", SystemRoot: "C:\\Windows", PATH: "" },
-      isFile: stubFs([gitUsrBin]).isFile,
+      isFile: stubFs([gitBin]).isFile,
     });
-    expect(found).toEqual({ path: gitUsrBin, source: "git-usr-bin" });
+    expect(found).toEqual({ path: gitBin, source: "git-bin" });
   });
 
   it("LOOPSOAR_BASH 显式指定优先级最高", () => {
@@ -166,6 +166,21 @@ describe("真 bash 探测（注入桩，不依赖本机安装）", () => {
     expect(found).toEqual({ path: local, source: "localappdata" });
   });
 
+  it("%LOCALAPPDATA% 同样优先用户级 Git\\usr\\bin", () => {
+    const localDirect = "C:\\Users\\x\\AppData\\Local\\Programs\\Git\\usr\\bin\\bash.exe";
+    const localLauncher = "C:\\Users\\x\\AppData\\Local\\Programs\\Git\\bin\\bash.exe";
+    const found = probeRealBash({
+      platform: "win32",
+      env: {
+        ProgramFiles: "C:\\Program Files",
+        SystemRoot: "C:\\Windows",
+        LOCALAPPDATA: "C:\\Users\\x\\AppData\\Local",
+      },
+      isFile: stubFs([localLauncher, localDirect]).isFile,
+    });
+    expect(found).toEqual({ path: localDirect, source: "localappdata" });
+  });
+
   it("PATH 里的 bash 可以用，但 System32 的 WSL 转发器必须排除", () => {
     // PATH 里的 Git 装在非标准位置（D:\tools\git），这样 ProgramFiles 下找不到，
     // 必须靠 PATH 段命中，才能证明「PATH 候选 + WSL 排除」这两个逻辑
@@ -182,6 +197,17 @@ describe("真 bash 探测（注入桩，不依赖本机安装）", () => {
     });
     expect(found?.path).toBe(pathBash);
     expect(found?.source).toBe("path");
+  });
+
+  it("PATH 指向 Git 启动器时自动改用同目录树的直接 bash", () => {
+    const launcher = "D:\\tools\\git\\bin\\bash.exe";
+    const direct = "D:\\tools\\git\\usr\\bin\\bash.exe";
+    const found = probeRealBash({
+      platform: "win32",
+      env: { SystemRoot: "C:\\Windows", PATH: "D:\\tools\\git\\bin" },
+      isFile: stubFs([launcher, direct]).isFile,
+    });
+    expect(found).toEqual({ path: direct, source: "path" });
   });
 
   it("PATH 里只有 WSL 转发器 → 视为没有真 bash（不误用 WSL 语义）", () => {
@@ -209,6 +235,15 @@ describe("真 bash 探测（注入桩，不依赖本机安装）", () => {
       isFile: stubFs(["/usr/bin/bash", "/opt/homebrew/bin/bash"]).isFile,
     });
     expect(found).toEqual({ path: "/usr/bin/bash", source: "posix" });
+  });
+
+  it("非 Windows 的 PATH 兜底找的是 bash，不是 windows 的 bash.exe", () => {
+    const found = probeRealBash({
+      platform: "linux",
+      env: { PATH: "/custom/bin:/usr/local/bin" },
+      isFile: stubFs(["/custom/bin/bash"]).isFile,
+    });
+    expect(found).toEqual({ path: "/custom/bin/bash", source: "path" });
   });
 });
 
@@ -428,7 +463,7 @@ describe("强制走真 bash 时的转义回归（没有真 bash 自动跳过）"
     const both = await runSpec(merged.command, merged.args, { cwd: workDir, env: merged.env });
     expect(both.out.split("\n").filter(Boolean)).toEqual(["out", "err"]);
     expect(both.err).toBe("");
-  });
+  }, 20_000);
 
   it("持久模式（stdin 管道）保留 cwd 与变量", async () => {
     if (lshRuntimeKind() !== "bash") return;
@@ -478,6 +513,17 @@ describe("bashEnvExtras：不用 -l 也要能跑 coreutils", () => {
     expect(env.PATH).toContain("Git\\mingw64\\bin");
     expect(env.PS1).toContain("lsh");
     expect(env.TERM).toBe("xterm-256color");
+  });
+
+  it("直接启动 usr/bin/bash 时补回启动器原本提供的 MSYSTEM", () => {
+    const env = bashEnvExtras("C:\\Program Files\\Git\\usr\\bin\\bash.exe", {
+      platform: "win32",
+      env: { PATH: "C:\\Windows\\System32" },
+      isDir: (candidate) => candidate.toLowerCase().endsWith("\\git\\usr\\bin") ||
+        candidate.toLowerCase().endsWith("\\git\\mingw64\\bin") ||
+        candidate.toLowerCase().endsWith("\\git\\mingw64"),
+    });
+    expect(env.MSYSTEM).toBe("MINGW64");
   });
 
   it("实测：最小 PATH 下 ls/sed/grep 仍然可用（没有真 bash 则跳过）", async () => {

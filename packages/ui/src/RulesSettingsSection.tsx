@@ -8,6 +8,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { BADGE } from "./theme.js";
 import { Btn, Head, RuleCard, S, SaveBtn } from "./settingsUi.js";
+import { ConnectedSelect } from "./ConnectedSelect.js";
 import { Icon } from "./Icon.js";
 import type { DraftRule } from "./settingsModel.js";
 import { useT } from "./i18n.js";
@@ -417,14 +418,18 @@ export default function RulesSettingsSection({
                 ) : null}
               </div>
               <div style={{ ...S.icons, flexWrap: "wrap", justifyContent: "flex-end", maxWidth: 180 }}>
-                <select
+                <ConnectedSelect
+                  ariaLabel={`${tr("settings.rules.targetWorkspace")} / ${tr("settings.rules.targetGlobal")}`}
+                  testId="rule-candidate-target"
+                  menuTestId="rule-candidate-target-menu"
                   style={{ ...S.input, width: "auto", maxWidth: 92, paddingRight: 4 }}
                   value={candidateTargets[candidate.id] ?? (candidate.scopeHint === "global" ? "global" : "workspace")}
-                  onChange={(event) => setCandidateTargets((prev) => ({ ...prev, [candidate.id]: event.target.value as "workspace" | "global" }))}
-                >
-                  <option value="workspace">{tr("settings.rules.targetWorkspace")}</option>
-                  <option value="global">{tr("settings.rules.targetGlobal")}</option>
-                </select>
+                  options={[
+                    { value: "workspace", label: tr("settings.rules.targetWorkspace") },
+                    { value: "global", label: tr("settings.rules.targetGlobal") },
+                  ]}
+                  onChange={(value) => setCandidateTargets((prev) => ({ ...prev, [candidate.id]: value as "workspace" | "global" }))}
+                />
                 <Btn label={tr("settings.rules.learnedAccept")} small primary onClick={() => void acceptRuleCandidate(candidate)} />
                 <Btn label={tr("settings.rules.learnedDismiss")} small onClick={() => void dismissRuleCandidate(candidate)} />
               </div>

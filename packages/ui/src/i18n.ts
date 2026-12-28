@@ -15,6 +15,7 @@ import * as React from "react";
 import { SETTINGS_I18N } from "./i18nSettings.js";
 import { BROWSER_I18N } from "./i18nBrowser.js";
 import { CHROME_PAGE_I18N } from "./i18nChrome.js";
+import { TRANSLATION_I18N } from "./i18nTranslation.js";
 
 export type Lang = "zh-CN" | "en-US";
 
@@ -52,6 +53,9 @@ const DICT: Record<Lang, Record<string, string>> = {
     "composer.executorDefaultModel": "默认模型",
     "composer.executorModelLoading": "读取该智能体的模型…",
     "composer.executorModelEmpty": "没有读到模型（可在设置里手填）",
+    "composer.executorModelRefresh": "刷新模型列表",
+    "composer.executorModelRetry": "重试读取模型",
+    "composer.executorModelFailed": "读取模型失败，可重试",
     "composer.executorBuiltin": "内置",
     "composer.executorExternal": "外部 CLI",
     "composer.quoteFromAgent": "引用自回复",
@@ -97,6 +101,9 @@ const DICT: Record<Lang, Record<string, string>> = {
     "composer.modelUnconfigured": "未配置模型",
     "composer.modelMenuLoading": "加载中…",
     "composer.modelMenuEmpty": "还没有供应商，请先添加",
+    "composer.modelMenuEmptyTitle": "还没有可用模型",
+    "composer.modelMenuEmptyAction": "前往供应商设置",
+    "composer.modelMenuNoMatch": "没有匹配的模型",
     "composer.modelMenuManage": "管理供应商 / 添加模型…",
     "composer.modelCurrent": "当前",
     "composer.modelPlanGo": "Go 订阅",
@@ -106,6 +113,11 @@ const DICT: Record<Lang, Record<string, string>> = {
     "composer.modelBadge.image": "图",
     "composer.effortSection": "推理等级",
     "composer.effortOff": "关闭推理",
+    "composer.effortLoading": "正在读取该模型支持的档位…",
+    "composer.effortUnsupported": "该模型未声明可调推理档位",
+    "composer.effortUnavailable": "档位读取失败：{reason}",
+    "composer.effortNoDetail": "当前执行者没有返回可用档位",
+    "composer.effortRetry": "重试读取档位",
     // 待发指令（引导/插入队列：slime ChatPanel 待发卡移植）
     "pendingSteers.title": "待发指令",
     "pendingSteers.badge": "待发",
@@ -310,6 +322,9 @@ const DICT: Record<Lang, Record<string, string>> = {
     "composer.executorDefaultModel": "default model",
     "composer.executorModelLoading": "Loading this agent models…",
     "composer.executorModelEmpty": "No models found (set one in Settings)",
+    "composer.executorModelRefresh": "Refresh models",
+    "composer.executorModelRetry": "Retry loading models",
+    "composer.executorModelFailed": "Could not load models. Try again.",
     "composer.executorBuiltin": "built-in",
     "composer.executorExternal": "external CLI",
     "composer.quoteFromAgent": "Quoted from reply",
@@ -355,6 +370,9 @@ const DICT: Record<Lang, Record<string, string>> = {
     "composer.modelUnconfigured": "No model configured",
     "composer.modelMenuLoading": "Loading…",
     "composer.modelMenuEmpty": "No provider yet — add one first",
+    "composer.modelMenuEmptyTitle": "No models available yet",
+    "composer.modelMenuEmptyAction": "Open provider settings",
+    "composer.modelMenuNoMatch": "No matching models",
     "composer.modelMenuManage": "Manage providers / add models…",
     "composer.modelCurrent": "current",
     "composer.modelPlanGo": "Go plan",
@@ -363,6 +381,11 @@ const DICT: Record<Lang, Record<string, string>> = {
     "composer.modelBadge.image": "IMG",
     "composer.effortSection": "Reasoning effort",
     "composer.effortOff": "Disable reasoning",
+    "composer.effortLoading": "Checking the levels supported by this model…",
+    "composer.effortUnsupported": "This model declares no adjustable reasoning levels",
+    "composer.effortUnavailable": "Could not read reasoning levels: {reason}",
+    "composer.effortNoDetail": "The current executor returned no usable levels",
+    "composer.effortRetry": "Retry reading levels",
     // Pending instructions (steer/insert queue ported from slime)
     "pendingSteers.title": "Pending instructions",
     "pendingSteers.badge": "Pending",
@@ -546,7 +569,7 @@ const DICT: Record<Lang, Record<string, string>> = {
  * 合并按归属拆分的词典（Settings 与浏览器/通用组件各自维护自己的文件，
  * 避免多人同时改本文件冲突）。key 同名时后者覆盖前者（以拆分文件为准）。
  */
-for (const [key, entry] of Object.entries({ ...SETTINGS_I18N, ...BROWSER_I18N, ...CHROME_PAGE_I18N })) {
+for (const [key, entry] of Object.entries({ ...SETTINGS_I18N, ...BROWSER_I18N, ...CHROME_PAGE_I18N, ...TRANSLATION_I18N })) {
   DICT["zh-CN"][key] = entry.zh;
   DICT["en-US"][key] = entry.en;
 }

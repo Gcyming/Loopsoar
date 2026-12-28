@@ -143,7 +143,7 @@ const styles: Record<string, React.CSSProperties> = {
   },
   terminalToggleOpen: {
     background: BRAND.ochreSoft,
-    borderColor: "rgba(var(--ls-accent-rgb, 200, 118, 60),0.55)",
+    borderColor: BRAND.borderStrong,
     color: BRAND.ochreHover,
   },
 };

@@ -7,6 +7,7 @@ import {
   browserRequestHost,
   createBrowserRequestChecker,
   createBrowserRequestPolicy,
+  isProxiedRoute,
   isLoopbackTarget,
   setAgentTabPredicate,
   shouldBlockAgentLoopback,
@@ -287,5 +288,124 @@ describe("用户标签放行局域网（172.19.200.2 这类内网站点）", () 
       policy: userPolicy,
     });
     expect((await check("http://mixed.example.com/")).action).toBe("allow");
+  });
+});
+
+describe("系统代理 + Fake-IP DNS（198.18.0.0/15 占位地址）不误拦", () => {
+  const userPolicy = createBrowserRequestPolicy({ allowPrivateNetwork: true });
+  // Clash/Surge 等 Fake-IP 模式下，本机 DNS 对任何域名都回 198.18.x.x
+  const fakeIpResolver = (calls: string[], ip = "198.18.0.17") => async (host: string): Promise<string[]> => {
+    calls.push(host);
+    return [ip];
+  };
+
+  it.each([
+    ["PROXY 127.0.0.1:7897", true],
+    ["PROXY 127.0.0.1:7897; DIRECT", true],
+    ["  SOCKS5 127.0.0.1:1080  ", true],
+    ["HTTPS proxy.example.com:8443", true],
+    ["QUIC 127.0.0.1:7897", true],
+    ["DIRECT", false],
+    ["DIRECT; PROXY 127.0.0.1:7897", false],
+    ["", false],
+    ["???", false],
+  ])("isProxiedRoute(%j) → %s", (chain, expected) => {
+    expect(isProxiedRoute(chain as string)).toBe(expected);
+  });
+
+  it("未注入 resolveProxy 时保持原行为：Fake-IP 解析结果仍被当作保留地址拦截", async () => {
+    const check = createBrowserRequestChecker({ resolveIps: fakeIpResolver([]), policy: userPolicy });
+    const decision = await check("https://www.google.com/search?q=an");
+    expect(decision.action).toBe("block");
+    expect(decision.reason).toMatch(/私网|保留/);
+  });
+
+  it("经代理发出时跳过本地 DNS 判定（不产生误杀，也不做无用的本地解析）", async () => {
+    const calls: string[] = [];
+    const proxyCalls: string[] = [];
+    const check = createBrowserRequestChecker({
+      resolveIps: fakeIpResolver(calls),
+      resolveProxy: async (url) => {
+        proxyCalls.push(url);
+        return "PROXY 127.0.0.1:7897";
+      },
+      policy: userPolicy,
+    });
+    for (const url of ["https://www.google.com/search?q=an", "https://www.bing.com/", "https://www.baidu.com/"]) {
+      await expect(check(url)).resolves.toEqual({ action: "allow" });
+    }
+    expect(calls).toHaveLength(0);
+    expect(proxyCalls).toHaveLength(3);
+  });
+
+  it("直连（DIRECT）时仍严格校验 DNS：Fake-IP 占位答案照拦", async () => {
+    const check = createBrowserRequestChecker({
+      resolveIps: fakeIpResolver([]),
+      resolveProxy: async () => "DIRECT",
+      policy: userPolicy,
+    });
+    const decision = await check("https://www.google.com/search?q=an");
+    expect(decision.action).toBe("block");
+  });
+
+  it("resolveProxy 抛错或返回垃圾值时退回 DNS 校验（fail-closed）", async () => {
+    const thrown = createBrowserRequestChecker({
+      resolveIps: fakeIpResolver([]),
+      resolveProxy: async () => {
+        throw new Error("resolveProxy failed");
+      },
+      policy: userPolicy,
+    });
+    expect((await thrown("https://www.google.com/search?q=an")).action).toBe("block");
+
+    const garbage = createBrowserRequestChecker({
+      resolveIps: fakeIpResolver([]),
+      resolveProxy: async () => "something-unknown",
+      policy: userPolicy,
+    });
+    expect((await garbage("https://www.google.com/search?q=an")).action).toBe("block");
+  });
+
+  it("代理路线不写入 DNS 缓存：关掉代理后同一主机重新按直连判定", async () => {
+    let route = "PROXY 127.0.0.1:7897";
+    const calls: string[] = [];
+    const check = createBrowserRequestChecker({
+      resolveIps: fakeIpResolver(calls),
+      resolveProxy: async () => route,
+      policy: userPolicy,
+    });
+    expect((await check("https://www.google.com/")).action).toBe("allow");
+    expect(calls).toHaveLength(0);
+    // 用户关掉系统代理：Chromium 改走直连，Fake-IP 占位地址此时必须重新拦截
+    route = "DIRECT";
+    expect((await check("https://www.google.com/")).action).toBe("block");
+    expect(calls).toEqual(["www.google.com"]);
+  });
+
+  it("经代理时不放开 IP 字面量与元数据地址（同步策略先判，不询问代理）", async () => {
+    const proxyCalls: string[] = [];
+    const check = createBrowserRequestChecker({
+      resolveIps: fakeIpResolver([]),
+      resolveProxy: async (url) => {
+        proxyCalls.push(url);
+        return "PROXY 127.0.0.1:7897";
+      },
+      policy: userPolicy,
+    });
+    expect((await check("http://169.254.169.254/latest/meta-data")).action).toBe("block");
+    expect((await check("http://198.18.0.17/")).action).toBe("block");
+    expect(proxyCalls).toHaveLength(0);
+  });
+
+  it("Agent 标签经代理可解析域名（交给代理端），但私网/回环字面量仍被同步策略拦截", async () => {
+    const strictAgentPolicy = createBrowserRequestPolicy({ allowPrivateNetwork: false, allowLoopback: false });
+    const check = createBrowserRequestChecker({
+      resolveIps: fakeIpResolver([]),
+      resolveProxy: async () => "PROXY 127.0.0.1:7897",
+      policy: strictAgentPolicy,
+    });
+    expect((await check("https://www.google.com/search?q=an")).action).toBe("allow");
+    expect((await check("http://192.168.1.5/")).action).toBe("block");
+    expect((await check("http://127.0.0.1:11434/")).action).toBe("block");
   });
 });

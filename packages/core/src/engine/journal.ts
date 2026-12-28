@@ -34,15 +34,28 @@ export interface JournalReadResult {
   gaps: Array<[number, number]>;
 }
 
+export interface JournalReadOptions {
+  /**
+   * 同一个文件里的 seq 是否必须连续。
+   *
+   * 内核 EventLog 的 seq 是全局单调、跨会话唯一的；按会话拆分的运行日志会合法地
+   * 跳过其它会话占用的 seq。此时传 false，不能把「其它会话的事件」误报成缺口。
+   * 默认 true：完整事件流/单流日志仍严格检测缺号。
+   */
+  contiguousSeq?: boolean;
+}
+
 function isKernelEvent(value: unknown): value is KernelEvent {
   if (typeof value !== "object" || value === null) return false;
   const record = value as Record<string, unknown>;
   return (
     typeof record.seq === "number" &&
-    Number.isFinite(record.seq) &&
+    Number.isInteger(record.seq) &&
+    record.seq > 0 &&
     typeof record.type === "string" &&
     typeof record.sessionId === "string" &&
-    typeof record.ts === "number"
+    typeof record.ts === "number" &&
+    Number.isFinite(record.ts)
   );
 }
 
@@ -57,9 +70,10 @@ export function serializeEvent(event: KernelEvent): string {
  * 容错语义（fail-visible，不是 fail-silent）：坏行进 corrupt，缺号进 gaps，其余照常返回。
  * 崩溃留下的半行会被识别为坏行——这正是「最多丢最后一行」的可见形式。
  */
-export function readJournal(text: string): JournalReadResult {
+export function readJournal(text: string, opts: JournalReadOptions = {}): JournalReadResult {
   const events: KernelEvent[] = [];
   const corrupt: Array<{ line: number; error: string }> = [];
+  const seenSeq = new Set<number>();
   const lines = text.split("\n");
   for (let index = 0; index < lines.length; index += 1) {
     const raw = lines[index]!.trim();
@@ -76,15 +90,23 @@ export function readJournal(text: string): JournalReadResult {
       corrupt.push({ line, error: "形状不合法（缺 seq/type/sessionId/ts）" });
       continue;
     }
+    if (seenSeq.has(parsed.seq)) {
+      // 同一 seq 出现两次不能静默重放：投影会重复消费，续写也无从判断哪份是真。
+      corrupt.push({ line, error: `seq ${parsed.seq} 重复` });
+      continue;
+    }
+    seenSeq.add(parsed.seq);
     events.push(parsed);
   }
   events.sort((a, b) => a.seq - b.seq);
   const lastSeq = events.length > 0 ? events[events.length - 1]!.seq : 0;
   const gaps: Array<[number, number]> = [];
-  let expected = events.length > 0 ? events[0]!.seq : 0;
-  for (const event of events) {
-    if (event.seq > expected) gaps.push([expected, event.seq - 1]);
-    expected = Math.max(expected, event.seq + 1);
+  if (opts.contiguousSeq !== false) {
+    let expected = events.length > 0 ? events[0]!.seq : 0;
+    for (const event of events) {
+      if (event.seq > expected) gaps.push([expected, event.seq - 1]);
+      expected = Math.max(expected, event.seq + 1);
+    }
   }
   return { events, corrupt, lastSeq, gaps };
 }
@@ -108,8 +130,11 @@ export interface AppendPlan {
  */
 export function planAppend(existing: readonly KernelEvent[], incoming: readonly KernelEvent[]): AppendPlan {
   const bySeq = new Map<number, KernelEvent>();
-  for (const event of existing) bySeq.set(event.seq, event);
-  const lastSeq = existing.length > 0 ? existing[existing.length - 1]!.seq : 0;
+  let lastSeq = 0;
+  for (const event of existing) {
+    bySeq.set(event.seq, event);
+    if (event.seq > lastSeq) lastSeq = event.seq;
+  }
   const write: KernelEvent[] = [];
   let skipped = 0;
   let conflicts = 0;
@@ -128,13 +153,19 @@ export function planAppend(existing: readonly KernelEvent[], incoming: readonly 
     }
     write.push(event);
     bySeq.set(event.seq, event);
+    lastSeq = event.seq;
   }
   return { write, skipped, conflicts };
 }
 
 /** 宿主侧最小写接口：只要「追加一行」这一件事。 */
 export interface JournalSink {
-  append(line: string): void;
+  /**
+   * 追加一行。返回 false 表示宿主明确没有写成功（如磁盘错误被宿主吞掉并记账）：
+   * 内核不会把这帧记为已见，下一次补写/重试仍会尝试；抛错同理（异常向上传递）。
+   * 返回 void/true 表示已经持久化。
+   */
+  append(line: string): boolean | void;
   /** 磁盘上已有内容的长度（用于判断是否需要在首行前补换行）。 */
   size?(): number;
 }
@@ -167,11 +198,12 @@ export function appendEventStream(
         if (JSON.stringify(previous) !== JSON.stringify(event)) conflicts += 1;
         return;
       }
-      seen.set(event.seq, event);
       const line = serializeEvent(event);
       // 每一帧都以换行结束：崩溃最多截断它自己那一行，不会把上一帧粘坏（粘坏会让坏行看起来合法）。
       // 首次写入且文件已有内容时先补一个换行：上一行可能是崩溃留下的半行，新帧必须另起一行。
-      sink.append(first && hadContent ? `\n${line}\n` : `${line}\n`);
+      const appended = sink.append(first && hadContent ? `\n${line}\n` : `${line}\n`);
+      if (appended === false) return;
+      seen.set(event.seq, event);
       first = false;
       written += 1;
     },

@@ -54,7 +54,7 @@ export default function AppBottomPanels({
           height: terminalOpen ? terminalHeight : 0,
           flexShrink: 0,
           overflow: "hidden",
-          transition: "height 240ms cubic-bezier(0.2, 0, 0.2, 1)",
+          transition: "height var(--ls-dur-terminal, 240ms) var(--ls-ease, cubic-bezier(0.2, 0, 0.2, 1))",
         }}
       >
         <React.Suspense fallback={null}>
@@ -94,7 +94,7 @@ export default function AppBottomPanels({
           height: devtoolsOpen ? devtoolsHeight : 0,
           flexShrink: 0,
           overflow: "hidden",
-          transition: "height 240ms cubic-bezier(0.2, 0, 0.2, 1)",
+          transition: "height var(--ls-dur-terminal, 240ms) var(--ls-ease, cubic-bezier(0.2, 0, 0.2, 1))",
         }}
       />
     </>

@@ -13,6 +13,13 @@ export * from "./validators.js";
 export * from "./loopStages.js";
 export * from "./scheduledTasks.js";
 export { CHANNEL_BINDINGS } from "./channels/index.js";
+export {
+  TranslationLanguageSchema, TranslationConfigSchema, TranslationLanguageOptions,
+  TranslationPageRequestSchema, TranslationTabRequestSchema, TranslationDetectionSchema,
+  TranslationPhaseSchema, TranslationPageStateSchema,
+  type TranslationLanguage, type TranslationConfig, type TranslationDetection, type TranslationPhase,
+  type TranslationPageState,
+} from "./channels/translation.js";
 export { EVENTS, type EventName } from "./events.js";
 
 /**

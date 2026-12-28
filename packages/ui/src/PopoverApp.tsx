@@ -24,6 +24,8 @@ import HoverMarquee from "./HoverMarquee.js";
 import RowContextMenu, { type RowMenuItem } from "./RowContextMenu.js";
 import { useLoopsoarApi } from "./useLoopsoarApi.js";
 import { getLanguage, setLanguage, useT } from "./i18n.js";
+import TranslationPopover from "./TranslationPopover.js";
+import { usePopoverAutoHeight } from "./usePopoverAutoHeight.js";
 import type { BookmarkItem, ChromePopoverKind, DownloadItem, HistoryEntry, TabState } from "./types.js";
 
 export interface PopoverAppProps {
@@ -40,6 +42,8 @@ if (LANG_PARAM === "zh-CN" || LANG_PARAM === "en-US") setLanguage(LANG_PARAM);
 
 /** tabmenu：主进程把被右键的标签 id 写进 URL（浮层是独立文档，不能读主窗口 state）。 */
 const TAB_MENU_TARGET = SEARCH_PARAMS.get("tabId");
+/** translation：主窗口打开浮层时传入的待翻译页面（含 tabId），浮层自己确认检测并发起翻译。 */
+const TRANSLATION_TARGET_URL = SEARCH_PARAMS.get("url") ?? "";
 
 /**
  * 浮层窗口透明背景（CSS 里 html[data-popover] 兜底，这里同步打标避免首帧白底闪烁）。
@@ -58,7 +62,7 @@ const BOOKMARK_PREVIEW = 8;
 const HISTORY_PREVIEW = 8;
 const DOWNLOAD_PREVIEW = 5;
 
-const POPOVER_KINDS: ChromePopoverKind[] = ["more", "bookmarks", "history", "downloads", "workspaces", "workspace", "tabmenu"];
+const POPOVER_KINDS: ChromePopoverKind[] = ["more", "bookmarks", "history", "downloads", "workspaces", "workspace", "tabmenu", "translation"];
 
 /**
  * 一个 Agent 工作区的多个网页合并成**单独一项**（用户要求）：点它进入该工作区并落到组内当前页，
@@ -71,6 +75,14 @@ interface SwitcherWorkspace {
   /** 组内当前活动页（没有 active 标记时取第一条）。 */
   current: TabState;
   /** 这一组是否正显示在屏幕上。 */
+  isVisible: boolean;
+}
+
+/** 统一任务工作区：每个已绑定浏览器的 Agent 会话是一个任务，页面折叠在任务下面。 */
+interface AgentWorkspaceTask {
+  sessionId: string;
+  tabs: TabState[];
+  title: string;
   isVisible: boolean;
 }
 
@@ -151,10 +163,13 @@ export default function PopoverApp({ kind: kindProp }: PopoverAppProps): React.R
   const lang = getLanguage();
 
   const rootRef = React.useRef<HTMLDivElement | null>(null);
+  const cardRef = React.useRef<HTMLDivElement | null>(null);
   const [bookmarks, setBookmarks] = React.useState<BookmarkItem[] | null>(null);
   const [history, setHistory] = React.useState<HistoryEntry[] | null>(null);
   const [downloads, setDownloads] = React.useState<DownloadItem[] | null>(null);
-  const [workspaceTabs, setWorkspaceTabs] = React.useState<TabState[] | null>(null);
+  const [workspaceTasks, setWorkspaceTasks] = React.useState<AgentWorkspaceTask[] | null>(null);
+  const [workspaceVisibleSession, setWorkspaceVisibleSession] = React.useState("");
+  const [expandedWorkspaces, setExpandedWorkspaces] = React.useState<Set<string>>(() => new Set());
   const [switcherUserTabs, setSwitcherUserTabs] = React.useState<TabState[] | null>(null);
   const [switcherWorkspaces, setSwitcherWorkspaces] = React.useState<SwitcherWorkspace[] | null>(null);
   const [switcherClosed, setSwitcherClosed] = React.useState<ClosedTabItem[] | null>(null);
@@ -170,6 +185,17 @@ export default function PopoverApp({ kind: kindProp }: PopoverAppProps): React.R
     | { kind: "bookmark"; x: number; y: number; item: BookmarkItem }
     | null
   >(null);
+
+  const contentReady = Boolean(error)
+    || kind === "more"
+    || kind === "translation"
+    || (kind === "tabmenu" && tabMenuTabs !== null)
+    || (kind === "bookmarks" && bookmarks !== null)
+    || (kind === "history" && history !== null)
+    || (kind === "downloads" && downloads !== null)
+    || (kind === "workspace" && workspaceTasks !== null)
+    || (kind === "workspaces" && switcherUserTabs !== null && switcherClosed !== null);
+  usePopoverAutoHeight(cardRef, api, contentReady && kind !== "translation");
 
   /* ------------------------------ 数据拉取 ------------------------------ */
 
@@ -209,9 +235,32 @@ export default function PopoverApp({ kind: kindProp }: PopoverAppProps): React.R
         const result = await api?.browser.downloads();
         setDownloads(result?.downloads ?? []);
       } else if (kind === "workspace") {
-        // 浮层窗口与主窗口同进程、同一套 preload：listTabs 返回的就是「当前会话」的标签。
-        const result = await api?.browser.listTabs();
-        setWorkspaceTabs(result?.tabs ?? []);
+        const [tasksResult, sessionsResult] = await Promise.all([
+          api?.browser.listTasks(),
+          api?.chat.sessions(),
+        ]);
+        const titles = new Map((sessionsResult?.sessions ?? []).map((session) => [session.id, session.title]));
+        const visible = tasksResult?.visibleSession ?? "";
+        const tasks: AgentWorkspaceTask[] = (tasksResult?.tasks ?? [])
+          .map((task) => {
+            const tabs = task.tabs.filter((tab) => tab.agentBound === true);
+            const current = tabs.find((tab) => tab.active) ?? tabs[0];
+            return {
+              sessionId: task.sessionId,
+              tabs,
+              title: titles.get(task.sessionId)?.trim() || current?.sessionTitle || current?.title || (getLanguage() === "en-US" ? "Task workspace" : "任务工作区"),
+              isVisible: task.sessionId === visible,
+            };
+          })
+          .filter((task) => task.tabs.length > 0);
+        setWorkspaceVisibleSession(visible);
+        setWorkspaceTasks(tasks);
+        // 默认展开正在使用的任务，否则展开第一个；刷新时保留用户此前的手动展开状态。
+        setExpandedWorkspaces((previous) => {
+          if (previous.size > 0) return previous;
+          const initial = tasks.find((task) => task.isVisible)?.sessionId ?? tasks[0]?.sessionId;
+          return initial ? new Set([initial]) : new Set();
+        });
       } else if (kind === "tabmenu") {
         // 标签右键菜单独立渲染：不隐藏网页、不截图，所以不会造成页面冻结/闪烁。
         const result = await api?.browser.listTabs();
@@ -288,7 +337,7 @@ export default function PopoverApp({ kind: kindProp }: PopoverAppProps): React.R
   const navigate = (url: string): void => {
     void dispatch("navigate", { url });
   };
-  const openPage = (pageKind: "history" | "downloads" | "bookmarks" | "settings"): void => {
+  const openPage = (pageKind: "history" | "downloads" | "bookmarks" | "settings" | "passwords"): void => {
     void dispatch("openPage", { kind: pageKind });
   };
   /** 更多菜单里的列表项：原地把小浮层切换成对应列表（整页由列表底部「查看更多」进入）。 */
@@ -653,40 +702,155 @@ export default function PopoverApp({ kind: kindProp }: PopoverAppProps): React.R
    * 浮层是独立窗口，所以展开时网页既不消失也不被往下挤（用户 m02333 的诉求）。
    */
   const renderWorkspaceTabs = (): React.ReactElement => {
-    const bound = (workspaceTabs ?? []).filter((tab) => tab.agentBound === true);
-    if (workspaceTabs === null) return loadingView();
+    if (workspaceTasks === null) return loadingView();
+    const activeTask = workspaceTasks.find((task) => task.isVisible);
+    const toggleTask = (sessionId: string): void => {
+      setExpandedWorkspaces((previous) => {
+        const next = new Set(previous);
+        if (next.has(sessionId)) next.delete(sessionId);
+        else next.add(sessionId);
+        return next;
+      });
+    };
     return (
-      <div className="chrome-pop-menu" role="menu" aria-label={tr("browser.agentWorkspace")} onKeyDown={onListKeyDown}>
-        {header(tr("browser.agentWorkspace"), bound.length)}
-        {bound.length === 0
-          ? emptyView(tr("browser.agentWorkspaceEmpty"))
-          : bound.map((tab) => (
-              <div className="chrome-pop-row" key={tab.id}>
+      <div className="chrome-pop-menu chrome-pop-task-menu" role="menu" aria-label={tr("browser.taskWorkspace")} onKeyDown={onListKeyDown}>
+        {header(tr("browser.taskWorkspace"), workspaceTasks.length)}
+        {workspaceTasks.length === 0
+          ? <div className="chrome-pop-empty-card">{tr("browser.agentWorkspaceEmpty")}</div>
+          : (
+            <div className="chrome-pop-task-list">
+              {workspaceTasks.map((task) => {
+                const expanded = expandedWorkspaces.has(task.sessionId);
+                const current = task.tabs.find((tab) => tab.active) ?? task.tabs[0];
+                return (
+                  <section
+                    key={task.sessionId}
+                    className={`chrome-pop-task${task.isVisible ? " is-current" : ""}`}
+                    data-agent-task={task.sessionId}
+                  >
+                    <div className="chrome-pop-task-head">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="chrome-pop-item chrome-pop-task-main"
+                        title={task.title}
+                        data-agent-task-open={task.sessionId}
+                        onClick={() => void dispatch("openTask", { sessionId: task.sessionId, tabId: current?.id })}
+                      >
+                        <span className={`chrome-pop-task-status${task.isVisible ? " is-live" : ""}`} aria-hidden="true">
+                          <Icon name={task.isVisible ? "check" : "layers-linked"} size={13} />
+                        </span>
+                        <span className="chrome-pop-main">
+                          <span className="chrome-pop-task-title-row">
+                            <MarqueeText className="chrome-pop-label" text={task.title} title={task.title} />
+                            {task.isVisible ? <span className="chrome-pop-task-badge">{tr("browser.taskCurrent")}</span> : null}
+                          </span>
+                          <span className="chrome-pop-sub">
+                            {tr("browser.taskPageCount", { count: task.tabs.length })}
+                            {current?.title ? ` · ${current.title}` : ""}
+                          </span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="chrome-pop-close chrome-pop-task-group-close"
+                        title={tr("browser.taskCloseWorkspace", { count: task.tabs.length })}
+                        aria-label={tr("browser.taskCloseWorkspace", { count: task.tabs.length })}
+                        data-task-close={task.sessionId}
+                        onClick={() => void dispatch("closeTaskWorkspace", { sessionId: task.sessionId })}
+                      >
+                        <Icon name="close" size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`chrome-pop-close chrome-pop-task-toggle${expanded ? " is-open" : ""}`}
+                        title={tr(expanded ? "browser.taskCollapse" : "browser.taskExpand")}
+                        aria-label={tr(expanded ? "browser.taskCollapse" : "browser.taskExpand")}
+                        aria-expanded={expanded}
+                        data-task-toggle={task.sessionId}
+                        onClick={() => toggleTask(task.sessionId)}
+                      >
+                        <Icon name="chevron-down" size={13} />
+                      </button>
+                    </div>
+                    {expanded ? (
+                      <div className="chrome-pop-task-tabs" role="group" aria-label={task.title}>
+                        {task.tabs.map((tab) => (
+                          <div className="chrome-pop-row chrome-pop-task-tab" key={tab.id}>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="chrome-pop-item chrome-pop-item-two-line"
+                              title={tab.url || tab.title}
+                              data-agent-task-page={tab.id}
+                              onClick={() => void dispatch("openTask", { sessionId: task.sessionId, tabId: tab.id })}
+                            >
+                              {tab.active && task.isVisible
+                                ? <Icon name="check" size={13} className="chrome-pop-icon" />
+                                : <Icon name="globe" size={13} className="chrome-pop-icon" />}
+                              <span className="chrome-pop-main">
+                                <MarqueeText className="chrome-pop-label" text={tab.title || tab.url || tr("browser.startNewTabTitle")} title={tab.title} />
+                                {tab.url ? <MarqueeText className="chrome-pop-sub" text={tab.url} title={tab.url} /> : null}
+                              </span>
+                            </button>
+                            {task.isVisible ? (
+                              <button
+                                type="button"
+                                className="chrome-pop-close chrome-pop-task-page-close"
+                                title={tr("browser.closeTab")}
+                                aria-label={tr("browser.closeTab")}
+                                onClick={() => void dispatch("closeTab", { tabId: tab.id })}
+                              >
+                                <Icon name="close" size={11} />
+                              </button>
+                            ) : null}
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </section>
+                );
+              })}
+            </div>
+          )}
+        {workspaceTasks.length > 0 ? (
+          <div className="chrome-pop-footer chrome-pop-task-footer">
+            <div className="chrome-pop-task-primary-actions">
+              {activeTask ? (
                 <button
                   type="button"
-                  role="menuitem"
-                  className="chrome-pop-item"
-                  title={tab.url || tab.title}
-                  onClick={() => void dispatch("selectTab", { tabId: tab.id })}
+                  className="chrome-pop-viewmore chrome-pop-new-task is-primary"
+                  data-workspace-new-tab="1"
+                  onClick={() => void dispatch("newAgentTab", { sessionId: activeTask.sessionId })}
                 >
-                  {tab.active ? (
-                    <Icon name="check" size={14} className="chrome-pop-icon" />
-                  ) : (
-                    <Icon name="globe" size={14} className="chrome-pop-icon" />
-                  )}
-                  <MarqueeText className="chrome-pop-label" text={tab.title || tab.url} title={tab.url || tab.title} />
+                  <Icon name="plus" size={14} />
+                  {tr("browser.taskNewPage")}
                 </button>
-                <button
-                  type="button"
-                  className="chrome-pop-close"
-                  title={tr("browser.closeTab")}
-                  aria-label={tr("browser.closeTab")}
-                  onClick={() => void dispatch("closeTab", { tabId: tab.id })}
-                >
-                  <Icon name="close" size={12} />
-                </button>
-              </div>
-            ))}
+              ) : null}
+              <button
+                type="button"
+                className="chrome-pop-viewmore chrome-pop-new-task"
+                data-workspace-new-task="1"
+                onClick={() => void dispatch("newTaskWorkspace")}
+              >
+                <Icon name="plus" size={14} />
+                {tr("browser.taskNewWorkspace")}
+              </button>
+            </div>
+            {activeTask ? (
+              <button
+                type="button"
+                className="chrome-pop-viewmore chrome-pop-exit"
+                title={tr("browser.exitWorkspaceHint")}
+                data-workspace-exit="2"
+                onClick={() => void dispatch("exitWorkspace")}
+              >
+                <Icon name="workspace-exit" size={14} />
+                {tr("browser.exitWorkspace")}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     );
   };
@@ -704,6 +868,10 @@ export default function PopoverApp({ kind: kindProp }: PopoverAppProps): React.R
       <button type="button" role="menuitem" className="chrome-pop-item" onClick={() => switchTo("bookmarks")}>
         <Icon name="star" size={14} className="chrome-pop-icon" />
         <span className="chrome-pop-label">{tr("browser.menuBookmarks")}</span>
+      </button>
+      <button type="button" role="menuitem" className="chrome-pop-item" onClick={() => openPage("passwords")}>
+        <Icon name="lock" size={14} className="chrome-pop-icon" />
+        <span className="chrome-pop-label">{tr("browser.menuPasswords")}</span>
       </button>
       <div className="chrome-pop-sep" role="separator" />
       <button type="button" role="menuitem" className="chrome-pop-item" onClick={() => void dispatch("savePage")}>
@@ -1041,9 +1209,11 @@ export default function PopoverApp({ kind: kindProp }: PopoverAppProps): React.R
         void api?.ui?.closePopover().catch(() => undefined);
       }}
     >
-      <div className={`chrome-pop-card chrome-pop-${kind}`} role="presentation">
+      <div ref={cardRef} className={`chrome-pop-card chrome-pop-${kind}`} role="presentation">
         {kind === "tabmenu"
           ? renderTabMenu()
+          : kind === "translation"
+          ? <TranslationPopover api={api} tabId={TAB_MENU_TARGET ?? ""} url={TRANSLATION_TARGET_URL} />
           : kind === "workspace"
           ? renderWorkspaceTabs()
           : kind === "more"

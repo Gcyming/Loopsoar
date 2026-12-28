@@ -21,10 +21,10 @@ function tab(over: Partial<TabState> = {}): TabState {
 
 describe("会话标签名注入", () => {
   it("空白标签绑定会话后显示会话名", () => {
-    const tabs = [tab({ id: "t1" })];
+    const tabs = [tab({ id: "t1", sessionId: "s1" })];
     const out = withSessionTabTitles(
       tabs,
-      (id) => (id === "t1" ? "s1" : undefined),
+      (item) => item.sessionId,
       (id) => (id === "s1" ? "帮我总结当前网页" : undefined),
     );
     expect(out[0].sessionTitle).toBe("帮我总结当前网页");
@@ -73,10 +73,14 @@ describe("会话标签名注入", () => {
   });
 
   it("多个标签各自显示自己的会话名", () => {
-    const tabs = [tab({ id: "t1" }), tab({ id: "t2" }), tab({ id: "t3", url: "https://a.example/", title: "A" })];
+    const tabs = [
+      tab({ id: "t1", sessionId: "s1" }),
+      tab({ id: "t2", sessionId: "s2" }),
+      tab({ id: "t3", url: "https://a.example/", title: "A" }),
+    ];
     const out = withSessionTabTitles(
       tabs,
-      (id) => (id === "t1" ? "s1" : id === "t2" ? "s2" : undefined),
+      (item) => item.sessionId,
       (id) => (id === "s1" ? "第一条会话" : id === "s2" ? "第二条会话" : undefined),
     );
     expect(out.map((item) => item.sessionTitle)).toEqual(["第一条会话", "第二条会话", undefined]);

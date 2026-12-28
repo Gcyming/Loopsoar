@@ -4,7 +4,8 @@ import { LAYOUT } from "loopsoar-contracts/layout";
 import { applyPermissionMode, PERMISSION_MODE_META } from "loopsoar-contracts/schemas";
 import { BADGE } from "./theme.js";
 import BrandWordmark from "./BrandWordmark.js";
-import { Area, Btn, CategoryCombo, Combo, Field, Head, In, Kv, ProviderToast, S, SaveBtn, Seg, Stat, Toggle } from "./settingsUi.js";
+import { Area, Btn, CategoryCombo, Combo, Field, Head, In, Kv, ProviderToast, S, SaveBtn, Seg, SettingsSectionActiveProvider, Stat, Toggle } from "./settingsUi.js";
+import { ConnectedSelect } from "./ConnectedSelect.js";
 import {
   HEADER_TEMPLATE_VARIABLES,
 } from "loopsoar-contracts/headerTemplate";
@@ -24,9 +25,9 @@ import TerminalDiagnosticsSection from "./TerminalDiagnosticsSection.js";
 import SkillsSection from "./SkillsSection.js";
 import TraceSection from "./TraceSection.js";
 import MemorySettingsSection from "./MemorySettingsSection.js";
-import { AgentInsightSection } from "./AgentInsightSection.js"; import RemoteDeviceSection from "./RemoteDeviceSection.js";
+import { AgentInsightSection } from "./AgentInsightSection.js"; import RemoteDeviceSection from "./RemoteDeviceSection.js"; import TranslationSettingsSection from "./TranslationSettingsSection.js";
 import AboutToolsSection from "./AboutToolsSection.js";
-import { setLanguage, useT } from "./i18n.js";
+import { useT } from "./i18n.js";
 import type {
   AboutInfo, DiagnosticsInfo, LocationsInfo, LoopInfo,
   LoopListResult, LoopsoarAPI, McpServerInfo,
@@ -43,10 +44,12 @@ import type {
  */
 import type { SectionId } from "./settingsSections.js";
 import { SettingsNav } from "./SettingsNav.js";
-import { SettingsGeneralExtras } from "./SettingsGeneralExtras.js";
+import GeneralSettingsSection from "./GeneralSettingsSection.js";
 
-export default function Settings({ api, onClose, onPreferencesSaved, initialSection, onOpenOnboarding, onOpenUrl, fullPage = false }: {
+export default function Settings({ api, onClose, onPreferencesSaved, initialSection, sectionRequestKey, onOpenOnboarding, onOpenUrl, fullPage = false }: {
   api: LoopsoarAPI | null; onClose: () => void; onPreferencesSaved?: (p: Preferences) => void; initialSection?: SectionId;
+  /** 来自管理标签定位请求的序号：即使与上次分区同名，也重新切回该分区。 */
+  sectionRequestKey?: number;
   /** 「关于」分区重新打开新手引导（由 App 接线；缺省则不显示入口）。 */
   onOpenOnboarding?: () => void;
   /** 设置内打开外链（如扩展商店）：由 App 负责离开设置并真实打开页面。 */
@@ -59,6 +62,7 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
 }): React.JSX.Element {
   const tr = useT();
   const [section, setSection] = useState<SectionId>(initialSection ?? "general");
+  const contentRef = useRef<HTMLDivElement | null>(null);
   /**
    * 已访问的分区：切换分区时旧分区**保持挂载**（只是 display:none），
    * 否则子组件里的未保存草稿会随卸载一起丢失（用户反馈的「切个分区回来草稿没了」）。
@@ -66,7 +70,20 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
    */
   const [visitedSections, setVisitedSections] = useState<SectionId[]>(() => [initialSection ?? "general"]);
   useEffect(() => {
+    if (sectionRequestKey === undefined) return;
+    const next = initialSection ?? "general";
+    setSection(next);
+    setVisitedSections((prev) => (prev.includes(next) ? prev : [...prev, next]));
+  }, [initialSection, sectionRequestKey]);
+  useEffect(() => {
     setVisitedSections((prev) => (prev.includes(section) ? prev : [...prev, section]));
+  }, [section]);
+  useEffect(() => {
+    if (typeof contentRef.current?.scrollTo === "function") {
+      contentRef.current.scrollTo({ top: 0 });
+    } else if (contentRef.current) {
+      contentRef.current.scrollTop = 0;
+    }
   }, [section]);
   const [notice, setNotice] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -298,9 +315,9 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
     return () => window.removeEventListener("keydown", onKey);
   }, [editingProviderId, onClose]);
 
-  const savePrefs = useCallback(async () => {
+  const savePrefs = useCallback(async (next?: Preferences) => {
     if (!api || !prefs) return;
-    try { const r = await api.settings.setPreferences(prefs); setPrefs(r.preferences); onPreferencesSaved?.(r.preferences); ok(tr("settings.storage.saved")); }
+    try { const r = await api.settings.setPreferences(next ?? prefs); setPrefs(r.preferences); onPreferencesSaved?.(r.preferences); ok(tr("settings.storage.saved")); }
     catch (e) { bad(e); }
   }, [api, prefs, onPreferencesSaved, ok, bad, tr]);
 
@@ -375,92 +392,9 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
         ) : null;
 
       case "general":
-        return prefs ? (<div>
-          <Head t={tr("settings.general.head")} h={tr("settings.general.headHint")} />
-          <Field anchor="language" l={tr("settings.general.language")}>
-            <Seg
-              v={prefs.language}
-              opts={[
-                ["zh-CN", tr("settings.lang.zh")],
-                ["en-US", tr("settings.lang.en")],
-              ]}
-              on={(x) => {
-                setPrefs({ ...prefs, language: x as Preferences["language"] });
-                // 即时切换：i18n 广播 → useT 订阅者（含本面板）立即重渲染
-                setLanguage(x);
-              }}
-            />
-          </Field>
-          <Field anchor="animations" l={tr("settings.general.animations")} h={tr("settings.general.animationsHint")}>
-            <Seg
-              v={prefs.animations}
-              opts={[
-                ["full", tr("settings.seg.full")],
-                ["reduced", tr("settings.seg.reduced")],
-                ["off", tr("settings.seg.off")],
-              ]}
-              on={(x) => setPrefs({ ...prefs, animations: x as Preferences["animations"] })}
-            />
-          </Field>
-          <Field anchor="browserOpenLayout" l={tr("settings.general.browserOpenLayout")} h={tr("settings.general.browserOpenLayoutHint")}>
-            <Seg
-              v={prefs.browserOpenLayout ?? "docked"}
-              opts={[
-                ["docked", tr("settings.general.browserOpenLayout.docked")],
-                ["agentWindow", tr("settings.general.browserOpenLayout.agentWindow")],
-                ["keep", tr("settings.general.browserOpenLayout.keep")],
-              ]}
-              on={(x) => setPrefs({ ...prefs, browserOpenLayout: x as Preferences["browserOpenLayout"] })}
-            />
-          </Field>
-          <Field anchor="adBlock" l={tr("settings.general.adBlock")} h={tr("settings.general.adBlockHint")}>
-            <Toggle v={prefs.adBlockEnabled ?? true} on={(x) => setPrefs({ ...prefs, adBlockEnabled: x })} />
-          </Field>
-          <SettingsGeneralExtras prefs={prefs} onChange={setPrefs} />
-          <Field anchor="restoreSession" l={tr("settings.general.restoreSession")}><Toggle v={prefs.restoreSession} on={(x) => setPrefs({ ...prefs, restoreSession: x })} /></Field>
-          <Field anchor="closeBehavior" l={tr("settings.general.closeBehavior")} h={tr("settings.general.closeBehaviorHint")}>
-            <Seg
-              v={prefs.closeBehavior ?? "tray"}
-              opts={[
-                ["tray", tr("settings.general.closeTray")],
-                ["quit", tr("settings.general.closeQuit")],
-              ]}
-              on={(x) => setPrefs({ ...prefs, closeBehavior: x as "quit" | "tray" })}
-            />
-          </Field>
-          <Field anchor="maxRounds" l={tr("settings.general.maxRounds")} h={tr("settings.general.maxRoundsHint")}>
-            <In
-              v={String(prefs.agentMaxRounds ?? 80)}
-              ph="40"
-              on={(x) => setPrefs({ ...prefs, agentMaxRounds: Math.max(1, Math.min(500, Number(x) || 80)) })}
-            />
-          </Field>
-          <Field l={tr("settings.general.maxToolCalls")} h={tr("settings.general.maxToolCallsHint")}>
-            <In
-              v={String(prefs.agentMaxToolCalls ?? 400)}
-              ph="400"
-              on={(x) => setPrefs({ ...prefs, agentMaxToolCalls: Math.max(1, Math.min(2000, Number(x) || 400)) })}
-            />
-          </Field>
-          <Field l={tr("settings.general.repeatWarn")} h={tr("settings.general.repeatWarnHint")}>
-            <In
-              v={String(prefs.agentRepeatToolWarn ?? 5)}
-              ph="5"
-              on={(x) => setPrefs({ ...prefs, agentRepeatToolWarn: Math.max(2, Math.min(50, Number(x) || 5)) })}
-            />
-          </Field>
-          <Field l={tr("settings.general.repeatStop")} h={tr("settings.general.repeatStopHint")}>
-            <In
-              v={String(prefs.agentRepeatToolStop ?? 30)}
-              ph="30"
-              on={(x) => setPrefs({ ...prefs, agentRepeatToolStop: Math.max(3, Math.min(200, Number(x) || 30)) })}
-            />
-          </Field>
-          <Field l={tr("settings.general.memoryAuto")} h={tr("settings.general.memoryAutoHint")}><Toggle v={prefs.memoryAutoCapture} on={(x) => setPrefs({ ...prefs, memoryAutoCapture: x })} /></Field>
-          <Field l={tr("settings.general.memoryBackend")} h={tr("settings.general.memoryBackendHint")}><Seg v={prefs.memoryVectorBackend ?? "flat"} opts={[["flat", "Flat"], ["sqlite-vec", "SQLite-vec"]]} on={(x) => setPrefs({ ...prefs, memoryVectorBackend: x as "flat" | "sqlite-vec" })} /></Field>
-          <Field l={tr("settings.general.skillAuto")} h={tr("settings.general.skillAutoHint")}><Toggle v={prefs.skillAutoCandidate ?? false} on={(x) => setPrefs({ ...prefs, skillAutoCandidate: x })} /></Field>
-          <div style={S.note}>{tr("settings.general.note")}</div>
-        </div>) : <div style={S.muted}>{tr("settings.readFailed")}</div>;
+        return prefs
+          ? <GeneralSettingsSection prefs={prefs} onChange={setPrefs} />
+          : <div style={S.muted}>{tr("settings.readFailed")}</div>;
 
       case "permissions": {
         // 权限类别文案来自 shell（c.label/c.description，中文）；已知类别映射到词典，未知类别回退原文
@@ -1066,34 +1000,36 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
                               </td>
                               <td style={S.tdState}>
                                 {/* 三态能力：auto=自动/未知(undefined)，supported=支持，unsupported=不支持 */}
-                                <select
-                                  style={S.tblSelect}
+                                <ConnectedSelect
+                                  ariaLabel={tr("settings.providers.col.functionCalling")}
+                                  style={{ ...S.tblSelect, minHeight: 24, minWidth: 0, gap: 2, padding: "0 4px" }}
                                   value={triStateToValue(m.functionCalling)}
                                   title={tr("settings.providers.col.functionCalling")}
-                                  aria-label={tr("settings.providers.col.functionCalling")}
                                   data-testid="model-cap-function-calling"
                                   data-model-id={m.id}
-                                  onChange={(e) => updateModel(idx, { functionCalling: valueToTriState(e.target.value) })}
-                                >
-                                  <option value="">{tr("settings.providers.capAuto")}</option>
-                                  <option value="true">{tr("settings.providers.capSupported")}</option>
-                                  <option value="false">{tr("settings.providers.capUnsupported")}</option>
-                                </select>
+                                  options={[
+                                    { value: "", label: tr("settings.providers.capAuto") },
+                                    { value: "true", label: tr("settings.providers.capSupported") },
+                                    { value: "false", label: tr("settings.providers.capUnsupported") },
+                                  ]}
+                                  onChange={(value) => updateModel(idx, { functionCalling: valueToTriState(value) })}
+                                />
                               </td>
                               <td style={S.tdState}>
-                                <select
-                                  style={S.tblSelect}
+                                <ConnectedSelect
+                                  ariaLabel={tr("settings.providers.col.structuredOutput")}
+                                  style={{ ...S.tblSelect, minHeight: 24, minWidth: 0, gap: 2, padding: "0 4px" }}
                                   value={triStateToValue(m.structuredOutput)}
                                   title={tr("settings.providers.col.structuredOutput")}
-                                  aria-label={tr("settings.providers.col.structuredOutput")}
                                   data-testid="model-cap-structured-output"
                                   data-model-id={m.id}
-                                  onChange={(e) => updateModel(idx, { structuredOutput: valueToTriState(e.target.value) })}
-                                >
-                                  <option value="">{tr("settings.providers.capAuto")}</option>
-                                  <option value="true">{tr("settings.providers.capSupported")}</option>
-                                  <option value="false">{tr("settings.providers.capUnsupported")}</option>
-                                </select>
+                                  options={[
+                                    { value: "", label: tr("settings.providers.capAuto") },
+                                    { value: "true", label: tr("settings.providers.capSupported") },
+                                    { value: "false", label: tr("settings.providers.capUnsupported") },
+                                  ]}
+                                  onChange={(value) => updateModel(idx, { structuredOutput: valueToTriState(value) })}
+                                />
                               </td>
                               <td style={S.tdCenter}>
                                 <button type="button" className="icon-btn" style={{ width: 22, height: 22 }} title={tr("settings.providers.removeModel")} onClick={() => removeModel(idx)}>
@@ -1141,7 +1077,7 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
         return <RulesSettingsSection api={api} onNotice={ok} onError={bad} />;
 
       // 引擎：Loopsoar 核心现状 + 小芽现状（同一时刻采样，合成一页看）。
-      case "engine": return <AgentInsightSection api={api} onOpen={setSection} />; case "remote": return <RemoteDeviceSection api={api} />;
+      case "engine": return <AgentInsightSection api={api} onOpen={setSection} />; case "translation": return <TranslationSettingsSection api={api} onOpenProviders={() => setSection("providers")} />; case "remote": return <RemoteDeviceSection api={api} onOpenGeneral={() => { setSection("general"); window.setTimeout(() => { const el = document.getElementById("settings-anchor-launchAtLogin"); if (!el) return; el.scrollIntoView({ block: "center", behavior: "smooth" }); el.classList.add("settings-anchor-flash"); window.setTimeout(() => el.classList.remove("settings-anchor-flash"), 1500); }, 90); }} />;
       case "memory":
         return (
           <MemorySettingsSection
@@ -1361,12 +1297,18 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
         )}
         <div style={S.bodyRow}>
           <SettingsNav section={section} onSelect={setSection} />
-          <div className="settings-section" style={S.content}>
-            {renderSection(section)}
+          <div ref={contentRef} className="settings-section" style={S.content}>
+            <SettingsSectionActiveProvider active>
+              <div className="settings-page" data-settings-section={section}>
+                {renderSection(section)}
+                {notice ? <div style={notice.kind === "ok" ? S.noticeOk : S.noticeErr}>{notice.text}</div> : null}
+              </div>
+            </SettingsSectionActiveProvider>
             {visitedSections.filter((id) => id !== section).map((id) => (
-              <div key={id} style={{ display: "none" }}>{renderSection(id)}</div>
+              <SettingsSectionActiveProvider key={id} active={false}>
+                <div className="settings-page" data-settings-section={id} style={{ display: "none" }}>{renderSection(id)}</div>
+              </SettingsSectionActiveProvider>
             ))}
-            {notice ? <div style={notice.kind === "ok" ? S.noticeOk : S.noticeErr}>{notice.text}</div> : null}
           </div>
         </div>
       </div>

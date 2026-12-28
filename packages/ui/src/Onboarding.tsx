@@ -302,7 +302,7 @@ const styles: Record<string, React.CSSProperties> = {
     font: "inherit",
   },
   layoutOptionActive: {
-    borderColor: "var(--ls-accent, #c8763c)",
-    boxShadow: "inset 0 0 0 1px var(--ls-accent, #c8763c)",
+    borderColor: "var(--ls-border-strong, #333842)",
+    boxShadow: "inset 0 0 0 1px var(--ls-border-strong, #333842)",
   },
 };

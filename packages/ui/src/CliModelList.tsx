@@ -44,7 +44,9 @@ export default function CliModelList({
     return filtered.slice().sort((a, b) => Number(Boolean(b.free)) - Number(Boolean(a.free)));
   }, [models, q]);
 
-  if (models.length === 0) return <></>;
+  if (models.length === 0) {
+    return <div style={{ ...itemStyle, opacity: 0.6 }}>{tr("composer.executorModelEmpty")}</div>;
+  }
 
   return (
     <>
@@ -53,7 +55,7 @@ export default function CliModelList({
         {tr("composer.modelCount", { total: String(models.length), free: String(models.filter((m) => m.free).length) })}
       </div>
       {shown.length === 0 ? (
-        <div style={{ ...itemStyle, opacity: 0.6 }}>{tr("composer.executorModelEmpty")}</div>
+        <div style={{ ...itemStyle, opacity: 0.6 }}>{tr("composer.modelMenuNoMatch")}</div>
       ) : null}
       {shown.map((model) => {
         const picked = selectedId === model.id;

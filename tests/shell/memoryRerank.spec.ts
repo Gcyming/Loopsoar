@@ -60,10 +60,11 @@ function scriptedLlm(chunks: LlmChunk[]): LlmClient {
 }
 
 describe("createMemoryReranker", () => {
-  it("解析模型返回的 JSON id 数组", async () => {
+  it("解析模型返回的 JSON id 数组，并过滤不在候选集合里的 id", async () => {
     const reranker = createMemoryReranker(() => scriptedLlm([{ kind: "text", text: '结果：["b","a"]' }, { kind: "done" }]));
     const ids = await reranker({ query: "q", candidates: [{ id: "a", content: "x", category: "fact", tags: [], score: 1 }] });
-    expect(ids).toEqual(["b", "a"]);
+    expect(ids).toEqual(["a"]);
+    expect(reranker.diagnostics?.().invalidResponses).toBe(0);
   });
 
   it("无模型 / 解析失败 / 抛错 / error chunk → null（调用方回退）", async () => {
@@ -74,6 +75,68 @@ describe("createMemoryReranker", () => {
     expect(await createMemoryReranker(() => broken)({ query: "q", candidates: [{ id: "a", content: "x", category: "fact", tags: [], score: 1 }] })).toBeNull();
     const errorChunk = createMemoryReranker(() => scriptedLlm([{ kind: "error", message: "upstream 500" }]));
     expect(await errorChunk({ query: "q", candidates: [{ id: "a", content: "x", category: "fact", tags: [], score: 1 }] })).toBeNull();
+  });
+
+  it("严格跟随调用方 limit（突破旧版最多 6 条）并丢弃重复 / 非字符串 / 编造 id", async () => {
+    const calls: string[] = [];
+    const llm: LlmClient = {
+      async *invoke(request): AsyncIterable<LlmChunk> {
+        calls.push(JSON.stringify(request.messages));
+        yield { kind: "text", text: '选择：["j","x","j",3,null,"i","h","g","f","e","d","c","b","a"]' };
+      },
+    };
+    const candidates = Array.from({ length: 12 }, (_, i) => ({
+      id: String.fromCharCode(97 + i),
+      content: `候选 ${i}`,
+      category: "fact",
+      tags: [],
+      score: 1,
+    }));
+    const reranker = createMemoryReranker(() => llm);
+    const ids = await reranker({ query: "q", candidates, limit: 8 });
+    expect(ids).toEqual(["j", "i", "h", "g", "f", "e", "d", "c"]);
+    expect(calls[0]).toContain("最多 8 条");
+    expect(reranker.diagnostics?.().returnedIds).toBe(8);
+    expect(reranker.diagnostics?.().lastOutcome).toBe("success");
+  });
+
+  it("只有编造 id → null，并记录 invalid 计数", async () => {
+    const reranker = createMemoryReranker(() =>
+      scriptedLlm([{ kind: "text", text: '["ghost","other"]' }]),
+    );
+    const ids = await reranker({ query: "q", candidates: [{ id: "a", content: "x", category: "fact", tags: [], score: 1 }], limit: 3 });
+    expect(ids).toBeNull();
+    expect(reranker.diagnostics?.().invalidResponses).toBe(1);
+    expect(reranker.diagnostics?.().lastOutcome).toBe("invalid");
+  });
+
+  it("流式响应挂住时在 timeoutMs 内返回 null；慢速分片超时也终止等待", async () => {
+    const hanging: LlmClient = {
+      async *invoke(): AsyncIterable<LlmChunk> {
+        yield { kind: "text", text: '["a"' };
+        await new Promise(() => undefined);
+      },
+    };
+    const reranker = createMemoryReranker(() => hanging, { timeoutMs: 30 });
+    const started = Date.now();
+    const ids = await reranker({ query: "q", candidates: [{ id: "a", content: "x", category: "fact", tags: [], score: 1 }] });
+    expect(ids).toBeNull();
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(reranker.diagnostics?.().timeouts).toBe(1);
+    expect(reranker.diagnostics?.().lastOutcome).toBe("timeout");
+  });
+
+  it("诊断不包含查询、候选正文、提示词或模型输出", async () => {
+    const reranker = createMemoryReranker(() =>
+      scriptedLlm([{ kind: "text", text: '["a"]' }]),
+    );
+    await reranker({
+      query: "SECRET_QUERY_令牌",
+      candidates: [{ id: "a", content: "SECRET_CONTENT_正文", category: "fact", tags: [], score: 1 }],
+    });
+    const serialized = JSON.stringify(reranker.diagnostics?.());
+    expect(serialized).not.toContain("SECRET_QUERY");
+    expect(serialized).not.toContain("SECRET_CONTENT");
   });
 });
 
@@ -113,6 +176,12 @@ describe("MemoryService · LLM 重排（只作用于显式搜索）", () => {
     const after = await service.searchAsync("pnpm 命令", 2);
     expect(poolIds.length).toBeGreaterThanOrEqual(3);
     expect(after.map((hit) => hit.fact.id)).toEqual(poolIds.slice(0, 2));
+    const stats = service.retrievalCacheStats().rerank;
+    expect(stats.attempts).toBe(1);
+    expect(stats.fallbacks).toBe(1);
+    expect(stats.applied).toBe(0);
+    expect(stats.lastOutcome).toBe("error");
+    expect(service.rerankDiagnostics()).toEqual(stats);
   });
 
   it("候选数 <= limit 或未注入重排器 → 不调用模型", async () => {

@@ -49,6 +49,7 @@ export const styles: Record<string, React.CSSProperties> = {
   // 页框四边内缩成「深色门户」；中间那一点缝（splitter + 会话栏左侧留白）因此被填满，
   // 顶部网址栏与会话栏连成一体，再用页框圆角形成闭合外框。
   workRow: {
+    position: "relative",
     display: "flex",
     flex: 1,
     minHeight: 0,
@@ -81,5 +82,34 @@ export const styles: Record<string, React.CSSProperties> = {
     // 不画分隔线：网页区与会话区之间只靠「页框内缩 + 2px 热区」形成一道细缝。
     background: "transparent",
     transition: "background 120ms",
+  },
+  resizeGuide: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    right: 0,
+    width: 2,
+    zIndex: 60,
+    opacity: 0,
+    pointerEvents: "none",
+    background: BRAND.ochre,
+    boxShadow: "0 0 0 1px rgba(0,0,0,0.35), 0 0 14px rgba(250,154,55,0.35)",
+    willChange: "transform, opacity",
+    transition: "opacity 100ms ease",
+  },
+  resizeGuideLabel: {
+    position: "absolute",
+    top: 48,
+    right: 10,
+    padding: "3px 7px",
+    borderRadius: 6,
+    background: BRAND.inkPanel,
+    border: `1px solid ${BRAND.ochre}`,
+    color: BRAND.linen,
+    fontSize: 11,
+    lineHeight: 1.4,
+    fontVariantNumeric: "tabular-nums",
+    whiteSpace: "nowrap",
+    boxShadow: "0 6px 18px rgba(0,0,0,0.35)",
   },
 };

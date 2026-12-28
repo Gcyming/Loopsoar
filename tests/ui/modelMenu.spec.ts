@@ -46,4 +46,20 @@ describe("模型菜单交互守卫", () => {
     const builtin = read("packages/ui/src/ProviderModelList.tsx");
     expect(builtin).toContain("group.provider.toLowerCase().includes(q)")
   })
+
+  it("选择模型不提前收起，选完推理档位后才关闭菜单", () => {
+    const picker = read("packages/ui/src/useModelPicker.ts")
+    const chooseStart = picker.indexOf("const chooseModel = useCallback")
+    const chooseEnd = picker.indexOf("const effortReload", chooseStart)
+    expect(picker.slice(chooseStart, chooseEnd)).not.toContain("setModelMenuOpen(false)")
+
+    const app = read("packages/ui/src/App.tsx")
+    const agentStart = app.indexOf("const chooseAgentModelFromMenu = useCallback")
+    const agentEnd = app.indexOf("useComposerSqueeze", agentStart)
+    expect(app.slice(agentStart, agentEnd)).not.toContain("setModelMenuOpen(false)")
+
+    const composer = read("packages/ui/src/Composer.tsx")
+    expect(composer).toContain("onReasoningEffortChange={(effort) => {")
+    expect(composer).toMatch(/onReasoningEffortChange\(effort\);\s+onCloseModelMenu\(\);/)
+  })
 })

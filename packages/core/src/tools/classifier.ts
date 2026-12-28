@@ -3,6 +3,7 @@
  */
 import { SENSITIVE_FILES, PROTECTED_SOURCE_DIRS } from "loopsoar-contracts/security-policy";
 import { hardRuleCheck } from "./hard_rules.js";
+import { parseCommandSegments } from "./command_safety.js";
 
 /** 把 glob 片段转为正则：只支持安全策略里用到的 `*` / `?`，其余字符全部转义。 */
 function globToRegex(glob: string): RegExp {
@@ -52,13 +53,30 @@ export function sensitivePathReason(p: string): "sensitive" | "protected" | null
   return null;
 }
 
+// 只保留旧版就能免确认的极小集合。head/tail/wc/stat 等可以读取任意敏感文件，
+// 而 sudo/env/xargs 等包装器会改变实际执行的命令，二者都不能仅凭命令名判为只读。
+const READONLY_COMMANDS = new Set(["cat", "ls", "echo", "pwd", "printf", "true", "false"]);
+
+/**
+ * 命令分类（guard 第一层）：先过危险规则，再判断是否**整条命令**纯只读。
+ * 旧实现用 `includes("cat"/"ls"/"echo")` 匹配整串：`echo x > file`、`ls && rm file`、
+ * `catalog --delete` 都会被误判 readonly。这里按 shell 分段，只读要求每一段命令头都在
+ * 只读白名单内，且不含重定向/命令替换（`>`/`<`/`$(`/反引号）等写/动态求值痕迹。
+ */
 export function classifyCommand(cmd: string): "readonly" | "confirm" | "block" {
   const result = hardRuleCheck(cmd);
   if (result.blocked) return "block";
-  // 只读命令占位：不含危险规则且不含写操作关键字
-  const lower = cmd.toLowerCase();
-  if (lower.includes("cat") || lower.includes("ls") || lower.includes("echo") || lower.includes("pwd")) {
-    return "readonly";
+  if (/[<>]/.test(cmd) || /\$\(/.test(cmd) || cmd.includes("`")) return "confirm";
+  const segments = parseCommandSegments(cmd).filter((segment) => segment.argv.length > 0);
+  if (segments.length === 0) return "confirm";
+  for (const segment of segments) {
+    const head =
+      (segment.argv[0] ?? "")
+        .split(/[\\/]/)
+        .pop()
+        ?.toLowerCase()
+        .replace(/\.exe$/i, "") ?? "";
+    if (!READONLY_COMMANDS.has(head)) return "confirm";
   }
-  return "confirm";
+  return "readonly";
 }

@@ -18,16 +18,28 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import { BRAND } from "./theme.js";
 import { placePopover, type PopoverPlacement, type PopoverPosition } from "./popoverPosition.js";
+import { attachedPanelBorderRadius, computeAttachedGeometry, sameAttachedGeometry, type AttachedGeometry } from "./attachedGeometry.js";
+
+/** 贴合菜单与触发框外边相接；触发框保留自己的底色和描边，菜单不再漂浮在远处。 */
+const ATTACHED_PANEL_GAP = 0;
 
 export interface PopoverProps {
   anchorRef: React.RefObject<HTMLElement | null>;
   open: boolean;
   onClose: () => void;
   width?: number;
+  /** 宽度紧贴锚点（忽略 width）；窗口过窄时仍会被视口夹取。 */
+  matchAnchorWidth?: boolean;
+  /** 贴合模式的宽度下限（圆形/图标小按钮展开出可读菜单时使用）；视口过窄仍会夹取。 */
+  minWidth?: number;
+  /** 贴合宽度模式：与锚点同宽或取 minWidth，在锚点下方留一条窄缝，不吞掉触发框。 */
+  attached?: boolean;
   /** 期望方位（默认 bottom-start；空间不足自动翻转/换端）。 */
   placement?: PopoverPlacement;
   /** 与锚点间距（默认 8）。 */
   gap?: number;
+  /** 实际方位变化回调；贴合模式同时回报双方实际相接的角。 */
+  onPlacementChange?: (placement: PopoverPlacement, geometry?: AttachedGeometry) => void;
   children: React.ReactNode;
 }
 
@@ -62,13 +74,21 @@ export default function Popover({
   open,
   onClose: _onClose,
   width,
+  matchAnchorWidth = false,
+  minWidth,
+  attached = false,
   placement,
   gap,
+  onPlacementChange,
   children,
 }: PopoverProps): React.ReactElement | null {
   /** 计算后的位置；null = 尚未测量（先隐藏渲染，拿到尺寸后立即定位）。 */
   const [position, setPosition] = React.useState<PopoverPosition | null>(null);
+  const [anchorWidth, setAnchorWidth] = React.useState(0);
+  const [attachedGeometry, setAttachedGeometry] = React.useState<AttachedGeometry | null>(null);
   const boxRef = React.useRef<HTMLDivElement | null>(null);
+  const lastPlacementRef = React.useRef<PopoverPlacement | null>(null);
+  const lastGeometryRef = React.useRef<AttachedGeometry | null>(null);
 
   /** 测量锚点/内容并重算位置（读 DOM，不产生渲染副作用）。 */
   const update = React.useCallback((): void => {
@@ -76,8 +96,11 @@ export default function Popover({
     const box = boxRef.current;
     if (!anchor || !box) return;
     const rect = anchor.getBoundingClientRect();
+    setAnchorWidth((previous) => (previous === rect.width ? previous : rect.width));
     // 自然尺寸：scroll* 反映完整内容（即使已被上一轮 maxHeight 限制成滚动区）
-    const measuredWidth = width ?? Math.max(box.offsetWidth, box.scrollWidth, 0);
+    const measuredWidth = matchAnchorWidth
+      ? Math.max(rect.width, minWidth ?? 0)
+      : width ?? Math.max(box.offsetWidth, box.scrollWidth, 0);
     const measuredHeight = Math.max(box.offsetHeight, box.scrollHeight, 0);
     // 原生网页可见时，菜单不遮挡网页：能平移到网页侧边就平移，避免触发整页冻结。
     const pageEl = document.querySelector<HTMLElement>('[data-native-page="live"]');
@@ -87,15 +110,35 @@ export default function Popover({
       size: { width: measuredWidth, height: measuredHeight },
       viewport: readViewport(),
       ...(placement ? { placement } : {}),
-      ...(gap !== undefined ? { gap } : {}),
+      ...(attached ? { gap: ATTACHED_PANEL_GAP } : gap !== undefined ? { gap } : {}),
       avoid: pageRect ? { x: pageRect.x, y: pageRect.y, width: pageRect.width, height: pageRect.height } : null,
     });
+    const placementChanged = lastPlacementRef.current !== next.placement;
+    if (placementChanged) {
+      lastPlacementRef.current = next.placement;
+    }
+    const geometry = attached
+      ? computeAttachedGeometry(
+          next.placement,
+          { left: rect.left, right: rect.right },
+          { left: next.left, right: next.left + Math.min(measuredWidth, next.maxWidth) },
+        )
+      : undefined;
+    const geometryChanged = !sameAttachedGeometry(lastGeometryRef.current, geometry ?? null);
+    if (geometryChanged) {
+      lastGeometryRef.current = geometry ?? null;
+      setAttachedGeometry(geometry ?? null);
+    }
+    if (placementChanged || geometryChanged) onPlacementChange?.(next.placement, geometry);
     setPosition((previous) => (samePosition(previous, next) ? previous : next));
-  }, [anchorRef, width, placement, gap]);
+  }, [anchorRef, width, matchAnchorWidth, minWidth, placement, gap, attached, onPlacementChange]);
 
   React.useLayoutEffect(() => {
     if (!open) {
       setPosition(null);
+      setAttachedGeometry(null);
+      lastPlacementRef.current = null;
+      lastGeometryRef.current = null;
       return;
     }
     // 首次定位（layout effect 内同步 setState，浏览器绘制前完成，不会闪到 0,0）
@@ -127,18 +170,26 @@ export default function Popover({
 
   if (!open) return null;
 
-  /** 有 width 时按 maxWidth 收紧（极小窗口下菜单不越界）；无 width 时交给内容自然宽度 + maxWidth。 */
-  const effectiveWidth = width !== undefined ? Math.min(width, position?.maxWidth ?? width) : undefined;
-
+  /** 贴合模式取锚点宽度；普通模式按 width；两种情况都再按视口 maxWidth 收紧。 */
+  const effectiveWidth = matchAnchorWidth
+    ? anchorWidth > 0
+      ? Math.min(Math.max(anchorWidth, minWidth ?? 0), position?.maxWidth ?? Math.max(anchorWidth, minWidth ?? 0))
+      : undefined
+    : width !== undefined
+      ? Math.min(width, position?.maxWidth ?? width)
+      : undefined;
   return createPortal(
     <div
       ref={boxRef}
       data-popover
-      className="pop-in anchored-popover"
+      data-popover-attached={attached ? "true" : undefined}
+      data-popover-placement={position?.placement}
+      className={`pop-in anchored-popover${attached ? " is-attached" : ""}`}
       style={{
         position: "fixed",
         top: position?.top ?? -9999,
         left: position?.left ?? -9999,
+        boxSizing: "border-box",
         ...(effectiveWidth !== undefined ? { width: effectiveWidth } : {}),
         maxWidth: position?.maxWidth ?? "calc(100vw - 24px)",
         ...(position ? { maxHeight: position.maxHeight } : {}),
@@ -149,11 +200,11 @@ export default function Popover({
         zIndex: POPOVER_Z_INDEX,
         background: BRAND.inkRaised,
         border: `1px solid ${BRAND.borderStrong}`,
-        borderRadius: 10,
+        borderRadius: attached ? attachedPanelBorderRadius(attachedGeometry) : 10,
         // 窗口内 Portal 浮层：保留轻微层叠即可；原来的 40px/0.55 大投影在浅色主题下
         // 会形成一圈发光的「大方框阴影」（用户 m02115 反馈），这里收小/减淡。
-        boxShadow: "0 10px 26px rgba(0,0,0,0.42)",
-        padding: 8,
+        boxShadow: attached ? "0 14px 30px rgba(0,0,0,0.46)" : "0 10px 26px rgba(0,0,0,0.42)",
+        padding: attached ? 6 : 8,
       }}
       onMouseDown={(event) => event.stopPropagation()}
     >

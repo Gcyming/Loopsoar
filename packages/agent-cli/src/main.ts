@@ -20,7 +20,7 @@ import { serveStdio } from "./cmd-serve.js";
  * CLI 版本：**必须与桌面端 APP_VERSION 一致**（`tests/shell/appVersion.spec.ts` 守门）。
  * 曾经它是独立的 0.1.0，结果 `loopsoar-agent --version` 报的版本比桌面还新 —— 用户没法判断配对关系。
  */
-const VERSION = "0.0.3";
+const VERSION = "0.0.4-beta.1";
 
 const HELP = [
   "loopsoar-agent — 与 Loopsoar 桌面端共用智能体的命令行客户端",

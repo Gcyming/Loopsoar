@@ -275,9 +275,38 @@ export function createBrowserRequestPolicy(opts: BrowserRequestPolicyOptions = {
 
 /* ────────────────────────── 异步 DNS 校验（带缓存） ────────────────────────── */
 
+/**
+ * Chromium `session.resolveProxy(url)` 返回的代理链（如 "PROXY 127.0.0.1:7897"、"DIRECT"、
+ * "PROXY host:port; DIRECT"）→ 该请求是否经代理发出。
+ *
+ * 为什么需要：本机开着系统代理且 DNS 为 Fake-IP 模式（Clash/Surge 等）时，本地 DNS 把**所有**域名
+ * 解析到保留段 198.18.0.0/15 的占位地址；而 Chromium 实际是把域名交给代理端解析，根本不直连这些
+ * 地址。此时本地 DNS 结果不代表真实目的地，拿它做私网/保留段判定会把整张互联网误拦成
+ * ERR_BLOCKED_BY_CLIENT。经代理时跳过 DNS 层校验（IP 字面量/协议仍由同步策略拦截）。
+ *
+ * 只看链中第一条（优先级最高）指令：DIRECT 开头 = 直连（返回 false，继续 DNS 校验）；
+ * 空串/无法识别 = false（按直连处理，保持 fail-closed）。
+ */
+export function isProxiedRoute(proxyChain: string): boolean {
+  const first = String(proxyChain ?? "")
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.length > 0);
+  if (!first) return false;
+  // 仅认 Chromium PAC 输出里的已知代理指令（"PROXY host:port" / "SOCKS5 host:port" / "HTTPS host:port" …）；
+  // 其它任何无法识别的文本都按直连处理，继续走 DNS 校验。
+  return /^(?:proxy|socks|socks4|socks5|https?|quic)\s+\S+/i.test(first);
+}
+
 export interface BrowserRequestCheckerOptions {
   /** DNS 解析（由装配层注入 node:dns 或测试桩）。 */
   resolveIps: (host: string) => Promise<string[]>;
+  /**
+   * 查询该 URL 经哪条代理路线（装配层注入 Chromium `session.resolveProxy`，测试可注桩）。
+   * 注入后：经代理的请求跳过本地 DNS 私网校验（见 isProxiedRoute 的说明），不写入 DNS 缓存；
+   * 未注入 / 返回 DIRECT / 抛错 → 仍走原 DNS 校验。
+   */
+  resolveProxy?: (url: string) => Promise<string>;
   /** DNS 结果缓存时长；默认 5 分钟（页面高频请求同一域名时不重复解析）。 */
   cacheTtlMs?: number;
   /** URL 同步策略；默认 createBrowserRequestPolicy()。 */
@@ -354,6 +383,18 @@ export function createBrowserRequestChecker(options: BrowserRequestCheckerOption
     }
     const host = url.hostname;
     if (isIpLiteral(host)) return allow(); // 同步策略已完整判定 IP 字面量
+
+    // 经代理发出：Chromium 把域名交给代理端解析，本地 DNS 结果（Fake-IP 占位地址）与真实目的地无关，
+    // 跳过 DNS 层的私网判定。不写缓存：代理开关随时可变，关掉代理后必须重新按直连校验。
+    if (options.resolveProxy) {
+      let route = "";
+      try {
+        route = await options.resolveProxy(url.toString());
+      } catch {
+        route = "";
+      }
+      if (isProxiedRoute(route)) return allow();
+    }
 
     const cached = readCache(host);
     if (cached) return cached;

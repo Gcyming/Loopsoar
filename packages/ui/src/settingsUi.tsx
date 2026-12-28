@@ -4,10 +4,11 @@
  */
 import * as React from "react";
 import { LAYOUT } from "loopsoar-contracts/layout";
-import { BADGE, BRAND } from "./theme.js";
+import { BADGE, BRAND, MOTION } from "./theme.js";
 import { useT } from "./i18n.js";
 import { Icon } from "./Icon.js";
 import { type DraftRule } from "./settingsModel.js";
+import { ConnectedSelect } from "./ConnectedSelect.js";
 
 /** 设置页底部浮动的 provider 操作提示条（由 Settings.tsx 抽出以压缩主文件行数）。 */
 export function ProviderToast({ toast }: {
@@ -26,9 +27,55 @@ export function ProviderToast({ toast }: {
   );
 }
 
+/** 设置页当前是否可见；隐藏但保留挂载的分区据此暂停轮询和后台刷新。 */
+const SettingsSectionActiveContext = React.createContext(true);
+
+export function SettingsSectionActiveProvider({
+  active,
+  children,
+}: {
+  active: boolean;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <SettingsSectionActiveContext.Provider value={active}>
+      {children}
+    </SettingsSectionActiveContext.Provider>
+  );
+}
+
+export function useSettingsSectionActive(): boolean {
+  return React.useContext(SettingsSectionActiveContext);
+}
+
 /* ── 小控件 ── */
 export function Head({ t, h }: { t: string; h: string }) {
-  return <div style={{ marginBottom: 14 }}><div style={{ fontSize: 15, fontWeight: 700 }}>{t}</div><div style={{ marginTop: 4, fontSize: 12, color: BRAND.linenMuted, lineHeight: 1.6 }}>{h}</div></div>;
+  return (
+    <header className="settings-page-head">
+      <h2 style={S.pageTitle}>{t}</h2>
+      <p style={S.pageHint}>{h}</p>
+    </header>
+  );
+}
+
+export function SettingsGroup({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <section className="settings-group" aria-label={title}>
+      <div className="settings-group-head">
+        <div style={S.groupTitle}>{title}</div>
+        {hint ? <div style={S.groupHint}>{hint}</div> : null}
+      </div>
+      <div className="settings-group-body">{children}</div>
+    </section>
+  );
 }
 
 export function Field({ l, h, children, anchor }: { l: string; h?: string; children: React.ReactNode; anchor?: string }) {
@@ -37,10 +84,11 @@ export function Field({ l, h, children, anchor }: { l: string; h?: string; child
     <div
       id={anchor ? "settings-anchor-" + anchor : undefined}
       data-settings-anchor={anchor}
+      className="settings-field"
       style={S.field}
     >
       <div style={S.fieldLabel}><span>{l}</span>{h ? <span style={S.fieldHint}>{h}</span> : null}</div>
-      <div style={S.fieldCtl}>{children}</div>
+      <div className="settings-field-control" style={S.fieldCtl}>{children}</div>
     </div>
   );
 }
@@ -301,15 +349,20 @@ export function RuleCard({ d, max, workspaces, on, onDel, onPick }: {
     </div>
     {d.scope === "workspace" ? (
       <div style={{ display: "grid", gridTemplateColumns: "minmax(180px, 280px) 1fr", gap: 8, alignItems: "center" }}>
-        <select
+        <ConnectedSelect
+          ariaLabel={d.name || tr("settings.rules.newWorkspace")}
+          testId={`rule-workspace-${d.name}`}
+          menuTestId={`rule-workspace-menu-${d.name}`}
           style={{ ...S.input, maxWidth: "none", paddingRight: 8 }}
           value={d.workspaceId ?? ""}
-          onChange={(event) => onPick(event.target.value)}
-          title={d.workspaceRoot ?? ""}
-        >
-          {workspaces.length === 0 ? <option value="">{tr("settings.rules.noWorkspaces")}</option> : null}
-          {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
-        </select>
+          onChange={onPick}
+          title={d.workspaceRoot ?? undefined}
+          placeholder={workspaces.length === 0 ? tr("settings.rules.noWorkspaces") : undefined}
+          options={workspaces.map((w) => ({ value: w.id, label: w.name }))}
+          empty={workspaces.length === 0
+            ? { title: tr("settings.rules.noWorkspaces"), description: tr("settings.rules.noWorkspacesDesc") }
+            : undefined}
+        />
         <span style={S.meta}>
           <span style={BADGE.neutral}>{d.name}</span>
           <span style={{ ...S.tag, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={d.workspaceRoot ?? ""}>{d.workspaceRoot ?? ""}</span>
@@ -331,26 +384,26 @@ export function Kv({ k, v }: { k: string; v: string }) {
 export const S: Record<string, React.CSSProperties> = {
   /** 覆盖层从标题栏下方开始：保证窗口最小化/最大化/关闭按钮在任何整页界面都可见可点
    *  （用户 m02115：全屏页盖住 TitleBar，右上角关闭点多次都退不出）。 */
-  overlay: { position: "fixed", top: LAYOUT.TITLE_BAR_HEIGHT, left: 0, right: 0, bottom: 0, background: "rgba(8,9,12,0.62)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50, animation: "fadeOnly 140ms ease both" },
-  panel: { width: "min(960px, 94vw)", height: "min(690px, calc(100% - 32px))", display: "flex", flexDirection: "column", background: BRAND.inkRaised, border: `1px solid ${BRAND.border}`, borderRadius: 12, overflow: "hidden", boxShadow: "0 24px 60px rgba(0,0,0,0.55)" },
+  overlay: { position: "fixed", top: LAYOUT.TITLE_BAR_HEIGHT, left: 0, right: 0, bottom: 0, background: "rgba(8,9,12,0.62)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 50, animation: `fadeOnly 140ms ${MOTION.ease} both` },
+  panel: { width: "min(1120px, 96vw)", height: "min(760px, calc(100% - 24px))", display: "flex", flexDirection: "column", background: BRAND.inkRaised, border: `1px solid ${BRAND.border}`, borderRadius: 14, overflow: "hidden", boxShadow: "0 24px 60px rgba(0,0,0,0.55)" },
   /** 整页模式（ChromePage）：无模态背景/圆角/阴影，铺满父容器。 */
   fullPageRoot: { position: "relative", flex: 1, minHeight: 0, display: "flex", flexDirection: "column", background: BRAND.inkRaised, overflow: "hidden" },
   fullPagePanel: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", background: BRAND.inkRaised, overflow: "hidden" },
-  header: { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px", borderBottom: `1px solid ${BRAND.border}`, background: BRAND.ink },
+  header: { display: "flex", alignItems: "center", justifyContent: "space-between", minHeight: 44, padding: "8px 14px 8px 18px", borderBottom: `1px solid ${BRAND.border}`, background: BRAND.ink },
   title: { fontSize: 13, fontWeight: 700, letterSpacing: 0.5 },
   bodyRow: { display: "flex", flex: 1, minHeight: 0 },
   // overflow 必须 visible：搜索结果是绝对定位浮层，nav 自己滚动会把它裁成 190px 宽。
-  nav: { width: 190, flexShrink: 0, borderRight: `1px solid ${BRAND.border}`, padding: 8, display: "flex", flexDirection: "column", gap: 2, background: BRAND.ink, overflow: "visible" },
-  navList: { flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 2 },
-  navItem: { display: "flex", alignItems: "flex-start", gap: 8, padding: "8px 10px", borderRadius: 8, border: "none", background: "transparent", color: BRAND.linenMuted, cursor: "pointer", textAlign: "left", transition: "background 120ms, color 120ms" },
+  nav: { position: "relative", zIndex: 2, width: 224, flexShrink: 0, borderRight: `1px solid ${BRAND.border}`, padding: "12px 10px 10px", display: "flex", flexDirection: "column", gap: 6, background: BRAND.ink, overflow: "visible", cursor: "default", userSelect: "none", WebkitUserSelect: "none" },
+  navList: { flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 2, paddingRight: 2, userSelect: "none", WebkitUserSelect: "none" },
+  navItem: { position: "relative", zIndex: 1, display: "flex", alignItems: "center", gap: 9, padding: "8px 11px", borderRadius: 8, border: "none", background: "transparent", color: BRAND.linenMuted, cursor: "pointer", textAlign: "left", userSelect: "none", WebkitUserSelect: "none", transition: "background 120ms, color 120ms" },
   navItemActive: { background: BRAND.ochreSoft, color: BRAND.linen },
-  navGroup: { fontSize: 10, color: BRAND.linenFaint, letterSpacing: 0.6, padding: "10px 10px 4px", textTransform: "uppercase" },
+  navGroup: { fontSize: 10, color: BRAND.linenFaint, letterSpacing: 0.7, padding: "11px 10px 4px", textTransform: "uppercase" },
   navText: { display: "flex", flexDirection: "column", gap: 2, minWidth: 0 },
-  navLabel: { fontSize: 13, fontWeight: 600 },
+  navLabel: { fontSize: 13, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
   navHint: { fontSize: 11, color: BRAND.linenFaint, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
-  searchWrap: { position: "relative", padding: "2px 2px 8px" },
-  searchBox: { display: "flex", alignItems: "center", gap: 6, padding: "6px 8px", borderRadius: 8, border: `1px solid ${BRAND.border}`, background: BRAND.inkRaised },
-  searchInput: { flex: 1, minWidth: 0, border: "none", outline: "none", background: "transparent", color: BRAND.linen, fontSize: 12 },
+  searchWrap: { position: "relative", padding: "0 0 8px" },
+  searchBox: { display: "flex", alignItems: "center", gap: 7, height: 34, padding: "0 9px", borderRadius: 8, border: `1px solid ${BRAND.border}`, background: BRAND.inkRaised, boxSizing: "border-box" },
+  searchInput: { flex: 1, minWidth: 0, border: "none", outline: "none", background: "transparent", color: BRAND.linen, fontSize: 12, lineHeight: 20, cursor: "text", userSelect: "text", WebkitUserSelect: "text" },
   searchClear: { flex: "none", width: 16, height: 16, padding: 0, display: "inline-flex", alignItems: "center", justifyContent: "center" },
   searchResults: { position: "absolute", left: 2, top: "100%", width: 360, zIndex: 40, marginTop: 2, padding: 4, maxHeight: 320, overflowY: "auto", borderRadius: 10, border: `1px solid ${BRAND.border}`, background: BRAND.inkRaised, boxShadow: "0 16px 40px rgba(0,0,0,0.45)" },
   searchItem: { display: "flex", alignItems: "flex-start", gap: 8, width: "100%", padding: "7px 8px", borderRadius: 7, border: "none", background: "transparent", color: BRAND.linen, textAlign: "left", cursor: "pointer" },
@@ -359,23 +412,27 @@ export const S: Record<string, React.CSSProperties> = {
   searchLabel: { fontSize: 12, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
   searchCrumb: { fontSize: 10, color: BRAND.linenFaint, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
   searchEmpty: { padding: "10px 8px", fontSize: 12, color: BRAND.linenFaint },
-  content: { flex: 1, minWidth: 0, overflowY: "auto", padding: "16px 20px" },
-  field: { display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16, padding: "10px 0", borderBottom: `1px solid ${BRAND.border}` },
-  fieldLabel: { display: "flex", flexDirection: "column", gap: 3, fontSize: 13, color: BRAND.linen, minWidth: 140, maxWidth: 400 },
+  content: { flex: 1, minWidth: 0, overflowY: "auto", padding: 0, scrollBehavior: "auto" },
+  pageTitle: { margin: 0, fontSize: 21, lineHeight: 1.25, fontWeight: 750, letterSpacing: 0 },
+  pageHint: { margin: "6px 0 0", maxWidth: 760, fontSize: 12, color: BRAND.linenMuted, lineHeight: 1.65 },
+  groupTitle: { fontSize: 13, fontWeight: 700, color: BRAND.linen },
+  groupHint: { marginTop: 3, fontSize: 11, color: BRAND.linenFaint, lineHeight: 1.55 },
+  field: { display: "grid", gridTemplateColumns: "minmax(180px, 1fr) minmax(260px, 390px)", alignItems: "start", gap: 20, padding: "13px 16px", borderBottom: "none" },
+  fieldLabel: { display: "flex", flexDirection: "column", gap: 4, fontSize: 13, fontWeight: 600, color: BRAND.linen, minWidth: 0, maxWidth: 520, paddingTop: 5 },
   fieldHint: { fontSize: 11, color: BRAND.linenFaint, lineHeight: 1.5, overflowWrap: "anywhere" },
-  fieldCtl: { flex: 1, display: "flex", justifyContent: "flex-end", alignItems: "center", minWidth: 0 },
-  input: { width: "100%", maxWidth: 380, height: 30, padding: "0 10px", borderRadius: 7, border: `1px solid ${BRAND.border}`, background: BRAND.ink, color: BRAND.linen, fontSize: 13, outline: "none", boxSizing: "border-box" },
-  area: { width: "100%", maxWidth: 380, borderRadius: 7, border: `1px solid ${BRAND.border}`, background: BRAND.ink, color: BRAND.linen, fontSize: 12, padding: 8, resize: "vertical", outline: "none", boxSizing: "border-box" },
+  fieldCtl: { display: "flex", justifyContent: "flex-end", alignItems: "center", minWidth: 0, width: "100%" },
+  input: { width: "100%", maxWidth: 390, height: 32, padding: "0 10px", borderRadius: 7, border: `1px solid ${BRAND.border}`, background: BRAND.ink, color: BRAND.linen, fontSize: 13, outline: "none", boxSizing: "border-box" },
+  area: { width: "100%", maxWidth: 390, borderRadius: 7, border: `1px solid ${BRAND.border}`, background: BRAND.ink, color: BRAND.linen, fontSize: 12, padding: 9, resize: "vertical", outline: "none", boxSizing: "border-box" },
   col: { display: "flex", flexDirection: "column", gap: 6, width: "100%", alignItems: "flex-end" },
   rowEnd: { display: "flex", gap: 6, width: "100%", justifyContent: "flex-end" },
   row: { display: "flex", alignItems: "center", gap: 10, padding: "8px 0 12px" },
   rowBetween: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 },
-  seg: { display: "inline-flex", border: `1px solid ${BRAND.border}`, borderRadius: 8, overflow: "hidden", background: BRAND.ink },
-  segItem: { padding: "5px 12px", border: "none", background: "transparent", color: BRAND.linenMuted, fontSize: 12, cursor: "pointer", transition: "background 120ms, color 120ms" },
+  seg: { display: "inline-flex", maxWidth: "100%", border: `1px solid ${BRAND.border}`, borderRadius: 8, overflow: "hidden", background: BRAND.ink },
+  segItem: { padding: "6px 12px", border: "none", background: "transparent", color: BRAND.linenMuted, fontSize: 12, cursor: "pointer", whiteSpace: "nowrap", transition: "background 120ms, color 120ms" },
   segOn: { background: BRAND.ochre, color: BRAND.ink, fontWeight: 700 },
   toggle: { width: 40, height: 22, borderRadius: 11, border: `1px solid ${BRAND.borderStrong}`, background: BRAND.ink, padding: 2, cursor: "pointer", display: "flex", alignItems: "center", transition: "background 140ms, border-color 140ms" },
   toggleOn: { background: BRAND.ochre, borderColor: BRAND.ochre },
-  knob: { width: 16, height: 16, borderRadius: "50%", background: BRAND.linenMuted, transition: "transform 140ms ease, background 140ms" },
+  knob: { width: 16, height: 16, borderRadius: "50%", background: BRAND.linenMuted, transition: `transform 140ms ${MOTION.ease}, background 140ms` },
   knobOn: { transform: "translateX(18px)", background: BRAND.ink },
   primary: { padding: "6px 14px", borderRadius: 7, border: "none", background: BRAND.ochre, color: BRAND.ink, fontWeight: 700, fontSize: 13, cursor: "pointer" },
   ghost: { padding: "6px 12px", borderRadius: 7, border: `1px solid ${BRAND.borderStrong}`, background: "transparent", color: BRAND.linenMuted, fontSize: 13, cursor: "pointer" },
@@ -416,8 +473,8 @@ export const S: Record<string, React.CSSProperties> = {
   tdCenter: { padding: "3px 3px", borderBottom: `1px solid ${BRAND.border}`, textAlign: "center" },
   tblInput: { width: "100%", height: 24, padding: "0 5px", borderRadius: 5, border: `1px solid ${BRAND.border}`, background: BRAND.ink, color: BRAND.linen, fontSize: 11, outline: "none", boxSizing: "border-box" },
   /** 三态能力列（函数调用 / 结构化输出）：auto=自动/未知、supported=支持、unsupported=不支持。 */
-  thState: { textAlign: "center", padding: "6px 3px", color: BRAND.linenFaint, fontWeight: 600, borderBottom: `1px solid ${BRAND.border}`, width: 52, whiteSpace: "nowrap" },
-  tdState: { padding: "3px 3px", borderBottom: `1px solid ${BRAND.border}`, textAlign: "center", width: 52 },
+  thState: { textAlign: "center", padding: "6px 3px", color: BRAND.linenFaint, fontWeight: 600, borderBottom: `1px solid ${BRAND.border}`, width: 96, whiteSpace: "nowrap" },
+  tdState: { padding: "3px 3px", borderBottom: `1px solid ${BRAND.border}`, textAlign: "center", width: 96 },
   tblSelect: { width: "100%", height: 24, padding: "0 2px", borderRadius: 5, border: `1px solid ${BRAND.border}`, background: BRAND.ink, color: BRAND.linen, fontSize: 11, outline: "none", boxSizing: "border-box" },
   addCard: {
     minHeight: 84,
@@ -446,7 +503,7 @@ export const S: Record<string, React.CSSProperties> = {
     textOverflow: "ellipsis",
     whiteSpace: "nowrap",
   },
-  chipOn: { borderColor: BRAND.ochre, color: BRAND.ochreHover, background: BRAND.ochreSoft },
+  chipOn: { borderColor: BRAND.borderStrong, color: BRAND.ochreHover, background: BRAND.ochreSoft },
   metaTitle: { fontSize: 14, fontWeight: 700, color: BRAND.linen },
   providerIcon: {
     width: 26,
@@ -476,7 +533,7 @@ export const S: Record<string, React.CSSProperties> = {
     alignItems: "center",
     justifyContent: "center",
     padding: 20,
-    animation: "fadeOnly 140ms ease both",
+    animation: `fadeOnly 140ms ${MOTION.ease} both`,
   },
   modal: {
     width: "min(1160px, 96vw)",
@@ -548,7 +605,7 @@ export const S: Record<string, React.CSSProperties> = {
     textAlign: "left",
     transition: "border-color 120ms, background 120ms",
   },
-  engineRowActive: { borderColor: BRAND.ochre, background: "rgba(200,118,60,0.10)" },
+  engineRowActive: { borderColor: BRAND.borderStrong, background: "rgba(200,118,60,0.10)" },
   engineLogo: { flex: "none", display: "block", borderRadius: 5 },
   engineText: { display: "flex", flexDirection: "column", gap: 2, flex: 1, minWidth: 0 },
   engineName: { fontSize: 13, fontWeight: 700 },

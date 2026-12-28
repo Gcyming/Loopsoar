@@ -10,6 +10,7 @@ import {
   buildHandoffBlock,
   defaultModelOption,
   parseClaudeModels,
+  parseCodexModels,
   parseOpencodeModels,
   modelProbeCommand,
 } from "../../packages/core/src/externalCli/index.ts";
@@ -34,10 +35,31 @@ describe("外部 CLI 模型枚举", () => {
     expect(models.find((m) => m.id === "sonnet")?.source).toBe("builtin")
   })
 
-  it("只有 opencode 有列模型的命令；其余退回默认项", () => {
+  it("opencode 与 codex 都有本地可读的列模型命令", () => {
     expect(modelProbeCommand("opencode")).not.toBeNull()
-    expect(modelProbeCommand("codex")).toBeNull()
+    expect(modelProbeCommand("codex")?.args).toEqual(["debug", "models"])
+    expect(modelProbeCommand("gemini")).toBeNull()
     expect(defaultModelOption("codex")[0]?.id).toBe("")
+  })
+
+  it("codex debug models 的 JSON 目录只保留可见模型并保留 slug/展示名", () => {
+    const models = parseCodexModels(JSON.stringify({
+      models: [
+        { slug: "gpt-6-luna", display_name: "GPT-6 Luna", visibility: "list" },
+        { slug: "hidden-model", display_name: "Hidden", visibility: "hide" },
+        { slug: "gpt-5.6", display_name: "GPT-5.6" },
+        { display_name: "缺 slug" },
+      ],
+    }))
+    expect(models).toEqual([
+      { id: "gpt-6-luna", label: "GPT-6 Luna", source: "probe", group: "codex" },
+      { id: "gpt-5.6", label: "GPT-5.6", source: "probe", group: "codex" },
+    ])
+  })
+
+  it("codex 目录 JSON 损坏时返回空清单，不抛错也不编造模型", () => {
+    expect(parseCodexModels("{not-json")).toEqual([])
+    expect(parseCodexModels(JSON.stringify({ nope: true }))).toEqual([])
   })
 })
 

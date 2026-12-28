@@ -80,7 +80,7 @@ const styles: Record<string, React.CSSProperties> = {
     marginTop: 8,
     padding: "6px 8px",
     borderRadius: 6,
-    border: `1px solid rgba(var(--ls-accent-rgb, 200, 118, 60), 0.33)`,
+    border: `1px solid ${BRAND.borderStrong}`,
     background: `rgba(var(--ls-accent-rgb, 200, 118, 60), 0.08)`,
     color: BRAND.ochreHover,
     fontSize: 12,

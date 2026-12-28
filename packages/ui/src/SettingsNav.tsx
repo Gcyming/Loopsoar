@@ -37,6 +37,7 @@ const FIELD_ENTRIES: SearchEntry[] = [
   { section: "general", anchor: "imageInput", labelKey: "settings.general.imageInput", hintKey: "settings.general.imageInputHint", keywords: ["图片", "image", "vision", "视觉", "多模态", "截图"] },
   { section: "general", anchor: "compressRatio", labelKey: "settings.general.compressRatio", hintKey: "settings.general.compressRatioHint", keywords: ["压缩", "context", "compact", "上下文", "阈值", "token"] },
   { section: "general", anchor: "restoreSession", labelKey: "settings.general.restoreSession", keywords: ["恢复会话", "restore", "session"] },
+  { section: "general", anchor: "launchAtLogin", labelKey: "settings.general.launchAtLogin", hintKey: "settings.general.launchAtLoginHint", keywords: ["开机自启", "开机自动启动", "自启", "启动项", "launch at login", "startup", "login item", "boot", "tray"] },
   { section: "general", anchor: "closeBehavior", labelKey: "settings.general.closeBehavior", hintKey: "settings.general.closeBehaviorHint", keywords: ["托盘", "tray", "关闭窗口", "quit"] },
   { section: "general", anchor: "maxRounds", labelKey: "settings.general.maxRounds", hintKey: "settings.general.maxRoundsHint", keywords: ["轮数", "round", "上限", "防止死循环"] },
 ];
@@ -219,12 +220,14 @@ export function SettingsNav({ section, onSelect }: SettingsNavProps): React.JSX.
               type="button"
               className={"settings-nav-item" + (section === item.id ? " is-active" : "")}
               style={{ ...S.navItem, ...(section === item.id ? S.navItemActive : {}) }}
+              title={tr("settings.nav." + item.id + ".hint")}
+              aria-current={section === item.id ? "page" : undefined}
+              onMouseDown={(event) => event.preventDefault()}
               onClick={() => onSelect(item.id)}
             >
-              <Icon name={item.icon} size={15} style={{ marginTop: 2, flex: "none" }} />
+              <Icon name={item.icon} size={15} style={{ flex: "none" }} />
               <span style={S.navText}>
                 <span style={S.navLabel}>{tr("settings.nav." + item.id + ".label")}</span>
-                <span style={S.navHint}>{tr("settings.nav." + item.id + ".hint")}</span>
               </span>
             </button>
           </React.Fragment>

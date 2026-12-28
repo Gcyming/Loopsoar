@@ -97,6 +97,12 @@ const ARTIFACT_RULES: readonly { re: RegExp; text: string }[] = [
   { re: /代码|脚本|py|ts|js/i, text: "要落成可运行的文件" },
 ];
 
+/**
+ * 只有这些动作词出现时，提到“代码/表格/JSON”等形态才意味着要落盘产物。
+ * “解释这段代码”是读取与说明，不是创建文件；把后者当成验收会让小芽强迫模型写产物。
+ */
+const ARTIFACT_ACTION_RE = /整理成|导出|生成|做一个|写一个|落成|保存|输出|创建|重构|修复|改成|修改|实现|合并/;
+
 function isCompanion(text: string): boolean {
   return COMPANION_RE.some((re) => re.test(text));
 }
@@ -129,10 +135,12 @@ export function extractAcceptance(text: string): { acceptance: string | null; no
 
   const parts: string[] = [];
 
-  for (const rule of ARTIFACT_RULES) {
-    if (rule.re.test(value) && !parts.includes(rule.text)) {
-      parts.push(rule.text);
-      break;
+  if (ARTIFACT_ACTION_RE.test(value)) {
+    for (const rule of ARTIFACT_RULES) {
+      if (rule.re.test(value) && !parts.includes(rule.text)) {
+        parts.push(rule.text);
+        break;
+      }
     }
   }
 

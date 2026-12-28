@@ -27,6 +27,8 @@ export interface CliModelOption {
 export function modelProbeCommand(kind: ExternalCliKind): { args: string[] } | null {
   // OpenCode 的 `run --format json` 与 TUI 共用同一份 provider 配置，这条命令离线可读。
   if (kind === "opencode") return { args: ["models"] };
+  // 当前 Codex CLI 暴露本地调试目录；输出 JSON，不触发模型请求或账户计费。
+  if (kind === "codex") return { args: ["debug", "models"] };
   return null;
 }
 
@@ -50,6 +52,36 @@ export function parseOpencodeModels(stdout: string): CliModelOption[] {
       source: "probe",
       group: line.slice(0, slash),
     });
+  }
+  return out;
+}
+
+/**
+ * 解析当前 Codex CLI 的 `debug models` JSON 目录。
+ *
+ * 目录里包含模型说明与提示词模板，体积可达 MB 级；这里只抽取菜单真正需要的
+ * slug / 展示名，并只保留 `visibility=list`（或未声明 visibility）的模型。
+ */
+export function parseCodexModels(stdout: string): CliModelOption[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return [];
+  }
+  const rows = (parsed as { models?: unknown })?.models;
+  if (!Array.isArray(rows)) return [];
+  const out: CliModelOption[] = [];
+  const seen = new Set<string>();
+  for (const raw of rows) {
+    if (!raw || typeof raw !== "object") continue;
+    const row = raw as { slug?: unknown; display_name?: unknown; visibility?: unknown };
+    const id = typeof row.slug === "string" ? row.slug.trim() : "";
+    if (!id || seen.has(id)) continue;
+    if (typeof row.visibility === "string" && row.visibility.trim().toLowerCase() === "hide") continue;
+    seen.add(id);
+    const label = typeof row.display_name === "string" && row.display_name.trim() ? row.display_name.trim() : id;
+    out.push({ id, label, source: "probe", group: "codex" });
   }
   return out;
 }
@@ -145,10 +177,10 @@ export function buildPriceIndex(raw: unknown): ModelPriceIndex {
  * 判定方式：id 前缀（`provider/model` 的 provider 段）与 CLI 自己的 provider 名一致。
  * 对不上的一律不要 —— 宁可少列，也不把别家塞进来。
  */
-export function filterOwnModels(
-  models: readonly { id: string }[],
+export function filterOwnModels<T extends { id: string }>(
+  models: readonly T[],
   ownProviders: readonly string[],
-): { id: string }[] {
+): T[] {
   const allowed = new Set(ownProviders.map((name) => name.trim().toLowerCase()).filter(Boolean));
   if (allowed.size === 0) return [];
   return models.filter((model) => {

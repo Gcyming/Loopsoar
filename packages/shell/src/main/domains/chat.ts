@@ -109,8 +109,41 @@ function takeTombstone(sessionId: string): boolean {
   return deletedSessions.delete(sessionId);
 }
 const stagedTimelines = new Map<string, unknown[]>();
-/** 外部 CLI 轮次的 abort 控制器：stop 时要能杀掉子进程树（它不听 ChatService 的 abort）。 */
-const externalAborts = new Map<string, AbortController>();
+/**
+ * 外部 CLI 轮次的取消句柄：stop 时要能杀掉子进程树（它不听 ChatService 的 abort），
+ * 并且**立刻**向界面交付唯一的终态，而不是等子进程/协议响应回来。
+ *
+ * 句柄要留到 runner 真正结算（`.finally`）才从表里删除：取消后的迟到输出靠
+ * `terminal` 挡住，旧异步的收尾靠回合令牌挡住，不能误删新回合的控制器或忙碌态。
+ */
+interface ExternalTurnHandle {
+  controller: AbortController;
+  /** 已请求停止（重复 stop 仍是幂等的 stopped:true）。 */
+  stopped: boolean;
+  /** 本轮已交付终态（或已失效）：后续 sink 输出一律丢弃。 */
+  terminal: boolean;
+  /** runner 已结束并完成清理。 */
+  finished: boolean;
+  stop: () => void;
+}
+const externalAborts = new Map<string, ExternalTurnHandle>();
+/** 已停止的最近回合：runner 结算清理后，重复点击停止仍回答 stopped:true，直到同一会话开始新回合。 */
+const stoppedExternalTurns = new Map<string, ExternalTurnHandle>();
+/** 每个会话最近开始的回合令牌：旧异步的收尾只能清理自己那一轮。 */
+const currentTurnTokens = new Map<string, object>();
+function abortExternalTurn(sessionId: string): boolean {
+  const external = externalAborts.get(sessionId);
+  if (external) {
+    if (!external.terminal) {
+      external.stopped = true;
+      stoppedExternalTurns.set(sessionId, external);
+      external.stop();
+    }
+    return true;
+  }
+  // 已终态的停止保持幂等：界面重复点击不再收到 stopped:false（那会被展示成「没有正在运行的回复」）。
+  return stoppedExternalTurns.has(sessionId);
+}
 /**
  * 生成中的会话 → 已流出的正文累积。
  * 用于「应用退出/崩溃前」把已生成内容落盘：否则退出瞬间还在生成的那条回复会整段丢失，
@@ -180,75 +213,239 @@ export function startStream(
   // 不再自动绑定默认工作区（工作区由输入框/左侧下拉选择，新建页不创建会话）。
   let assistantText = "";
   let deletedMidRun = false;
+  /** 本轮自身的状态（闭包内）：旧回合的结算永远看不到、也改不了新回合的值。 */
+  const state = {
+    settled: false,
+    terminalPushed: false,
+    streamDone: false,
+    outcome: null as "done" | "error" | "stopped" | null,
+    hookNotified: false,
+  };
+  /** 每一轮只通知一次 onTurnSettled；不同轮次各有自己的 state。 */
+  const notifyTurnSettled = (): void => {
+    if (state.hookNotified || deletedMidRun) return;
+    state.hookNotified = true;
+    deps.onTurnSettled?.(sessionId);
+  };
+  // 在执行器装配/上锁之前取快照：getter 若同步抛错，此刻还没有占用任何会话锁。
+  const externalAgent = deps.getExternalAgent?.() ?? null;
+  const externalKind = externalAgent?.cliKind;
+  const externalAbort = new AbortController();
   const modelInfo = deps.getModelInfo?.();
+  const turnToken = {};
+  currentTurnTokens.set(sessionId, turnToken);
+  stoppedExternalTurns.delete(sessionId);
   activeStreams.add(sessionId);
+  const isCurrentTurn = (): boolean => currentTurnTokens.get(sessionId) === turnToken;
+  const releaseTurn = (): void => {
+    if (!isCurrentTurn()) return;
+    activeStreams.delete(sessionId);
+    currentTurnTokens.delete(sessionId);
+    activePartials.delete(sessionId);
+  };
   // 先上锁再开跑：模型第一个工具调用到达前，网页就已经处于「Agent 操作中」状态。
-  deps.onTurnStarted?.(sessionId);
+  try {
+    deps.onTurnStarted?.(sessionId);
+  } catch (err) {
+    // 开始钩子抛错时不能把刚上的锁留在表里：否则该会话永远「已有回复正在生成」。
+    releaseTurn();
+    throw err;
+  }
 
   /**
    * 执行器选择：智能体配了外部 CLI 就把这一轮交给它，否则走 Loopsoar 自己的 ChatService。
    * 两条路产出同一种事件流（chat:stream:*）与同一种终态，下游（落库/呼吸灯/重放）不需要分支。
    */
-  const externalAgent = deps.getExternalAgent?.() ?? null;
-  const externalKind = externalAgent?.cliKind;
-  const externalAbort = new AbortController();
-  if (externalKind) externalAborts.set(sessionId, externalAbort);
+  const emitTerminal = (kind: "done" | "error", payload: Record<string, unknown>): void => {
+    // 调用方在入口已确认本回合仍是当前回合；releaseTurn 会先撤销令牌，这里不能再按令牌拦截。
+    if (state.terminalPushed || deletedSessions.has(sessionId)) return;
+    state.terminalPushed = true;
+    deps.push(`chat:stream:${kind}`, { sessionId, ...payload });
+  };
+  const turnStartedAt = Date.now();
+  /** 外部轮次的取消句柄：停止时立刻交付终态，句柄留到 runner 真正结算再从表里摘掉。 */
+  let handle: ExternalTurnHandle | null = null;
+  /** 内置 ChatService 的终态由它自己的 done 事件经 sink 推送；这里只记录是否已见过。 */
+  const markStreamDone = (): void => {
+    state.streamDone = true;
+    state.terminalPushed = true;
+  };
 
-  const turn = externalKind
-    ? runExternalTurn({
-        agent: externalAgent as NonNullable<typeof externalAgent>,
-        prompt: payload.message,
-        cwd: deps.resolveCwd?.(sessionId) ?? process.cwd(),
-        ...(payload.reasoningEffort ? { reasoningEffort: payload.reasoningEffort } : {}),
-        ...(deps.getExternalSession?.(sessionId) ? { resumeSessionId: deps.getExternalSession?.(sessionId) as string } : {}),
-        ...(deps.getSessionHistory ? { history: deps.getSessionHistory(sessionId) } : {}),
-        ...(deps.externalTimeoutMs !== undefined ? { timeoutMs: deps.externalTimeoutMs } : {}),
-        signal: externalAbort.signal,
-        sink: (item) => {
+  /**
+   * 本轮唯一收尾（外部轮次）：正常完成、异常、用户停止都走这里，且只生效一次。
+   *
+   * 旧实现停止时只 abort，再由 runner 经 sink 补 done；sink 一看到 aborted 就 return，
+   * 终态永远发不出去；abortExternalTurn 还先删了控制器，第二次 stop 变成 stopped:false。
+   * 现在停止**同步**完成：释放本回合的锁与令牌、立刻交付 aborted done、落库已流出的正文；
+   * 子进程/ACP 的迟到输出与迟到结算都被 `state.settled`、`handle.terminal` 与令牌挡住。
+   */
+  const finishExternal = (outcome: "done" | "error" | "stopped", detail?: { error?: string }): void => {
+    if (!externalKind || !handle || state.settled || !isCurrentTurn()) return;
+    state.settled = true;
+    state.outcome = outcome;
+    handle.terminal = true;
+    const finalText = assistantText;
+    releaseTurn();
+    // 会话已被删除时跳过落库（墓碑决定），否则完成/停止/异常都保存本轮已产出的正文。
+    if (takeTombstone(sessionId)) {
+      deletedMidRun = true;
+    } else {
+      if (outcome === "error") {
+        if (finalText.trim()) {
+          try {
+            deps.sessions?.append(sessionId, payload.message, `${finalText}\n\n（本轮异常中断：${detail?.error ?? "外部 CLI 执行失败"}）`, modelInfo);
+          } catch (appendErr) {
+            console.warn("[Loopsoar] 异常中断时保存部分回复失败（已忽略）：", appendErr);
+          }
+        }
+      } else {
+        try {
+          deps.sessions?.append(sessionId, payload.message, finalText, modelInfo);
+        } catch (appendErr) {
+          console.warn("[Loopsoar] 收尾时保存回复失败（已忽略）：", appendErr);
+        }
+      }
+    }
+    const status = outcome === "done" ? "done" : outcome === "stopped" ? "aborted" : "error";
+    const reason = outcome === "done" ? `${externalKind} 完成本轮` : outcome === "stopped" ? "用户已停止" : (detail?.error ?? "外部 CLI 执行失败");
+    const usage = { rounds: 1, toolCalls: 0, totalTokens: 0, wallClockMs: Date.now() - turnStartedAt };
+    emitTerminal("done", {
+      content: JSON.stringify({ status, reason, finalText, usage }),
+      meta: { type: "done" },
+    });
+    if (outcome !== "error") {
+      // 停止也视为本轮已结算：定时任务等调用方要释放运行态，不能一直挂在 running。
+      try { hooks?.onDone?.({ sessionId, finalText }); } catch (hookErr) { console.warn("[Loopsoar] onDone 回调失败（已忽略）：", hookErr); }
+    } else if (outcome === "error") {
+      try { hooks?.onError?.({ sessionId, error: reason }); } catch (hookErr) { console.warn("[Loopsoar] onError 回调失败（已忽略）：", hookErr); }
+    }
+    // 停止同样要解锁「接管锁」；只通知一次（由 state.settled 保证）。
+    notifyTurnSettled();
+  };
+  if (externalKind) {
+    handle = {
+      controller: externalAbort,
+      stopped: false,
+      terminal: false,
+      finished: false,
+      stop: () => {
+        if (state.settled) return;
+        handle!.stopped = true;
+        handle!.terminal = true;
+        try { externalAbort.abort(); } catch { /* 已中止 */ }
+        finishExternal("stopped");
+      },
+    };
+    externalAborts.set(sessionId, handle);
+  }
+
+  let turn: Promise<{ finalText?: string; status?: string; reason?: string }>;
+  /** 同步异常（执行器装配即抛错等）：释放本轮锁/句柄，并把失败交付给界面与钩子。 */
+  const failSetup = (err: unknown): void => {
+    const reason = sanitizeErrorMessage(err instanceof Error ? err.message : String(err));
+    if (externalKind) {
+      if (handle) handle.finished = true;
+      if (handle && externalAborts.get(sessionId) === handle) externalAborts.delete(sessionId);
+      if (handle && !state.settled) {
+        finishExternal("error", { error: reason });
+        return;
+      }
+      releaseTurn();
+      return;
+    }
+    releaseTurn();
+    stagedTimelines.delete(sessionId);
+    if (!state.terminalPushed) {
+      state.terminalPushed = true;
+      deps.push("chat:stream:error", { sessionId, content: reason, message: reason });
+    }
+    try { hooks?.onError?.({ sessionId, error: reason }); } catch { /* 回调失败不影响解锁 */ }
+    notifyTurnSettled();
+  };
+  try {
+    turn = externalKind
+      ? runExternalTurn({
+          agent: externalAgent as NonNullable<typeof externalAgent>,
+          prompt: payload.message,
+          cwd: deps.resolveCwd?.(sessionId) ?? process.cwd(),
+          ...(payload.reasoningEffort ? { reasoningEffort: payload.reasoningEffort } : {}),
+          ...(deps.getExternalSession?.(sessionId) ? { resumeSessionId: deps.getExternalSession?.(sessionId) as string } : {}),
+          ...(deps.getSessionHistory ? { history: deps.getSessionHistory(sessionId) } : {}),
+          ...(deps.externalTimeoutMs !== undefined ? { timeoutMs: deps.externalTimeoutMs } : {}),
+          signal: externalAbort.signal,
+          // ACP 可能在 session/new 成功后立刻被用户停止：会话 id 要当场记下（仍属于本轮、未终态），
+          // 这样下一轮仍能 session/load 续上；不能等到 runner 的最终结果回来才写。
+          onSessionId: (externalSessionId) => {
+            if (!handle || handle.terminal || state.settled || !isCurrentTurn() || deletedSessions.has(sessionId)) return;
+            deps.setExternalSession?.(sessionId, externalSessionId);
+          },
+          sink: (item) => {
+            // 只丢弃「本轮已终态」之后的输出；终态本身由 finishExternal 交付，不依赖这里放行。
+            // 旧回合的迟到输出即便换了新回合，也因句柄/令牌不同而被挡住，绝不写进新回合。
+            if (!handle || handle.terminal || state.settled || !isCurrentTurn() || deletedSessions.has(sessionId)) return;
+            const type = String(item.meta?.type ?? "chunk");
+            if (type === "chunk") {
+              assistantText += item.content;
+              activePartials.set(sessionId, assistantText);
+            }
+            if (type === "done") return;
+            const content = type === "error" ? sanitizeErrorMessage(item.content) : item.content;
+            deps.push(`chat:stream:${type}`, { sessionId, content, meta: item.meta });
+          },
+        }).then(async ({ result, sessionId: externalSessionId }) => {
+          const h = handle;
+          if (h) h.finished = true;
+          if (!isCurrentTurn()) return result;
+          // 取消/终态后迟到的外部会话 id 不再写回：旧回合不能改写用户已看到并停止的状态
+          // （ACP 的会话 id 已在 onSessionId 回调里及时保存）。
+          if (externalSessionId && !h?.stopped && !state.settled) {
+            deps.setExternalSession?.(sessionId, externalSessionId);
+          }
+          // 正常走完时由 runner 的结果补上终态；已经停止/已终态时 finishExternal 是空操作。
+          if (!state.settled) {
+            if (result.finalText) assistantText = result.finalText;
+            finishExternal(result.status === "done" ? "done" : result.status === "aborted" ? "stopped" : "error", { error: result.reason });
+          }
+          if (state.outcome === "done") await runPostCapture(assistantText);
+          return result;
+        })
+      : deps.chatService
+        .stream({ message: payload.message, sessionId, mode: payload.mode, reasoningEffort: payload.reasoningEffort, autonomous: payload.autonomous }, (item) => {
           const type = String(item.meta?.type ?? "chunk");
           if (type === "chunk") {
             assistantText += item.content;
+            // 记录已流出正文（退出/崩溃时落盘的来源；正常结束会清除）
             activePartials.set(sessionId, assistantText);
           }
+          if (type === "steer") {
+            // 引导注入回执：走专用事件（不进 chat:stream:* 通用流），UI 撤待发卡并折进思考历程
+            let parsed: { items?: { id?: string; text?: string; kind?: string; fromName?: string }[] } = {};
+            try {
+              parsed = JSON.parse(item.content) as typeof parsed;
+            } catch {
+              parsed = {};
+            }
+            const items = Array.isArray(parsed.items)
+              ? parsed.items.filter(
+                  (it): it is { id: string; text: string; kind?: string; fromName?: string } =>
+                    Boolean(it) && typeof it.id === "string" && typeof it.text === "string",
+                )
+              : [];
+            deps.push("chat:steer:applied", { sessionId, items });
+            return;
+          }
+          if (type === "done") markStreamDone();
           const content = type === "error" ? sanitizeErrorMessage(item.content) : item.content;
-          deps.push(`chat:stream:${type}`, { sessionId, content, meta: item.meta });
-        },
-      }).then(({ result, sessionId: externalSessionId }) => {
-        if (externalSessionId) deps.setExternalSession?.(sessionId, externalSessionId);
-        return result;
-      })
-    : deps.chatService
-    .stream({ message: payload.message, sessionId, mode: payload.mode, reasoningEffort: payload.reasoningEffort, autonomous: payload.autonomous }, (item) => {
-      const type = String(item.meta?.type ?? "chunk");
-      if (type === "chunk") {
-        assistantText += item.content;
-        // 记录已流出正文（退出/崩溃时落盘的来源；正常结束会清除）
-        activePartials.set(sessionId, assistantText);
-      }
-      if (type === "steer") {
-        // 引导注入回执：走专用事件（不进 chat:stream:* 通用流），UI 撤待发卡并折进思考历程
-        let parsed: { items?: { id?: string; text?: string; kind?: string; fromName?: string }[] } = {};
-        try {
-          parsed = JSON.parse(item.content) as typeof parsed;
-        } catch {
-          parsed = {};
-        }
-        const items = Array.isArray(parsed.items)
-          ? parsed.items.filter(
-              (it): it is { id: string; text: string; kind?: string; fromName?: string } =>
-                Boolean(it) && typeof it.id === "string" && typeof it.text === "string",
-            )
-          : [];
-        deps.push("chat:steer:applied", { sessionId, items });
-        return;
-      }
-      const content = type === "error" ? sanitizeErrorMessage(item.content) : item.content;
-      deps.push(`chat:stream:${type}`, {
-        sessionId,
-        content,
-        meta: item.meta,
-      });
-    });
+          deps.push(`chat:stream:${type}`, {
+            sessionId,
+            content,
+            meta: item.meta,
+          });
+        });
+  } catch (err) {
+    failSetup(err);
+    return { accepted: false, sessionId, error: sanitizeErrorMessage(err instanceof Error ? err.message : String(err)) };
+  }
 
   /**
    * 收尾链必须挂在 **turn** 上，不能写在三元表达式的 else 分支里。
@@ -258,8 +455,50 @@ export function startStream(
    * **永远不执行收尾**：activeStreams 不解锁（界面永久「正在输出」）、没有 done 事件、
    * 会话不落库、停止键看起来完全失灵。症状像三个独立 bug，其实是一条链没挂上。
    */
+  /** 本轮正常落定后的后台整理（记忆抽取、规则候选）；不参与终态与解锁。 */
+  const runPostCapture = async (finalText: string): Promise<void> => {
+    if (deletedMidRun || deletedSessions.has(sessionId)) return;
+    // 记忆自动汇总：抽取候选 → 五门治理 → 落盘（失败不阻断对话）
+    if (deps.memory && (deps.shouldAutoCapture?.() ?? true) && finalText.trim()) {
+      try {
+        const captured = await deps.memory.captureFromTurn({
+          userMessage: payload.message,
+          assistantReply: finalText,
+          sessionId,
+          workspaceId: deps.sessions?.get(sessionId)?.workspaceId ?? undefined,
+        });
+        if (captured.added || captured.merged || captured.deduped) {
+          deps.push("memory:updated", {
+            action: "capture",
+            ...captured,
+            total: deps.memory.stats().total,
+          });
+        }
+      } catch (err) {
+        console.warn("[Loopsoar] 记忆汇总失败（已忽略）：", err);
+      }
+    }
+    // 规则候选：只识别「必须/只能/不要…」这类硬约束，等用户采纳后才写 AGENTS.md。
+    if (deps.ruleLearning) {
+      try {
+        const learned = await deps.ruleLearning.observe({
+          sessionId,
+          workspaceId: deps.sessions?.get(sessionId)?.workspaceId ?? undefined,
+          message: payload.message,
+        });
+        if (learned.added > 0 || learned.repeated > 0) {
+          deps.push("rules:updated", { action: "observed", ...learned });
+        }
+      } catch (err) {
+        console.warn("[Loopsoar] 规则候选识别失败（已忽略）：", err);
+      }
+    }
+  };
+
   turn
     .then(async (result) => {
+      if (externalKind) return; // 外部轮次的终态/落库/回调/整理都已在上面完成
+      if (!isCurrentTurn()) return; // 旧回合迟到的成功：新回合已接管该会话，不能清它的锁或写它的记录
       const finalText = result.finalText || assistantText;
       activePartials.delete(sessionId);
       activeStreams.delete(sessionId);
@@ -283,53 +522,22 @@ export function startStream(
       } catch (hookErr) {
         console.warn("[Loopsoar] onDone 回调失败（已忽略）：", hookErr);
       }
-      // 记忆自动汇总：抽取候选 → 五门治理 → 落盘（失败不阻断对话）
-      if (deps.memory && (deps.shouldAutoCapture?.() ?? true) && finalText.trim()) {
-        try {
-          const captured = await deps.memory.captureFromTurn({
-            userMessage: payload.message,
-            assistantReply: finalText,
-            sessionId,
-            workspaceId: deps.sessions?.get(sessionId)?.workspaceId ?? undefined,
-          });
-          if (captured.added || captured.merged || captured.deduped) {
-            deps.push("memory:updated", {
-              action: "capture",
-              ...captured,
-              total: deps.memory.stats().total,
-            });
-          }
-        } catch (err) {
-          console.warn("[Loopsoar] 记忆汇总失败（已忽略）：", err);
-        }
-      }
-      // 规则候选：只识别「必须/只能/不要…」这类硬约束，等用户采纳后才写 AGENTS.md。
-      if (deps.ruleLearning) {
-        try {
-          const learned = await deps.ruleLearning.observe({
-            sessionId,
-            workspaceId: deps.sessions?.get(sessionId)?.workspaceId ?? undefined,
-            message: payload.message,
-          });
-          if (learned.added > 0 || learned.repeated > 0) {
-            deps.push("rules:updated", { action: "observed", ...learned });
-          }
-        } catch (err) {
-          console.warn("[Loopsoar] 规则候选识别失败（已忽略）：", err);
-        }
-      }
-    })
-    .finally(() => {
-      // 正常结束 / 异常 / 用户停止都会走到这里：解锁绝不能只挂在成功分支上。
-      // 会话已被删除时跳过收尾钩子（任务分支/浏览器锁都不该再为一个不存在的会话工作）。
-      externalAborts.delete(sessionId);
-      if (!deletedMidRun) deps.onTurnSettled?.(sessionId);
+      await runPostCapture(finalText);
     })
     .catch((err: unknown) => {
+      if (!isCurrentTurn()) return;
+      if (externalKind) {
+        if (handle) handle.finished = true;
+        // 已终态（停止/完成）之后的 runner 拒绝不是新错误：绝不再补第二个 done 或 error。
+        if (!state.settled) {
+          const cleaned = sanitizeErrorMessage(err instanceof Error ? err.message : String(err));
+          finishExternal("error", { error: cleaned });
+        }
+        return;
+      }
       activeStreams.delete(sessionId);
       stagedTimelines.delete(sessionId);
       activePartials.delete(sessionId);
-      externalAborts.delete(sessionId);
       if (takeTombstone(sessionId)) {
         deletedMidRun = true;
         return;
@@ -344,12 +552,48 @@ export function startStream(
           console.warn("[Loopsoar] 异常中断时保存部分回复失败（已忽略）：", appendErr);
         }
       }
-      deps.push("chat:stream:error", { sessionId, content: cleaned, message: cleaned });
+      // ChatService 的 stream 若以 reject 结束（没经 done 事件），这里补唯一 error；已见过 done 就不再重复。
+      if (!state.streamDone) {
+        state.terminalPushed = true;
+        deps.push("chat:stream:error", { sessionId, content: cleaned, message: cleaned });
+      }
       try {
         hooks?.onError?.({ sessionId, error: cleaned });
       } catch (hookErr) {
         console.warn("[Loopsoar] onError 回调失败（已忽略）：", hookErr);
       }
+      notifyTurnSettled();
+    })
+    .finally(() => {
+      // 正常结束 / 异常 / 用户停止都会走到这里：解锁绝不能只挂在成功分支上。
+      // 只清理本回合自己的控制器/锁：旧异步绝不能删掉新回合的句柄或忙碌态。
+      if (externalKind && handle) {
+        handle.finished = true;
+        if (externalAborts.get(sessionId) === handle) externalAborts.delete(sessionId);
+      }
+      if (!isCurrentTurn()) return;
+      if (externalKind) {
+        // 句柄已在上方按身份清理（表里的若已是新回合句柄则不动它）。
+        if (deletedSessions.has(sessionId)) {
+          takeTombstone(sessionId);
+          deletedMidRun = true;
+        }
+        releaseTurn();
+        return;
+      }
+      activeStreams.delete(sessionId);
+      activePartials.delete(sessionId);
+      // 内置轮次若以非 reject 方式返回却没有 done（例如服务未走事件收尾），这里兜底交付唯一终态。
+      if (!state.terminalPushed && !deletedSessions.has(sessionId)) {
+        state.terminalPushed = true;
+        deps.push("chat:stream:done", { sessionId, content: JSON.stringify({ status: "done", reason: "完成", usage: {} }), meta: { type: "done" } });
+      }
+      if (deletedSessions.has(sessionId)) {
+        takeTombstone(sessionId);
+        deletedMidRun = true;
+      }
+      // 外部轮次已在 finishExternal 里通知过；内置轮次在此解锁钩子。
+      notifyTurnSettled();
     });
   return { accepted: true, sessionId };
 }
@@ -413,12 +657,7 @@ export function registerChatDomain(deps: ChatDeps): ChatDeps {
   handleTrusted(deps, "chat:stop", (payload) => {
     const p = payload as { sessionId: string };
     // 外部 CLI 轮次不走 ChatService：直接 abort 它的控制器（runner 里会杀进程树）。
-    const external = externalAborts.get(p.sessionId);
-    if (external) {
-      external.abort();
-      externalAborts.delete(p.sessionId);
-      return { stopped: true };
-    }
+    if (abortExternalTurn(p.sessionId)) return { stopped: true };
     // 只调用 stop：ChatService 的 stream 收尾会 emit 唯一的 done（aborted）。
     // 这里若再手工 push done，UI 会收到两次 done，表现为「看起来结束了但实际还在跑」。
     const stopped = deps.chatService.stop(p.sessionId);
@@ -512,7 +751,9 @@ export function registerChatDomain(deps: ChatDeps): ChatDeps {
   handleTrusted(deps, "chat:deleteSession", async (payload) => {
     const p = payload as { sessionId: string };
     // 先停止运行中的回合，并登记墓碑：否则回合结束时的 append 会把刚删除的会话写回来。
-    if (deps.chatService.stop(p.sessionId)) deletedSessions.add(p.sessionId);
+    const stoppedExternal = abortExternalTurn(p.sessionId);
+    const stoppedBuiltin = deps.chatService.stop(p.sessionId);
+    if (stoppedExternal || stoppedBuiltin) deletedSessions.add(p.sessionId);
     if (deps.sessions?.get(p.sessionId)) await deps.onSessionDeleting?.(p.sessionId);
     const removed = deps.sessions?.remove(p.sessionId) ?? false;
     if (removed) await deps.onSessionDeleted?.(p.sessionId, deps.sessions?.currentId() ?? null);

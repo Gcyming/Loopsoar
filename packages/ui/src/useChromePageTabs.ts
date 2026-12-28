@@ -21,58 +21,118 @@ export interface ChromePageTabsOptions {
   legacyChromePage: ChromePageKind | null;
 }
 
+/** 设置分区请求：nonce 让「再次进入同一个分区」也能从其它分区切回来。 */
+export interface ChromeSettingsRequest {
+  section: string;
+  nonce: number;
+}
+
+interface ChromePageTabEntry {
+  kind: ChromePageKind;
+  settingsRequest?: ChromeSettingsRequest;
+}
+
+interface PendingChromeOpen {
+  entry: ChromePageTabEntry;
+  tabId: string | null;
+  promise: Promise<string | null>;
+}
+
 export interface ChromePageTabsState {
   activePageKind: ChromePageKind | null;
+  /** 当前【设置】管理标签应打开的分区；普通浏览器标签为 null。 */
+  activeSettingsRequest: ChromeSettingsRequest | null;
   displayUserTabs: TabState[];
-  openChromePage: (kind: ChromePageKind) => void;
+  openChromePage: (kind: ChromePageKind, section?: string) => void;
   closeChromePage: () => void;
-  switchChromePage: (kind: ChromePageKind) => void;
+  switchChromePage: (kind: ChromePageKind, section?: string) => void;
   navigateFromChromePage: (url: string) => void;
   openExternalFromChromePage: (url: string) => void;
 }
 
 export function useChromePageTabs(options: ChromePageTabsOptions): ChromePageTabsState {
   const { api, tabs, userTabs, language, navigate, setChromePage, legacyChromePage } = options;
-  const [pageTabs, setPageTabs] = React.useState<Record<string, ChromePageKind>>({});
+  const [pageTabs, setPageTabs] = React.useState<Record<string, ChromePageTabEntry>>({});
+  const [legacySettingsRequest, setLegacySettingsRequest] = React.useState<ChromeSettingsRequest | null>(null);
+  const requestNonceRef = React.useRef(0);
+  /** 连点同一入口时共用一次 newTab，避免异步返回前创建出多个重复管理页标签。 */
+  const openingRef = React.useRef(new Map<ChromePageKind, PendingChromeOpen>());
   const activeTabId = React.useMemo(() => tabs.find((tab) => tab.active)?.id ?? null, [tabs]);
+  const activeEntry = activeTabId ? pageTabs[activeTabId] : undefined;
   /** 当前标签是管理页标签时返回页面类型；否则回退到 E2E 深链的整页状态。 */
   const activePageKind: ChromePageKind | null =
-    (activeTabId ? pageTabs[activeTabId] : undefined) ?? legacyChromePage;
+    activeEntry?.kind ?? legacyChromePage;
+  const activeSettingsRequest: ChromeSettingsRequest | null =
+    activePageKind === "settings"
+      ? activeEntry?.settingsRequest ?? legacySettingsRequest
+      : null;
 
   /** 管理页标签：空白标签没有 URL，标签条默认显示「新建标签页」；这里换成对应页面名。 */
   const displayUserTabs = React.useMemo(() => {
     const lang = language ?? getLanguage();
     return userTabs.map((tab) => {
-      const kind = pageTabs[tab.id];
+      const kind = pageTabs[tab.id]?.kind;
       return kind ? { ...tab, title: t(lang, `chromePage.title.${kind}`), pageKind: kind } : tab;
     });
   }, [userTabs, pageTabs, language]);
 
+  const nextEntry = React.useCallback((kind: ChromePageKind, section?: string): ChromePageTabEntry => {
+    if (kind !== "settings") return { kind };
+    return { kind, settingsRequest: { section: section || "general", nonce: ++requestNonceRef.current } };
+  }, []);
+
   /** 打开管理页：同类已存在就直接切过去，否则新建一个标签承载（当前网页保留）。 */
   const openChromePage = React.useCallback(
-    (kind: ChromePageKind): void => {
+    (kind: ChromePageKind, section?: string): void => {
       if (!api) return;
+      const entry = nextEntry(kind, section);
       const existing = Object.keys(pageTabs).find(
-        (id) => pageTabs[id] === kind && tabs.some((tab) => tab.id === id),
+        (id) => pageTabs[id]?.kind === kind && tabs.some((tab) => tab.id === id),
       );
       if (existing) {
+        setLegacySettingsRequest(null);
+        setPageTabs((prev) => ({ ...prev, [existing]: entry }));
         void api.browser.selectTab({ tabId: existing }).catch(() => undefined);
         return;
       }
-      void api.browser
-        .newTab({})
+      const pending = openingRef.current.get(kind);
+      if (pending) {
+        pending.entry = entry;
+        if (pending.tabId) {
+          setLegacySettingsRequest(null);
+          setPageTabs((prev) => ({ ...prev, [pending.tabId!]: entry }));
+          void api.browser.selectTab({ tabId: pending.tabId }).catch(() => undefined);
+        }
+        return;
+      }
+      const opened: PendingChromeOpen = { entry, tabId: null, promise: Promise.resolve(null) };
+      openingRef.current.set(kind, opened);
+      opened.promise = Promise.resolve()
+        .then(() => api.browser.newTab({}))
         .then((result) => {
           if (result?.ok && result.tabId) {
             const tabId = result.tabId;
-            setPageTabs((prev) => ({ ...prev, [tabId]: kind }));
+            opened.tabId = tabId;
+            setLegacySettingsRequest(null);
+            setPageTabs((prev) => ({ ...prev, [tabId]: opened.entry }));
+            return tabId;
           } else {
             // 旧壳层 / 新建失败：退回整页覆盖，功能不丢
+            setLegacySettingsRequest(opened.entry.settingsRequest ?? null);
             setChromePage(kind);
+            return null;
           }
         })
-        .catch(() => setChromePage(kind));
+        .catch(() => {
+          setLegacySettingsRequest(opened.entry.settingsRequest ?? null);
+          setChromePage(kind);
+          return null;
+        })
+        .finally(() => {
+          if (openingRef.current.get(kind) === opened) openingRef.current.delete(kind);
+        });
     },
-    [api, pageTabs, tabs, setChromePage],
+    [api, nextEntry, pageTabs, tabs, setChromePage],
   );
 
   /** 关闭管理页标签：关掉这个标签本身（回到上一个网页标签）。 */
@@ -87,19 +147,22 @@ export function useChromePageTabs(options: ChromePageTabsOptions): ChromePageTab
       void api?.browser.closeTab({ tabId }).catch(() => undefined);
       return;
     }
+    setLegacySettingsRequest(null);
     setChromePage(null);
   }, [activeTabId, api, pageTabs, setChromePage]);
 
-  /** 管理页内部切页（历史/下载/收藏/设置）：留在同一个标签里。 */
+  /** 管理页内部切页（历史/下载/收藏/密码/设置）：留在同一个标签里。 */
   const switchChromePage = React.useCallback(
-    (kind: ChromePageKind): void => {
+    (kind: ChromePageKind, section?: string): void => {
       if (activeTabId && pageTabs[activeTabId]) {
-        setPageTabs((prev) => ({ ...prev, [activeTabId]: kind }));
+        const entry = nextEntry(kind, section);
+        setLegacySettingsRequest(null);
+        setPageTabs((prev) => ({ ...prev, [activeTabId]: entry }));
         return;
       }
-      openChromePage(kind);
+      openChromePage(kind, section);
     },
-    [activeTabId, openChromePage, pageTabs],
+    [activeTabId, nextEntry, openChromePage, pageTabs],
   );
 
   /** 管理页里点条目：保留管理页标签，另开新标签打开网页。
@@ -136,6 +199,7 @@ export function useChromePageTabs(options: ChromePageTabsOptions): ChromePageTab
           .catch(() => undefined);
         return;
       }
+      setLegacySettingsRequest(null);
       setChromePage(null);
       window.setTimeout(() => {
         void api?.browser.newTab({ url }).catch(() => undefined);
@@ -144,22 +208,12 @@ export function useChromePageTabs(options: ChromePageTabsOptions): ChromePageTab
     [activeTabId, api, pageTabs, setChromePage],
   );
 
-  // 标签被关掉后清理失效映射，避免内存里留下已不存在的 tabId。
-  React.useEffect(() => {
-    setPageTabs((prev) => {
-      const ids = new Set(tabs.map((tab) => tab.id));
-      let changed = false;
-      const next: Record<string, ChromePageKind> = {};
-      for (const [id, kind] of Object.entries(prev)) {
-        if (ids.has(id)) next[id] = kind;
-        else changed = true;
-      }
-      return changed ? next : prev;
-    });
-  }, [tabs]);
+  // tabs 只代表当前可见标签组：切到任务工作区时会整体换成该任务的标签，不能据此裁剪映射，
+  // 否则切回普通标签后设置/历史页会退化成空白起始页。tabId 由宿主单调递增且不复用，保留映射安全。
 
   return {
     activePageKind,
+    activeSettingsRequest,
     displayUserTabs,
     openChromePage,
     closeChromePage,

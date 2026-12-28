@@ -80,10 +80,8 @@ export interface AgentSidebarProps {
   onTabModeChange?: (mode: "search" | "vibe") => void;
   /** 收起态竖条：悬停足够久或点条目后，展开侧栏并打开会话列表。 */
   onExpandFromRail?: () => void;
-  /**
-   * 宽度是否处于「拖拽/铺满」等实时跟随状态（true 时内容宽度立即跟手）。
-   * false（模式/模式切换的 320ms 过渡）时内容宽度冻结到过渡结束，避免文字在过渡中被挤到换行。
-   */
+  /** 外层宽度原子落位后，内容是否已经允许淡入。 */
+  contentVisible?: boolean;
   /** 每个会话的运行态（呼吸灯）：会话列表与收起态竖条共用同一份。 */
   sessionRunState?: SessionRunMap;
   /** Agent 独立小窗口内嵌：隐藏「小窗化」这类只属于主窗口的入口。 */
@@ -94,6 +92,13 @@ export interface AgentSidebarProps {
 
 /** useT 返回的翻译函数类型（组件内传入，避免纯函数直接依赖 hook）。 */
 type Translate = (key: string, params?: Record<string, string | number>) => string;
+
+/**
+ * 收起态竖条悬停展开后：鼠标离开整个侧栏展开区域多久自动收回 collapsed（几十秒量级）。
+ * 比 1s 的悬停展开判定长很多，避免刚展开、鼠标稍一移开就被立刻收起。
+ */
+const HOVER_LEAVE_COLLAPSE_MS = 20000;
+const CONTENT_SWAP_MS = 140;
 
 /** 把当前会话导出为 Markdown（用户/AI 气泡 + 引用式思考过程）。
  *  导出/复制必须使用消息的权威全文（m.text / 完整 think 文本），不得用任何 preview/截断字段。 */
@@ -149,6 +154,7 @@ export default function AgentSidebar({
   vibeMode = false,
   onTabModeChange,
   onExpandFromRail,
+  contentVisible = true,
   sessionRunState,
   embeddedInAgentWindow = false,
   children,
@@ -171,10 +177,46 @@ export default function AgentSidebar({
     if (railTimerRef.current !== null) return;
     railTimerRef.current = window.setTimeout(() => {
       railTimerRef.current = null;
+      hoverExpandedRef.current = true;
       onExpandFromRail?.();
     }, 1000);
   }, [onExpandFromRail]);
   React.useEffect(() => cancelRailExpand, [cancelRailExpand]);
+
+  /**
+   * 悬停展开后的自动收起：只有「收起态竖条悬停 1s 触发展开」的这次展开会在鼠标离开
+   * 侧栏展开区域后开始计时（几十秒量级），到点仍未回到侧栏内就收回到 collapsed。
+   * 手动点开的侧栏不走这条路径；鼠标重新进入侧栏立即取消计时。
+   */
+  const hoverExpandedRef = React.useRef(false);
+  const leaveCollapseTimerRef = React.useRef<number | null>(null);
+  const onModeChangeRef = React.useRef(onModeChange);
+  onModeChangeRef.current = onModeChange;
+  const cancelLeaveCollapse = React.useCallback((): void => {
+    if (leaveCollapseTimerRef.current !== null) {
+      window.clearTimeout(leaveCollapseTimerRef.current);
+      leaveCollapseTimerRef.current = null;
+    }
+  }, []);
+  const clearHoverExpanded = React.useCallback((): void => {
+    hoverExpandedRef.current = false;
+    cancelLeaveCollapse();
+  }, [cancelLeaveCollapse]);
+  React.useEffect(() => {
+    // 已收起 / 铺满：悬停展开标记与计时都失效。
+    if (isCollapsed || width <= 0) clearHoverExpanded();
+  }, [isCollapsed, width, clearHoverExpanded]);
+  React.useEffect(() => cancelLeaveCollapse, [cancelLeaveCollapse]);
+  const scheduleLeaveCollapse = React.useCallback((): void => {
+    if (isCollapsed || width <= 0 || !hoverExpandedRef.current) return;
+    if (leaveCollapseTimerRef.current !== null) return;
+    leaveCollapseTimerRef.current = window.setTimeout(() => {
+      leaveCollapseTimerRef.current = null;
+      if (!hoverExpandedRef.current) return;
+      hoverExpandedRef.current = false;
+      onModeChangeRef.current("collapsed");
+    }, HOVER_LEAVE_COLLAPSE_MS);
+  }, [isCollapsed, width]);
   /**
    * i18n 兜底：词典里还没有侧栏模式 key 时用中/英兜底文案（i18n 任务补 key 后自动切换）。
    * 不直接 tr(key) 是因为缺失 key 会回显 key 本身，界面上会很怪。
@@ -212,19 +254,13 @@ export default function AgentSidebar({
 
   const fill = width <= 0;
   /**
-   * 内容宽度：与外层 wrapper 用同一条 320ms 过渡同步变化。
-   * 之前「冻结内容宽度」会让变宽的那几帧出现「宽栏里窄内容贴右」的挤压感（用户 m06058）；
-   * 现在 inner 与 wrapper 同曲线同帧收缩/展开，任何时候内容宽度都等于可见栏宽；拖拽/铺满时不过渡。
-   */
-  const contentWidth = fill ? "100%" : width;
-  /**
    * 模式（搜索 ↔ Vibecoding）切换时：内容先隐藏，外层宽度过渡完成后再淡入。
    * 为什么需要它：即使 inner 与 wrapper 同曲线变宽，中途宽度仍会让标题/正文在「半宽」下重排一帧；
    * 用户 m06108 仍能截到挤压换行。隐藏内容（而非冻结宽度）既不会出现宽栏窄内容，也不会出现换行帧。
    */
   const [modeSwitching, setModeSwitching] = React.useState(false);
   /** 搜索↔Vibecoding 切换时先藏内容，动画结束再淡入（侧栏宽度动画恢复内容可见）。 */
-  const contentMasked = modeSwitching;
+  const contentMasked = modeSwitching || !contentVisible;
   const prevVibeRef = React.useRef(vibeMode);
   // useLayoutEffect：必须在浏览器绘制前把内容藏起来。若用 useEffect，effect 在首帧 paint 之后才执行，
   // 某些调度时机下第一帧会带着「旧宽度内容 + 新宽度布局」被画出来（用户视频里概率出现的一帧挤压）。
@@ -234,14 +270,20 @@ export default function AgentSidebar({
     setModeSwitching(true);
     const timer = window.setTimeout(
       () => setModeSwitching(false),
-      Number.parseInt(MOTION.sidebarDuration, 10) + 20,
+      CONTENT_SWAP_MS,
     );
     return () => window.clearTimeout(timer);
   }, [vibeMode]);
   const rootClassName = `agent-sidebar${isCollapsed ? " is-collapsed" : ""}`;
 
   return (
-    <aside className={rootClassName} data-mode={mode} style={styles.sidebar}>
+    <aside
+      className={rootClassName}
+      data-mode={mode}
+      style={styles.sidebar}
+      onMouseEnter={cancelLeaveCollapse}
+      onMouseLeave={scheduleLeaveCollapse}
+    >
       {/* 收起/展开开关：同一个绝对定位元素在两态间连续变形（右缘钉住窗口右边）。
           收起 = 32×32 圆角方块（仅 Loopsoar 星标）；展开 = 长方形，星标随容器左扩平滑左移，
           右侧让出的空间渐入「收起」箭头。点击方块展开、点击箭头收起，不再有两个分散的按钮。 */}
@@ -254,7 +296,10 @@ export default function AgentSidebar({
           title={expandLabel}
           aria-label={expandLabel}
           aria-expanded={false}
-          onClick={() => onModeChange(lastExpandedModeRef.current)}
+          onClick={() => {
+            clearHoverExpanded();
+            onModeChange(lastExpandedModeRef.current);
+          }}
         >
           <span style={styles.toggleStar} aria-hidden="true">
             <span style={{ ...styles.toggleIconLayer, opacity: vibeMode ? 0 : 1, transform: vibeMode ? "scale(0.78)" : "scale(1)" }}>
@@ -320,7 +365,10 @@ export default function AgentSidebar({
             title={collapseLabel}
             aria-label={collapseLabel}
             aria-expanded={true}
-            onClick={() => onModeChange("collapsed")}
+            onClick={() => {
+              clearHoverExpanded();
+              onModeChange("collapsed");
+            }}
           >
             <Icon name="forward" size={12} />
           </button>
@@ -390,12 +438,13 @@ export default function AgentSidebar({
         className="agent-sidebar-inner"
         style={{
           ...styles.inner,
-          width: contentWidth,
-          // 模式切换期间内容本来就 opacity:0：连布局/绘制一起跳过，宽度过渡只剩外框在动。
-          contentVisibility: isCollapsed || contentMasked ? "hidden" : "visible",
+          width: "100%",
+          // 展开过渡期间内容保持隐藏，宽度到位后再淡入；收起时允许随裁切淡出，结束后停止排版。
+          contentVisibility: modeSwitching || !contentVisible ? "hidden" : "visible",
+          transform: contentMasked && !isCollapsed ? "translate3d(10px, 0, 0)" : "translate3d(0, 0, 0)",
           transition: contentMasked
-            ? `width ${MOTION.sidebarDuration} ${MOTION.ease}, opacity 0ms`
-            : `width ${MOTION.sidebarDuration} ${MOTION.ease}, opacity 160ms ease`,
+            ? "opacity 0ms, transform 0ms"
+            : `opacity 150ms ${MOTION.ease}, transform 180ms ${MOTION.ease}`,
           opacity: isCollapsed || contentMasked ? 0 : 1,
           pointerEvents: isCollapsed || contentMasked ? "none" : "auto",
         }}
@@ -446,7 +495,7 @@ export default function AgentSidebar({
                       width: vibeMode ? 0 : 24,
                       opacity: vibeMode ? 0 : 1,
                       overflow: "hidden",
-                      transition: "width 240ms ease, opacity 220ms ease",
+                      transition: `width 240ms ${MOTION.ease}, opacity 180ms ${MOTION.ease}`,
                       pointerEvents: vibeMode ? "none" : "auto",
                     }}
                     aria-hidden={vibeMode || undefined}
@@ -464,7 +513,7 @@ export default function AgentSidebar({
                       width: vibeMode ? 0 : 26,
                       opacity: vibeMode ? 0 : 1,
                       overflow: "hidden",
-                      transition: "width 240ms ease, opacity 220ms ease",
+                      transition: `width 240ms ${MOTION.ease}, opacity 180ms ${MOTION.ease}`,
                       pointerEvents: vibeMode ? "none" : "auto",
                     }}
                     aria-hidden={vibeMode || embeddedInAgentWindow || undefined}
@@ -702,7 +751,7 @@ const styles: Record<string, React.CSSProperties> = {
     justifyContent: "center",
     width: 16,
     height: 32,
-    transition: "opacity 200ms ease, transform 200ms ease",
+    transition: `opacity 200ms ${MOTION.ease}, transform 200ms ${MOTION.ease}`,
   },
   toggleIconLayerOverlay: {
     position: "absolute",
@@ -721,7 +770,7 @@ const styles: Record<string, React.CSSProperties> = {
     bottom: 0,
     display: "inline-flex",
     alignItems: "center",
-    transition: "opacity 160ms ease",
+    transition: `opacity 160ms ${MOTION.ease}`,
   },
   vibeListWrap: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", padding: "2px 12px 12px" },
   /** 小窗头部：只留一个会话列表图标（点击展开/收起浮层列表）。 */
@@ -816,7 +865,7 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: 999,
     background: "var(--ls-accent, #c8763c)",
     boxShadow: "0 0 10px rgba(200,118,60,0.38)",
-    transition: "transform 220ms cubic-bezier(0.22, 0.61, 0.36, 1)",
+    transition: `transform 220ms ${MOTION.ease}`,
     pointerEvents: "none",
   },
   modeOption: {
@@ -890,7 +939,7 @@ const styles: Record<string, React.CSSProperties> = {
   anchor: { position: "relative", display: "inline-flex" },
 
   chipDual: { position: "relative", display: "inline-flex", alignItems: "center", minWidth: 90, minHeight: 16 },
-  chipLayer: { display: "inline-flex", alignItems: "center", transition: "opacity 180ms ease", pointerEvents: "none" },
+  chipLayer: { display: "inline-flex", alignItems: "center", transition: `opacity 180ms ${MOTION.ease}`, pointerEvents: "none" },
   chipLayerOverlay: { position: "absolute", left: 0, top: 0, bottom: 0, right: 0, justifyContent: "flex-start" },
   collapsedRail: {
     position: "absolute",

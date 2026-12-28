@@ -10,7 +10,7 @@
  * 为什么融合公式延续 store.recall 的 `有效值 × (0.3 + 相似度)`：显式搜索的既有语义与排序
  * （importance/新近度参与排序）不能因加向量而突变，否则 memory_search 工具行为回归。
  */
-import { jaccardCJK } from "./fiveGate.js";
+import { jaccardCJK, sharedBigrams } from "./fiveGate.js";
 import { shouldRecall } from "./recallGate.js";
 import { DEFAULT_EMBED_DIM, cosineSimilarity, hashEmbedding, tokenize } from "./vector.js";
 
@@ -49,16 +49,20 @@ export interface KeywordCandidate {
   bm25: number;
   /** 与 query 的 Jaccard（与五闸同口径，用于融合打分）。 */
   jaccard: number;
+  /** 仅由查询扩展命中的弱相似度（0..0.2；原查询已命中时为 0，不改旧分）。 */
+  expansionScore?: number;
 }
 
 export interface RetrievalHit {
   id: string;
   /** 融合后的最终分数（降序）。 */
   score: number;
-  /** 关键词相似度（jaccard + tag 加分）。 */
+  /** 关键词相似度（jaccard + 扩展弱相似度 + tag 加分）。 */
   keywordScore: number;
   /** 向量余弦（未接入向量时为 0）。 */
   vectorScore: number;
+  /** 通过查询扩展词命中过的扩展词（诊断用）。 */
+  matchedExpansions?: string[];
 }
 
 export type VectorLookup = (id: string) => Float32Array | null;
@@ -73,6 +77,114 @@ export interface RetrievalTokenCacheEntry {
 export interface RetrievalTokenCache {
   get(id: string): RetrievalTokenCacheEntry | undefined;
   set(id: string, entry: RetrievalTokenCacheEntry): unknown;
+}
+
+/** 带上限的 token 缓存（惰性 LRU）；长会话/大库不会让缓存无限增长。 */
+export class LruTokenCache implements RetrievalTokenCache {
+  private readonly entries = new Map<string, RetrievalTokenCacheEntry>();
+  constructor(private readonly maxEntries = 4_000) {}
+
+  get size(): number {
+    return this.entries.size;
+  }
+
+  get(id: string): RetrievalTokenCacheEntry | undefined {
+    const value = this.entries.get(id);
+    if (value === undefined) return undefined;
+    // 命中后移到队尾（Map 保持插入顺序），实现 O(1) LRU。
+    this.entries.delete(id);
+    this.entries.set(id, value);
+    return value;
+  }
+
+  set(id: string, entry: RetrievalTokenCacheEntry): void {
+    this.entries.delete(id);
+    this.entries.set(id, entry);
+    while (this.entries.size > Math.max(1, Math.floor(this.maxEntries))) {
+      const oldest = this.entries.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+  }
+
+  delete(id: string): void {
+    this.entries.delete(id);
+  }
+
+  clear(): void {
+    this.entries.clear();
+  }
+}
+
+/**
+ * 轻量查询扩展词典（同义/近义术语，纯字符串，零依赖）。
+ * 为什么不做 LLM 扩写：每次召回都调模型太贵且不可离线；同义词把「夜间模式 ↔ 深色主题」
+ * 这类最常见缺口补上，不改变用户原查询的精确词权重。
+ */
+export const QUERY_EXPANSION_GROUPS: readonly (readonly string[])[] = [
+  ["偏好", "喜欢", "习惯", "preference"],
+  ["约定", "规范", "规则", "convention"],
+  ["夜间", "深色", "暗色", "dark mode"],
+  ["模式", "主题", "界面", "theme"],
+  ["端口", "port", "监听"],
+  ["部署", "发布", "上线", "release", "deploy"],
+  ["依赖", "dependency", "dependencies"],
+  ["配置", "设置", "config", "settings"],
+  ["测试", "test", "tests"],
+  ["构建", "build", "编译"],
+  ["安装", "install"],
+  ["仓库", "repo", "repository"],
+  ["路径", "path"],
+  ["数据库", "database", "db"],
+  ["错误", "报错", "失败", "error", "failure"],
+  ["记忆", "memory"],
+  ["压缩", "compress", "compact"],
+  ["升级", "更新", "upgrade", "update"],
+  ["删除", "移除", "remove", "delete"],
+  ["项目", "project"],
+  ["技能", "skill"],
+  ["工具", "tool"],
+  ["取消", "停止", "stop", "cancel"],
+  ["创建", "新建", "create"],
+  ["文档", "document", "docs"],
+  ["页面", "page", "界面"],
+  ["聊天", "对话", "chat", "session"],
+];
+
+function containsTerm(queryLower: string, term: string): boolean {
+  if (/^[a-z0-9][a-z0-9 _-]*$/.test(term)) {
+    const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, "i").test(queryLower);
+  }
+  return queryLower.includes(term.toLowerCase());
+}
+
+/** 返回与原查询相关的扩展词（不重复原查询里已有的词）；缺省词典可用，也可传入自定义组。 */
+export function expandQuery(
+  query: string,
+  groups: readonly (readonly string[])[] = QUERY_EXPANSION_GROUPS,
+): string[] {
+  if (!query.trim()) return [];
+  const lower = query.toLowerCase();
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const group of groups) {
+    if (!group.some((term) => containsTerm(lower, term))) continue;
+    for (const term of group) {
+      const key = term.toLowerCase();
+      if (seen.has(key) || containsTerm(lower, key)) continue;
+      seen.add(key);
+      out.push(term);
+      if (out.length >= 12) return out;
+    }
+  }
+  return out;
+}
+
+/** 把扩展词拼成查询文本（保留原查询在前，供 BM25/召回门控共用）。 */
+export function withExpansions(query: string, expansions: readonly string[]): string {
+  if (expansions.length === 0) return query;
+  return `${query} ${expansions.join(" ")}`;
 }
 
 export interface RetrieveMemoryInput {
@@ -94,6 +206,10 @@ export interface RetrieveMemoryInput {
   now?: number;
   /** 可选：同一批记忆在连续查询间复用 token（记忆服务持有，按 id+source 校验）。 */
   tokenCache?: RetrievalTokenCache;
+  /** 查询扩展开关（默认开）；传 false 可做严格字面检索/对照。 */
+  queryExpansion?: boolean;
+  /** 预计算的扩展词（调用方缓存复用；缺省现场计算）。 */
+  expansions?: readonly string[];
 }
 
 /** 文档有效值（与 fiveGate.effectiveValue 公式一致；缺省 confidence=0.8/repeated=0）。 */
@@ -121,8 +237,11 @@ export function keywordCandidates(
   query: string,
   limit: number = DEFAULT_CANDIDATE_LIMIT,
   tokenCache?: RetrievalTokenCache,
+  expansions?: readonly string[],
 ): KeywordCandidate[] {
-  const queryTokens = tokenize(query);
+  const expansionTerms = expansions ?? expandQuery(query);
+  const expandedQuery = withExpansions(query, expansionTerms);
+  const queryTokens = tokenize(expandedQuery);
   const candidateLimit = Math.max(1, Math.floor(limit));
   if (queryTokens.length === 0) {
     // 查询无可分词内容（纯标点等）：保留旧 search 行为——按有效值候选，不做关键词过滤
@@ -179,7 +298,14 @@ export function keywordCandidates(
   const candidates: KeywordCandidate[] = [];
   for (const item of scored.slice(0, k)) {
     const doc = docs[item.index];
-    candidates.push({ doc, bm25: item.bm25, jaccard: jaccardCJK(query, doc.content) });
+    const jaccard = jaccardCJK(query, doc.content);
+    // 原查询已有字面命中时保持旧分；仅扩展词命中时给弱相似度（不超过 0.2）帮助其过候选/资格门槛。
+    let expansionScore = 0;
+    if (jaccard === 0 && expansionTerms.length > 0) {
+      const matched = sharedBigrams(expandedQuery, doc.content);
+      if (matched > 0) expansionScore = Math.min(0.2, Math.round((0.08 + 0.04 * matched) * 100) / 100);
+    }
+    candidates.push({ doc, bm25: item.bm25, jaccard, ...(expansionScore > 0 ? { expansionScore } : {}) });
   }
   return candidates;
 }
@@ -217,10 +343,11 @@ export function fuseCandidates(
     const tagBonus = (candidate.doc.tags ?? []).some((tag) => tag.length > 0 && opts.query.includes(tag))
       ? TAG_BONUS
       : 0;
-    const keywordScore = candidate.jaccard + tagBonus;
+    const expansionScore = candidate.expansionScore ?? 0;
+    const keywordScore = candidate.jaccard + expansionScore + tagBonus;
     const vectorContribution = vectorWeight * Math.max(0, candidate.vectorScore);
     const score =
-      docEffectiveValue(candidate.doc, nowMs) * (SIMILARITY_BASE + candidate.jaccard + vectorContribution) +
+      docEffectiveValue(candidate.doc, nowMs) * (SIMILARITY_BASE + candidate.jaccard + expansionScore + vectorContribution) +
       tagBonus;
     if (score > minScore) {
       hits.push({
@@ -241,12 +368,14 @@ export function fuseCandidates(
 export function retrieveMemory(input: RetrieveMemoryInput): RetrievalHit[] {
   // ① 门控
   if (input.gate && !stageGate(input.query, input.lastTaskType).hit) return [];
-  // ② 关键词候选
+  // ② 关键词候选（查询扩展默认开启；调用方可缓存并传入 expansions）
+  const expansions = input.expansions ?? (input.queryExpansion === false ? [] : expandQuery(input.query));
   const candidates = keywordCandidates(
     input.docs,
     input.query,
     input.candidateLimit ?? DEFAULT_CANDIDATE_LIMIT,
     input.tokenCache,
+    expansions,
   );
   if (candidates.length === 0) return [];
   // ③ 向量重排

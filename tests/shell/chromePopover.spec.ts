@@ -528,6 +528,92 @@ describe("createChromePopoverManager：窗口创建与生命周期", () => {
   });
 });
 
+/* ────────────────────────── 翻译浮层：内容自适应高度 ────────────────────────── */
+
+describe("createChromePopoverManager：浮层 resize 与重复 open", () => {
+  const TRANSLATION = {
+    kind: "translation" as const,
+    anchor: ANCHOR,
+    tabId: "tab-1",
+    url: "https://example.com/article",
+  };
+
+  it("resize 只改高度：下方展开时顶边不动；普通浮层收缩但不超过自身默认高度", () => {
+    const harness = makeHarness();
+    expect(harness.manager.resize(260).ok).toBe(false);
+
+    harness.manager.open(TRANSLATION);
+    const win = harness.created[0];
+    const before = win.getBounds();
+    win.emit("ready-to-show");
+    expect(harness.manager.resize(240)).toEqual({ ok: true });
+    expect(win.getBounds()).toEqual({ ...before, height: 240 });
+    expect(win.options.resizable).toBe(false);
+    expect(harness.created).toHaveLength(1);
+
+    harness.manager.close();
+    harness.manager.open({ kind: "more", anchor: ANCHOR });
+    const menu = harness.created[harness.created.length - 1];
+    const menuBefore = menu.getBounds();
+    menu.emit("ready-to-show");
+    expect(harness.manager.resize(240)).toEqual({ ok: true });
+    expect(menu.getBounds()).toEqual({ ...menuBefore, height: 240 });
+    expect(harness.manager.resize(5000)).toEqual({ ok: true });
+    expect(menu.getBounds().height).toBe(400);
+    harness.manager.close();
+    expect(harness.manager.resize(240).ok).toBe(false);
+    harness.manager.dispose();
+  });
+
+  it("同一翻译会话重复 open 不重建窗口，也不把贴合后的高度重置回 420", () => {
+    const harness = makeHarness();
+    harness.manager.open(TRANSLATION);
+    const win = harness.created[0];
+    win.emit("ready-to-show");
+    expect(harness.manager.resize(236)).toEqual({ ok: true });
+    expect(win.bounds.height).toBe(236);
+
+    expect(harness.manager.open(TRANSLATION)).toEqual({ ok: true });
+    expect(harness.created).toHaveLength(1);
+    expect(win.bounds.height).toBe(236);
+    harness.manager.dispose();
+  });
+
+  it("锚点靠下时向上生长：底边与锚点的间距保持不变", () => {
+    const harness = makeHarness();
+    harness.manager.open({ ...TRANSLATION, anchor: { x: 900, y: 720, width: 32, height: 32 } });
+    const win = harness.created[0];
+    const before = win.getBounds();
+    expect(before.y + before.height).toBe(ANCHOR_SCREEN.y + 660 - DEFAULT_POPOVER_GAP);
+    expect(harness.manager.resize(260)).toEqual({ ok: true });
+    const after = win.getBounds();
+    expect(after.height).toBe(260);
+    expect(after.y + after.height).toBe(before.y + before.height);
+    harness.manager.dispose();
+  });
+
+  it("高度限制在工作区与 2400 内；只允许当前浮层 webContents 调整", () => {
+    const harness = makeHarness();
+    expect(harness.manager.ownsWebContents(2)).toBe(false);
+    harness.manager.open(TRANSLATION);
+    const win = harness.created[0];
+    win.emit("ready-to-show");
+    expect(harness.manager.ownsWebContents(2)).toBe(true);
+    expect(harness.manager.ownsWebContents(1)).toBe(false);
+
+    // 测试主窗口可用区域高 788（主内容 800 高，扣除上下各 6px 内边距）。
+    expect(harness.manager.resize(5000)).toEqual({ ok: true });
+    expect(win.bounds.height).toBe(788);
+    expect(win.bounds.y + win.bounds.height).toBeLessThanOrEqual(56 + 788);
+    for (const invalid of [0, -100, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(harness.manager.resize(invalid).ok).toBe(false);
+    }
+    harness.manager.close();
+    expect(harness.manager.ownsWebContents(2)).toBe(false);
+    harness.manager.dispose();
+  });
+});
+
 /* ────────────────────────── hover 自动关闭 ────────────────────────── */
 
 describe("createChromePopoverManager：hover 自动关闭（120ms 轮询）", () => {
@@ -586,6 +672,7 @@ interface DomainCalls {
   opened: unknown[];
   closed: number;
   actions: unknown[];
+  resized: number[];
 }
 
 function makeDomain(overrides: Partial<Omit<TrustedIpcDeps, "ipc">> & Record<string, unknown> = {}) {
@@ -596,7 +683,7 @@ function makeDomain(overrides: Partial<Omit<TrustedIpcDeps, "ipc">> & Record<str
       handlers.set(channel.replace(/^loopsoar:/, ""), fn as (event: unknown, payload: unknown) => Promise<unknown>);
     },
   };
-  const calls: DomainCalls = { opened: [], closed: 0, actions: [] };
+  const calls: DomainCalls = { opened: [], closed: 0, actions: [], resized: [] };
   const pushes: { event: string; payload: unknown }[] = [];
   const state = { open: false };
   const manager: ChromePopoverManager = {
@@ -612,6 +699,11 @@ function makeDomain(overrides: Partial<Omit<TrustedIpcDeps, "ipc">> & Record<str
     handleAction: (payload) => {
       calls.actions.push(payload);
     },
+    resize: (height) => {
+      calls.resized.push(height);
+      return { ok: true };
+    },
+    ownsWebContents: (senderId) => senderId === 2 && state.open,
     isOpen: () => state.open,
     dispose: () => {},
   };
@@ -687,6 +779,20 @@ describe("registerChromePopoverDomain：IPC 入口", () => {
     expect(await domain.invoke("ui:popoverAction", action)).toEqual({ ok: true });
     expect(domain.pushes).toEqual([{ event: "chrome:popoverAction", payload: action }]);
     expect(domain.calls.closed).toBe(1);
+  });
+
+  it("ui:resizePopover 仅接受当前翻译浮层 sender；主窗口不能改浮层高度", async () => {
+    const domain = makeDomain();
+    const translationSender = { senderFrame: { url: "loopsoar://app/index.html?popover=translation" }, sender: { id: 2 } };
+    // 未打开 → 不是当前浮层的 sender。
+    await expect(domain.invoke("ui:resizePopover", { height: 260 }, translationSender)).rejects.toThrow(/仅当前浮层/);
+    domain.calls.opened.push({ kind: "translation" });
+    // 直接置为打开态，模拟管理器已创建翻译浮层。
+    await domain.invoke("ui:openPopover", { kind: "translation", anchor: ANCHOR });
+    expect(await domain.invoke("ui:resizePopover", { height: 260 }, translationSender)).toEqual({ ok: true });
+    expect(domain.calls.resized).toEqual([260]);
+    await expect(domain.invoke("ui:resizePopover", { height: 260 })).rejects.toThrow(/仅当前浮层/);
+    await expect(domain.invoke("ui:resizePopover", { height: 10 }, translationSender)).rejects.toThrow(/参数校验失败/);
   });
 
   it("ui:togglePopover：未打开 → 打开；已打开 → 关闭（原子切换，绝不重开连闪）", async () => {

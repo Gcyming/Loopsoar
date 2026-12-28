@@ -27,6 +27,15 @@ type PidLockResult =
   | { kind: "locked" }
   | { kind: "unavailable"; error: string };
 
+/** 已取得且仍持有的 PID 锁；启动失败走 app.exit 时显式释放（不依赖 will-quit）。 */
+const activeReleases = new Map<string, () => void>();
+
+/** 显式释放本进程在 dataDir 持有的 PID 锁（幂等；不是自己的锁不碰）。 */
+export function releaseSingleInstanceLock(dataDir: string): void {
+  const key = path.resolve(dataDir, "instance.lock");
+  activeReleases.get(key)?.();
+}
+
 function acquirePidLock(lockFile: string, log: (message: string) => void): PidLockResult {
   const tryOpen = (): PidLockResult => {
     try {
@@ -109,7 +118,12 @@ export function ensureSingleInstance(
     // 权限/杀软拦截：不阻断启动；单实例由 Chromium 锁兜底（它也可能同样失败，那只剩窗口行为）。
     log(`[Loopsoar] 单实例 PID 锁不可用（继续启动）：${pidLock.error}`);
   } else {
+    const key = path.resolve(lockFile);
+    let released = false;
     const release = (): void => {
+      if (released) return;
+      released = true;
+      activeReleases.delete(key);
       try {
         fs.closeSync(pidLock.fd);
         fs.rmSync(lockFile, { force: true });
@@ -117,6 +131,7 @@ export function ensureSingleInstance(
         // 退出阶段忽略
       }
     };
+    activeReleases.set(key, release);
     process.on("exit", release);
     app.on("will-quit", release);
   }

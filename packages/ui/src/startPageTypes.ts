@@ -67,6 +67,9 @@ export interface StartPageProps {
   reasoningEffort: string;
   onReasoningEffortChange: (value: string) => void;
   effortLabel: (value: string) => string;
+  effortStatus?: "loading" | "ready" | "unsupported" | "error";
+  effortError?: string;
+  retryEffort?: () => void;
   /** 对话模式 build/plan。 */
   chatBuildMode: "build" | "plan";
   onToggleBuildMode: () => void;

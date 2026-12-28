@@ -67,8 +67,11 @@ export function analyzeRun(events: readonly KernelEvent[], sessionId?: string): 
   let step = 0;
   let open = false;
   let lastText = "";
-  const calls = new Map<string, OpenToolCall>();
-  const answered = new Set<string>();
+  // 未配对的调用必须跨 turn 保留：上一轮已经 turn/end、但 tool/call 缺结果的残缺
+  // 历史同样会在下一次请求触发 400。turn/start 时清空会把旧缺口静默丢掉。
+  // 这里用单 Map 记录「当前仍未回答」的调用：call 入、result 出；若模型复用同一 id，
+  // 新 call 会重新置为未回答，不会因早先的结果被误判为已配对。
+  const pendingCalls = new Map<string, OpenToolCall>();
 
   for (const event of filtered) {
     if (event.turn !== undefined) turn = Math.max(turn, event.turn);
@@ -76,8 +79,6 @@ export function analyzeRun(events: readonly KernelEvent[], sessionId?: string): 
     switch (event.type) {
       case "turn/start":
         open = true;
-        calls.clear();
-        answered.clear();
         lastText = "";
         break;
       case "turn/end":
@@ -92,7 +93,9 @@ export function analyzeRun(events: readonly KernelEvent[], sessionId?: string): 
         const data = (event.data as { toolCallId?: unknown; toolName?: unknown } | null) ?? {};
         const toolCallId = typeof data.toolCallId === "string" ? data.toolCallId : "";
         if (toolCallId) {
-          calls.set(toolCallId, {
+          // 先删后插：重复 id 的新调用也排在待补列表尾部，顺序与事件流一致。
+          pendingCalls.delete(toolCallId);
+          pendingCalls.set(toolCallId, {
             toolCallId,
             toolName: typeof data.toolName === "string" ? data.toolName : "unknown",
             ...(event.step !== undefined ? { step: event.step } : {}),
@@ -102,7 +105,7 @@ export function analyzeRun(events: readonly KernelEvent[], sessionId?: string): 
       }
       case "tool/result": {
         const data = (event.data as { toolCallId?: unknown } | null) ?? {};
-        if (typeof data.toolCallId === "string") answered.add(data.toolCallId);
+        if (typeof data.toolCallId === "string") pendingCalls.delete(data.toolCallId);
         break;
       }
       default:
@@ -110,7 +113,7 @@ export function analyzeRun(events: readonly KernelEvent[], sessionId?: string): 
     }
   }
 
-  const openToolCalls = [...calls.values()].filter((call) => !answered.has(call.toolCallId));
+  const openToolCalls = [...pendingCalls.values()];
   const lastSeq = filtered.length > 0 ? filtered[filtered.length - 1]!.seq : 0;
   return {
     sessionId: sessionId ?? filtered[filtered.length - 1]?.sessionId ?? "",

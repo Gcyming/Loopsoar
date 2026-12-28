@@ -38,6 +38,120 @@ interface MemoryReview {
   available: boolean;
 }
 
+const MEMORY_TUNING_DEFAULTS = {
+  mergeMaxChars: 5000,
+  rerankMaxCandidates: 30,
+  rerankMaxCandidateChars: 400,
+} as const;
+
+function MemoryTuningSettings({
+  prefs,
+  onPrefsChange,
+  onSavePrefs,
+  onError,
+}: {
+  prefs: Preferences | null;
+  onPrefsChange: (next: Preferences) => void;
+  onSavePrefs: (next?: Preferences) => Promise<void>;
+  onError: (error: unknown) => void;
+}): React.JSX.Element {
+  const tr = useT();
+  const savedMerge = prefs?.memoryMergeMaxChars ?? MEMORY_TUNING_DEFAULTS.mergeMaxChars;
+  const savedCandidates = prefs?.memoryRerankMaxCandidates ?? MEMORY_TUNING_DEFAULTS.rerankMaxCandidates;
+  const savedChars = prefs?.memoryRerankMaxCandidateChars ?? MEMORY_TUNING_DEFAULTS.rerankMaxCandidateChars;
+  const [mergeChars, setMergeChars] = useState(String(savedMerge));
+  const [candidates, setCandidates] = useState(String(savedCandidates));
+  const [chars, setChars] = useState(String(savedChars));
+
+  useEffect(() => {
+    setMergeChars(String(savedMerge));
+    setCandidates(String(savedCandidates));
+    setChars(String(savedChars));
+  }, [savedMerge, savedCandidates, savedChars]);
+
+  const save = useCallback(async () => {
+    if (!prefs) return;
+    const mergeMaxChars = Number(mergeChars);
+    const rerankMaxCandidates = Number(candidates);
+    const rerankMaxCandidateChars = Number(chars);
+    const validMerge = Number.isInteger(mergeMaxChars) && mergeMaxChars >= 200 && mergeMaxChars <= 20_000;
+    const validCandidates = Number.isInteger(rerankMaxCandidates) && rerankMaxCandidates >= 1 && rerankMaxCandidates <= 30;
+    const validChars =
+      Number.isInteger(rerankMaxCandidateChars) && rerankMaxCandidateChars >= 100 && rerankMaxCandidateChars <= 8_000;
+    if (!validMerge || !validCandidates || !validChars) {
+      onError(new Error(tr("settings.memory.tuningInvalid")));
+      return;
+    }
+    const next: Preferences = {
+      ...prefs,
+      memoryMergeMaxChars: mergeMaxChars,
+      memoryRerankMaxCandidates: rerankMaxCandidates,
+      memoryRerankMaxCandidateChars: rerankMaxCandidateChars,
+    };
+    onPrefsChange(next);
+    await onSavePrefs(next);
+  }, [prefs, mergeChars, candidates, chars, onPrefsChange, onSavePrefs, onError, tr]);
+
+  const inputStyle: React.CSSProperties = { ...S.input, maxWidth: "none" };
+  const labelStyle: React.CSSProperties = { display: "flex", flexDirection: "column", gap: 4, minWidth: 0 };
+  return (
+    <div style={memoryBlock} data-testid="memory-tuning">
+      <div style={S.meta}>{tr("settings.memory.tuningTitle")}</div>
+      <div style={S.fieldHint}>{tr("settings.memory.tuningHint")}</div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 10, marginTop: 4 }}>
+        <label style={labelStyle}>
+          <span style={S.meta}>{tr("settings.memory.mergeMaxChars")}</span>
+          <input
+            data-testid="memory-merge-max-chars"
+            type="number"
+            min={200}
+            max={20_000}
+            step={1}
+            inputMode="numeric"
+            style={inputStyle}
+            value={mergeChars}
+            onChange={(event) => setMergeChars(event.target.value)}
+          />
+          <span style={S.note}>{tr("settings.memory.mergeMaxCharsHint")}</span>
+        </label>
+        <label style={labelStyle}>
+          <span style={S.meta}>{tr("settings.memory.rerankCandidates")}</span>
+          <input
+            data-testid="memory-rerank-candidates"
+            type="number"
+            min={1}
+            max={30}
+            step={1}
+            inputMode="numeric"
+            style={inputStyle}
+            value={candidates}
+            onChange={(event) => setCandidates(event.target.value)}
+          />
+          <span style={S.note}>{tr("settings.memory.rerankCandidatesHint")}</span>
+        </label>
+        <label style={labelStyle}>
+          <span style={S.meta}>{tr("settings.memory.rerankCandidateChars")}</span>
+          <input
+            data-testid="memory-rerank-candidate-chars"
+            type="number"
+            min={100}
+            max={8_000}
+            step={1}
+            inputMode="numeric"
+            style={inputStyle}
+            value={chars}
+            onChange={(event) => setChars(event.target.value)}
+          />
+          <span style={S.note}>{tr("settings.memory.rerankCandidateCharsHint")}</span>
+        </label>
+      </div>
+      <div style={S.rowEnd}>
+        <Btn label={tr("settings.memory.tuningSave")} small primary onClick={() => void save()} />
+      </div>
+    </div>
+  );
+}
+
 export default function MemorySettingsSection({
   api,
   prefs,
@@ -52,7 +166,7 @@ export default function MemorySettingsSection({
   locations: LocationsInfo | null;
   onPrefsChange: (next: Preferences) => void;
   /** 保存当前偏好（换记忆库后要等 relocate 完成再刷新列表）。 */
-  onSavePrefs: () => Promise<void>;
+  onSavePrefs: (next?: Preferences) => Promise<void>;
   onNotice: (text: string) => void;
   onError: (error: unknown) => void;
 }): React.JSX.Element {
@@ -335,6 +449,12 @@ export default function MemorySettingsSection({
             />
           </div>
         </div>
+        <MemoryTuningSettings
+          prefs={prefs}
+          onPrefsChange={onPrefsChange}
+          onSavePrefs={onSavePrefs}
+          onError={bad}
+        />
         <div style={S.note}>{tr("settings.memory.vaultHint")}</div>
         {mem.reconciling ? <div style={S.note}>{tr("settings.memory.reconciling")}</div> : null}
         {workspaceIds.length > 1 ? (
@@ -463,7 +583,7 @@ export default function MemorySettingsSection({
             <div style={S.rowBetween}>
               <span style={S.meta}><span style={BADGE.neutral}>{categoryLabel(f.category)}</span>{f.workspaceId ? <span style={S.tag}>{f.workspaceId}</span> : null}<span style={S.tag}>{tr("settings.memory.importance", { value: f.importance })}</span>{f.tags.map((t) => <span key={t} style={S.tag}>#{t}</span>)}
                 {(mem.lastRecall?.reasons[f.id] ?? []).map((reason) => (
-                  <span key={reason} style={{ ...S.tag, color: BRAND.ochreHover, borderColor: "rgba(var(--ls-accent-rgb, 200, 118, 60),0.45)" }}>{reasonLabel(reason)}</span>
+                  <span key={reason} style={{ ...S.tag, color: BRAND.ochreHover, borderColor: BRAND.borderStrong }}>{reasonLabel(reason)}</span>
                 ))}</span>
               <span style={S.icons}>
                 {mEdit?.id === f.id ? <>

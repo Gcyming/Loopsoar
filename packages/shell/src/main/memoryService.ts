@@ -12,7 +12,6 @@
  *   · 默认 flat 的裁决依据：docs/research/memory-bench-ADR-0007.md §8（10 万条实测 sqlite-vec 无优势，
  *     且原生依赖带来 Electron ABI 重建/打包复杂度；小容量（≤2000）flat 更快更稳）。
  */
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
@@ -27,41 +26,81 @@ import {
   parseShard,
   renderMemoryMarkdown,
   renderVaultIndex,
-  retrieveMemory,
-  DEFAULT_CANDIDATE_LIMIT,
-  effectiveValue,
-  rankMemory,
-  activationOf,
-  detectExactHit,
-  sharedBigrams,
-  GHOST_IDLE_DAYS,
+  LruTokenCache,
+  annotateFailureCandidate,
+  type MemorySkillRef,
+  type ToolFailureEvidence,
   serializeShard,
   shardFileName,
   shardOf,
-  shouldRecall,
   type IndexEntry,
   type MemoryCandidate,
-  type MemoryBand,
   type MemoryFact,
   type MemoryRankingMode,
-  type RetrievalHit,
   type UsageEvent,
-  type VectorLookup,
 } from "loopsoar-core/memory";
 import type { LoopsoarPlatform } from "loopsoar-core/platform";
 import { resolveVectorBackend, type VectorBackend, type VectorBackendKind } from "./sqliteVectorBackend.js";
+import { MemoryRecallEngine } from "./memoryRecall.js";
+import {
+  DEFAULT_EMBED_TIMEOUT_MS,
+  SIDECAR_VERSION,
+  TOKEN_CACHE_CAPACITY,
+  atomicTempPath,
+  hashText,
+  normalizeExternalVectors,
+  resolvePlatformEmbedder,
+  stableFact,
+  withTimeout,
+} from "./memoryServiceSupport.js";
 
 /** 外部 embedding 注入签名（与 llama-server /v1/embeddings 同构；失败必须 throw，由服务降级）。 */
 export type MemoryEmbedder = (texts: string[]) => Promise<number[][]>;
 
+export type MemoryRerankOutcome =
+  | "idle"
+  | "no-model"
+  | "no-candidates"
+  | "success"
+  | "empty"
+  | "invalid"
+  | "timeout"
+  | "error";
+
+/** 重排适配器自身的成本/结果计数；由 MemoryService.rerankDiagnostics() 暴露。 */
+export interface MemoryRerankerDiagnostics {
+  policy: { timeoutMs: number; maxCandidates: number; maxCandidateChars: number; maxOutputTokens: number; maxIds: number };
+  calls: number;
+  requests: number;
+  succeeded: number;
+  skippedNoModel: number;
+  skippedEmptyInput: number;
+  emptyResponses: number;
+  invalidResponses: number;
+  timeouts: number;
+  errors: number;
+  sentCandidates: number;
+  inputChars: number;
+  returnedIds: number;
+  totalDurationMs: number;
+  lastDurationMs: number;
+  lastOutcome: MemoryRerankOutcome;
+  lastError?: string;
+}
+
 /**
  * 可选 LLM 重排（方案 §3.4）：只给显式搜索用。
  * 返回候选 id 的优先顺序；null/空/抛错/超时 → 调用方回退 ranker 的顺序（绝不阻断检索）。
+ * limit 是调用方本次请求的 top-k，不再由适配器硬编码为 6/16。
  */
-export type MemoryReranker = (input: {
+export type MemoryReranker = ((input: {
   query: string;
   candidates: { id: string; content: string; category: string; tags: string[]; score: number }[];
-}) => Promise<string[] | null>;
+  limit?: number;
+}) => Promise<string[] | null>) & {
+  diagnostics?: () => MemoryRerankerDiagnostics;
+  resetDiagnostics?: () => void;
+};
 
 /** 当前向量空间：hash=纯 TS 词法向量；external=外部模型（BGE-M3 等）真实语义向量。 */
 export type MemoryEmbeddingMode = "hash" | "external";
@@ -104,6 +143,40 @@ export interface MemoryServiceOptions {
   liveSessionIds?: () => string[];
   /** 可选 LLM 重排（显式搜索，候选 > limit 时触发）；缺省 = 不重排。 */
   rerank?: MemoryReranker;
+  /**
+   * 自动召回注入预算（token 估算，含标题）：默认 480。
+   * 超出时按排序顺序保留高分条目、截断/省略尾部，并可附 memory_search 按需召回提示。
+   */
+  recallTokenBudget?: number;
+  /** 自动召回单条正文最多字符数（默认 240；超出截断并附省略号）。 */
+  recallMaxContentChars?: number;
+  /** 单条记忆合并后的最大字符数（默认 5000）；超出保留为两条，不再截断正文。 */
+  mergeMaxChars?: number;
+  /** 显式搜索送给重排器的候选上限（默认 30）。 */
+  rerankMaxCandidates?: number;
+  /** 送给重排器的单条候选最大字符数（默认 400），控制提示词成本。 */
+  rerankMaxCandidateChars?: number;
+  /** MMR 多样性系数（0..1，默认 0.72；1=关闭 MMR 只按分数）。 */
+  recallDiversity?: number;
+  /** 自动召回近似去重阈值（默认 0.92）；相似度达到阈值的后续条目被丢弃。 */
+  recallDedupeSimilarity?: number;
+  /** 每个 category 在自动召回中最多条数（默认 3；0=不限）。 */
+  recallMaxPerCategory?: number;
+  /** 置信度权重（0..1，默认 0.12；0=关闭）。 */
+  recallConfidenceWeight?: number;
+  /** 时间衰减（新近度）权重（0..1，默认 0.18；0=关闭）。 */
+  recallFreshnessWeight?: number;
+  /** 时间衰减半衰期（天，默认 30）。 */
+  recallFreshnessHalfLifeDays?: number;
+  /** 查询扩展开关（默认 true）：离线同义词扩展，显式搜索和自动召回共用。 */
+  queryExpansion?: boolean;
+  /** 预算节选时附「按需 memory_search」提示（默认 true；未节选不附）。 */
+  onDemandRecallHint?: boolean;
+  /**
+   * 技能目录只读投影（可选；真实装配可传 () => skills.list()）。
+   * 用于：失败证据自动打 `skill:<id>` 标签；查询命中技能时追加标签增强召回。
+   */
+  skillCatalog?: () => readonly MemorySkillRef[];
 }
 
 /** 向量诊断信息（设置·诊断/基准报告/测试用）。 */
@@ -122,12 +195,7 @@ export interface MemoryVectorStats {
   externalIndexSize: number;
 }
 
-const DEFAULT_EMBED_TIMEOUT_MS = 3_000;
-/** 显式搜索给 LLM 重排的候选池上限（方案 §3.4：30–50 条候选里选 top-k）。 */
-const RERANK_POOL = 30;
-
-/** sidecar（usage.json）版本：只放易变字段与使用事件，随时可删可重建。 */
-const SIDECAR_VERSION = 1;
+let tempFileSeq = 0;
 
 interface RuntimeEntry {
   accessCount: number;
@@ -139,61 +207,6 @@ interface Sidecar {
   version: number;
   runtime: Record<string, RuntimeEntry>;
   usage: Record<string, UsageEvent[]>;
-}
-
-/** 内容指纹：用于增量写，避免每次召回/捕获都重写全部 md。 */
-function hashText(text: string): string {
-  return createHash("sha1").update(text).digest("hex");
-}
-
-/** 索引里存的 fact：剥掉易变字段，避免每次召回/记录使用都重写分片。 */
-function stableFact(fact: MemoryFact): MemoryFact {
-  return { ...fact, accessCount: 0, lastAccessed: fact.timestamp, confidence: 0.6 };
-}
-
-/** 从平台适配层解析 embed 能力；缺失/未实现时返回 null（不抛，交由 hash 降级）。 */
-function resolvePlatformEmbedder(platform: LoopsoarPlatform | undefined): MemoryEmbedder | null {
-  const adapter = platform?.embed as { embed?: unknown } | undefined;
-  if (!adapter || typeof adapter.embed !== "function") return null;
-  return (texts: string[]) => (adapter.embed as (input: string[]) => Promise<number[][]>).call(adapter, texts);
-}
-
-/** 超时包装：本地模型不可用时必须在有限时间内失败并降级，不能挂住记忆加载。 */
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`${label} 超时（${timeoutMs}ms）`)), timeoutMs);
-    timer.unref?.();
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (err) => {
-        clearTimeout(timer);
-        reject(err);
-      },
-    );
-  });
-}
-
-/** 把外部 embedding 返回值规整为 Float32Array（校验数量/维度/有限值；不合法返回 null → 降级）。 */
-function normalizeExternalVectors(raw: unknown, expectedCount: number): { dim: number; vectors: Float32Array[] } | null {
-  if (!Array.isArray(raw) || raw.length !== expectedCount) return null;
-  const vectors: Float32Array[] = [];
-  let dim = 0;
-  for (const item of raw) {
-    if (!Array.isArray(item) || item.length === 0) return null;
-    if (dim === 0) dim = item.length;
-    else if (item.length !== dim) return null;
-    const vector = new Float32Array(item.length);
-    for (let i = 0; i < item.length; i++) {
-      const value = Number(item[i]);
-      if (!Number.isFinite(value)) return null;
-      vector[i] = value;
-    }
-    vectors.push(vector);
-  }
-  return { dim, vectors };
 }
 
 export class MemoryService {
@@ -214,6 +227,8 @@ export class MemoryService {
   /** vault 内容指纹（id → 路径 + hash）：save 只写变化的那几个文件。 */
   private lastWritten = new Map<string, string>();
   private lastIndexHash = "";
+  /** 上次写出的 sidecar 内容哈希：只有运行时遥测或条目变化才重写整份文件。 */
+  private lastSidecarHash = "";
   /** vault 内容索引（id → 路径 + 内容哈希 + 解析结果）：可丢弃缓存，md 才是真相。 */
   private indexEntries = new Map<string, IndexEntry>();
   /** 本次改动过的分片：只重写这些文件。 */
@@ -221,14 +236,24 @@ export class MemoryService {
   /** 后台核对（索引快路径）：启动后与磁盘逐文件对哈希。 */
   private reconcilePromise: Promise<void> | null = null;
   /** vault 监听：外部编辑（Obsidian 等）实时同步，不必重启。 */
-  private watcher: fs.FSWatcher | null = null;
+  private watchers: fs.FSWatcher[] = [];
   private watcherTimer: NodeJS.Timeout | null = null;
   private pendingPaths = new Set<string>();
-  /** BM25 token 缓存：跨查询复用不变记忆的分词结果（按内容+标签指纹校验）。 */
-  private readonly tokenCache = new Map<string, { source: string; tokens: readonly string[] }>();
+  /** BM25 token 缓存：跨查询复用不变记忆的分词结果（按内容+标签指纹校验；带上限 LRU）。 */
+  private readonly tokenCache = new LruTokenCache(TOKEN_CACHE_CAPACITY);
+  /** 检索引擎：召回排序、查询扩展缓存与显式混合检索。 */
+  private readonly recall: MemoryRecallEngine;
+  /** 写盘/索引刷盘的串行队列：避免并发 save 交错覆盖与共享 .tmp 冲突。 */
+  private saveChain: Promise<void> = Promise.resolve();
+  /** 还在排队、尚未开始的那一趟保存：期间到达的 save 都并进这一趟。 */
+  private pendingSave: Promise<void> | null = null;
+  private indexFlushChain: Promise<void> = Promise.resolve();
+  /** 监听代次：stopWatcher/relocate 后使旧的 watcher timer/in-flight flush 失效。 */
+  private watchEpoch = 0;
+  private disposed = false;
 
   constructor(private opts: MemoryServiceOptions) {
-    this.store = new MemoryStore({ capacity: opts.capacity, agentId: opts.agentId });
+    this.store = new MemoryStore({ capacity: opts.capacity, agentId: opts.agentId, mergeMaxChars: opts.mergeMaxChars });
     this.hashDim = Number.isInteger(opts.vectorDim) && (opts.vectorDim as number) > 0 ? (opts.vectorDim as number) : DEFAULT_EMBED_DIM;
     const resolved = resolveVectorBackend({
       requested: opts.vectorBackend,
@@ -241,6 +266,16 @@ export class MemoryService {
     this.backendNote = resolved.note;
     this.embedFn = opts.embed ?? resolvePlatformEmbedder(opts.platform);
     this.embedTimeoutMs = opts.embedTimeoutMs ?? DEFAULT_EMBED_TIMEOUT_MS;
+    this.recall = new MemoryRecallEngine({
+      store: this.store,
+      config: opts,
+      hashDim: this.hashDim,
+      hashIndex: this.hashIndex,
+      tokenCache: this.tokenCache,
+      externalVectors: () => this.externalVectors,
+      embedTexts: (texts) => this.embedTexts(texts),
+      scheduleSave: () => this.scheduleSave(),
+    });
   }
 
   get filePath(): string {
@@ -250,15 +285,22 @@ export class MemoryService {
   /** 切换存储路径（设置里改了记忆库位置后调用）：先保存旧库，再指向新库并加载。 */
   async relocate(filePath: string): Promise<void> {
     this.stopWatcher();
+    this.watchEpoch += 1;
     if (this.reconcilePromise) await this.reconcilePromise;
+    // 等旧库的索引刷盘/保存队列落定后再切路径，避免旧路径的异步写串到新库。
+    await this.indexFlushChain.catch(() => undefined);
+    await this.saveChain.catch(() => undefined);
     await this.save();
     this.opts = { ...this.opts, filePath };
     this.lastWritten = new Map();
     this.lastIndexHash = "";
+    this.lastSidecarHash = "";
     this.indexEntries = new Map();
     this.touchedShards = new Set();
     this.tokenCache.clear();
-    this.store = new MemoryStore({ capacity: this.opts.capacity, agentId: this.opts.agentId });
+    this.recall.resetCaches();
+    this.store = new MemoryStore({ capacity: this.opts.capacity, agentId: this.opts.agentId, mergeMaxChars: this.opts.mergeMaxChars });
+    this.recall.setStore(this.store);
     this.loaded = false;
     // 换库时重新给本地模型一次机会（可能刚启动）
     this.externalDisabled = false;
@@ -373,7 +415,7 @@ export class MemoryService {
    */
   private async reconcileAll(): Promise<void> {
     try {
-      await this.reconcileAllInner();
+      if (!this.disposed) await this.reconcileAllInner();
     } catch (err) {
       console.warn("[Loopsoar] 记忆后台核对失败（下次启动会重试）", err);
     } finally {
@@ -382,6 +424,7 @@ export class MemoryService {
   }
 
   private async reconcileAllInner(): Promise<void> {
+    if (this.disposed) return;
     const factsDir = path.join(this.vaultPath, "facts");
     const archiveDir = path.join(this.vaultPath, "archive");
     const byPath = new Map<string, { id: string; entry: IndexEntry }>();
@@ -402,9 +445,10 @@ export class MemoryService {
           const name = names[cursor++] as string;
           const file = path.join(dir, name);
           const rel = `${relDir}/${name}`;
-          presentPaths.add(rel);
           try {
             const text = await fs.promises.readFile(file, "utf8");
+            if (this.disposed) return;
+            presentPaths.add(rel);
             const hash = hashText(text);
             const cached = byPath.get(rel);
             if (cached && cached.entry.hash === hash) continue;
@@ -422,13 +466,20 @@ export class MemoryService {
             changedFacts.push(fact);
             changed = true;
           } catch (err) {
-            console.warn(`[Loopsoar] 后台核对读取失败：${rel}`, err);
+            // 目录扫描与读取之间文件被外部删除是正常竞态：不记为 present，
+            // 后面的索引清理会移除该条目；也不用每次都打一条假故障日志。
+            // 但 EACCES/EBUSY 等瞬时失败不代表文件已删，仍标记为 present，避免误删记忆。
+            if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") {
+              presentPaths.add(rel);
+              console.warn(`[Loopsoar] 后台核对读取失败：${rel}`, err);
+            }
           }
         }
       };
       await Promise.all(Array.from({ length: Math.min(8, Math.max(1, names.length)) }, worker));
     }
 
+    if (this.disposed) return;
     for (const [id, entry] of [...this.indexEntries]) {
       if (presentPaths.has(entry.path)) continue;
       this.store.removeAnywhere(id);
@@ -446,54 +497,80 @@ export class MemoryService {
         this.externalVectors?.delete(id);
       }
     }
-    await this.flushIndex();
+    if (!this.disposed) await this.flushIndex();
   }
 
-  /** vault 监听：外部编辑实时同步（Windows/macOS 支持递归；失败则退化为重启生效）。 */
+  /** vault 监听：直接监听扁平的 facts/archive，降低 Windows 递归监听与批量写盘相互拖慢。 */
   private startWatcher(): void {
-    if (this.watcher) return;
-    try {
-      fs.mkdirSync(this.vaultPath, { recursive: true });
-      this.watcher = fs.watch(this.vaultPath, { recursive: true }, (_event, filename) => {
-        if (!filename) return;
-        const rel = filename.toString().replace(/\\/g, "/");
-        if (!rel.endsWith(".md") || rel === "index.md") return;
-        this.pendingPaths.add(rel);
-        if (this.watcherTimer) clearTimeout(this.watcherTimer);
-        this.watcherTimer = setTimeout(() => {
-          void this.flushWatcher().catch((err) => console.warn("[Loopsoar] 外部编辑同步失败", err));
-        }, 400);
-        this.watcherTimer.unref?.();
-      });
-    } catch (err) {
-      console.warn("[Loopsoar] 记忆目录监听不可用（外部编辑需重启生效）", err);
+    if (this.disposed || this.watchers.length > 0) return;
+    const epoch = this.watchEpoch;
+    const enqueue = (folder: string, filename: string | Buffer | null): void => {
+      if (this.disposed || epoch !== this.watchEpoch || this.watchers.length === 0 || !filename) return;
+      const name = filename.toString().replace(/\\/g, "/");
+      if (!name.endsWith(".md") || name.includes("/")) return;
+      this.pendingPaths.add(`${folder}/${name}`);
+      if (this.watcherTimer) clearTimeout(this.watcherTimer);
+      this.watcherTimer = setTimeout(() => {
+        this.watcherTimer = null;
+        if (this.disposed || epoch !== this.watchEpoch) return;
+        void this.flushWatcher(epoch).catch((err) => {
+          if (!this.disposed && epoch === this.watchEpoch) console.warn("[Loopsoar] 外部编辑同步失败", err);
+        });
+      }, 400);
+      this.watcherTimer.unref?.();
+    };
+    for (const folder of ["facts", "archive"] as const) {
+      try {
+        const dir = path.join(this.vaultPath, folder);
+        fs.mkdirSync(dir, { recursive: true });
+        this.watchers.push(fs.watch(dir, { recursive: false }, (_event, filename) => enqueue(folder, filename)));
+      } catch (err) {
+        console.warn(`[Loopsoar] 记忆目录监听不可用（${folder}，外部编辑需重启生效）`, err);
+      }
     }
   }
 
-  private async flushWatcher(): Promise<void> {
+  private async flushWatcher(epoch = this.watchEpoch): Promise<void> {
+    if (this.disposed || epoch !== this.watchEpoch || this.watchers.length === 0) return;
     const paths = [...this.pendingPaths];
     this.pendingPaths.clear();
     if (paths.length === 0) return;
+    // 外部把整个 vault 删掉（或测试清理目录）时不能反向重建索引目录，否则会留下幽灵数据。
+    if (!fs.existsSync(this.vaultPath)) {
+      this.stopWatcher();
+      return;
+    }
     const changedFacts: MemoryFact[] = [];
     const removedIds: string[] = [];
     for (const rel of paths) {
-      const result = await this.reconcilePath(rel);
+      if (this.disposed || epoch !== this.watchEpoch) return;
+      const result = await this.reconcilePath(rel, epoch);
+      if (this.disposed || epoch !== this.watchEpoch) return;
       if (result.fact) changedFacts.push(result.fact);
       if (result.removedId) removedIds.push(result.removedId);
     }
     if (changedFacts.length > 0) await this.indexFacts(changedFacts);
+    if (this.disposed || epoch !== this.watchEpoch) return;
     for (const id of removedIds) {
       this.hashIndex.remove(id);
       this.externalVectors?.delete(id);
+    }
+    if (!fs.existsSync(this.vaultPath)) {
+      this.stopWatcher();
+      return;
     }
     if (changedFacts.length > 0 || removedIds.length > 0) await this.flushIndex();
   }
 
   /** 单个文件的外部变更：改/新建 → 解析并 upsert；删除 → 移除。 */
-  private async reconcilePath(rel: string): Promise<{ fact?: MemoryFact; removedId?: string }> {
-    const file = path.join(this.vaultPath, rel);
+  private async reconcilePath(rel: string, epoch = this.watchEpoch): Promise<{ fact?: MemoryFact; removedId?: string }> {
+    const vaultRoot = path.resolve(this.vaultPath);
+    const file = path.resolve(vaultRoot, rel);
+    // watcher 的 filename 是外部输入：不允许逃出 vault 根目录。
+    if (file !== vaultRoot && !file.startsWith(`${vaultRoot}${path.sep}`)) return {};
     try {
       const text = await fs.promises.readFile(file, "utf8");
+      if (this.disposed || epoch !== this.watchEpoch) return {};
       const hash = hashText(text);
       const entry = [...this.indexEntries.entries()].find(([, item]) => item.path === rel);
       if (entry && entry[1].hash === hash) return {};
@@ -510,6 +587,7 @@ export class MemoryService {
       this.lastWritten.set(fact.id, `${file}\u0000${hash}`);
       return { fact };
     } catch (err) {
+      if (this.disposed || epoch !== this.watchEpoch) return {};
       if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
         console.warn(`[Loopsoar] 同步外部编辑失败：${rel}`, err);
         return {};
@@ -526,10 +604,17 @@ export class MemoryService {
 
   /** 停止监听（换库时先调用，避免旧库事件串到新库）。 */
   private stopWatcher(): void {
+    this.watchEpoch += 1;
     if (this.watcherTimer) clearTimeout(this.watcherTimer);
     this.watcherTimer = null;
-    this.watcher?.close();
-    this.watcher = null;
+    this.pendingPaths.clear();
+    for (const watcher of this.watchers.splice(0)) {
+      try {
+        watcher.close();
+      } catch {
+        // 已关闭
+      }
+    }
   }
 
   private hasVaultNotes(factsDir: string, archiveDir: string): boolean {
@@ -689,23 +774,34 @@ export class MemoryService {
     await this.flushIndex();
   }
 
+  /** 串行刷盘：并发 save 不会交错覆盖分片；单次失败保留脏标记，下一次 save 重试。 */
+  private flushIndex(): Promise<void> {
+    const run = this.indexFlushChain.then(() => this.flushIndexNow());
+    this.indexFlushChain = run.catch(() => undefined);
+    return run;
+  }
+
   /** 把改动过的分片落盘；分片互相独立，单条记忆只重写一个文件。 */
-  private async flushIndex(): Promise<void> {
-    if (this.touchedShards.size === 0) return;
+  private async flushIndexNow(): Promise<void> {
+    if (this.disposed || this.touchedShards.size === 0) return;
+    const pending = [...this.touchedShards];
+    this.touchedShards.clear();
     const shards = new Map<number, Record<string, IndexEntry>>();
-    for (const index of this.touchedShards) shards.set(index, {});
+    for (const index of pending) shards.set(index, {});
+    // 以 flush 开始时的最新 indexEntries 快照写盘；期间新增的 touched 留在集合里，等下一次 flush。
     for (const [id, entry] of this.indexEntries) {
       const bucket = shards.get(shardOf(id));
       if (bucket) bucket[id] = entry;
     }
     for (const [index, entries] of shards) {
+      if (this.disposed) return;
       try {
         await this.writeAtomic(path.join(this.indexDir, shardFileName(index)), serializeShard(entries));
       } catch (err) {
+        if (!this.disposed) this.touchedShards.add(index);
         console.warn(`[Loopsoar] 记忆索引写入失败（可重建）：${path.basename(shardFileName(index))}`, err);
       }
     }
-    this.touchedShards.clear();
   }
 
   private async readLegacyJson(legacyPath: string): Promise<{ facts?: MemoryFact[]; archived?: MemoryFact[] }> {
@@ -764,7 +860,21 @@ export class MemoryService {
    * 增量落盘：内容没变的文件不重写（读取/召回只改 sidecar 里的遥测）；
    * 写入仍是 tmp → fsync → rename，单文件原子。
    */
-  async save(): Promise<void> {
+  save(): Promise<void> {
+    // 串行化完整保存（md/sidecar/index），避免并发 add/capture 的快照交错或共享临时文件。
+    // 已有一趟还在排队（尚未取快照）时直接并入它：add() 在改动 store 之后才调 save()，
+    // 所以这一趟开始时的快照必然包含本次改动；N 个并发 add 不再排成 N 趟全库落盘。
+    if (this.pendingSave) return this.pendingSave;
+    const run = this.saveChain.then(() => {
+      this.pendingSave = null;
+      return this.saveNow();
+    });
+    this.pendingSave = run;
+    this.saveChain = run.catch(() => undefined);
+    return run;
+  }
+
+  private async saveNow(): Promise<void> {
     const snapshot = this.store.snapshot();
     const written = await this.writeVault(snapshot.facts, snapshot.archived);
     await this.writeSidecar(snapshot);
@@ -776,6 +886,8 @@ export class MemoryService {
     archived: readonly MemoryFact[],
   ): Promise<Map<string, { file: string; hash: string }>> {
     const seen = new Map<string, string>();
+    // 本趟已占用的路径（集合判重，避免逐条线性扫描 seen 造成 O(n²)）。
+    const used = new Set<string>();
     const written = new Map<string, { file: string; hash: string }>();
     for (const [list, dir] of [
       [facts, "facts"],
@@ -787,10 +899,11 @@ export class MemoryService {
         const name = previous ? path.basename(previous) : memoryFileName(fact);
         let file = path.join(this.vaultPath, dir, name);
         // 同名不同条目（同一天、同标题）时用 id 后缀去重，保证不覆盖
-        if ([...seen.values()].some((token) => token.split("\u0000")[0] === file)) {
+        if (used.has(file)) {
           const suffix = fact.id.replace(/[^\w-]/g, "").slice(0, 8) || "dup";
           file = path.join(this.vaultPath, dir, name.replace(/\.md$/i, `-${suffix}.md`));
         }
+        used.add(file);
         const text = factToMarkdown(fact);
         const hash = hashText(text);
         const token = `${file}\u0000${hash}`;
@@ -800,11 +913,13 @@ export class MemoryService {
         await this.writeAtomic(file, text);
       }
     }
-    // 库里已不存在的条目（删除 / 归档移动后的旧位置）要清理，否则会「复活」
+    // 库里已不存在的条目（删除）以及同 id 改路径（归档移动/改名）的旧文件都要清理，否则会「复活」。
     for (const [id, previous] of this.lastWritten) {
-      if (seen.has(id)) continue;
+      const previousFile = previous.split("\u0000")[0];
+      const current = seen.get(id);
+      if (current && current.split("\u0000")[0] === previousFile) continue;
       try {
-        fs.unlinkSync(previous.split("\u0000")[0]);
+        fs.unlinkSync(previousFile);
       } catch {
         // 文件已不存在
       }
@@ -834,24 +949,40 @@ export class MemoryService {
       };
     }
     const sidecar: Sidecar = { version: SIDECAR_VERSION, runtime, usage: snapshot.usage ?? {} };
-    await this.writeAtomic(this.sidecarPath, JSON.stringify(sidecar, null, 2));
+    const text = JSON.stringify(sidecar, null, 2);
+    const hash = hashText(text);
+    // 运行时遥测（访问计数等）多数保存并不变化：内容相同就不重写整份 sidecar。
+    if (hash === this.lastSidecarHash) return;
+    await this.writeAtomic(this.sidecarPath, text);
+    this.lastSidecarHash = hash;
   }
 
   private async writeAtomic(file: string, text: string): Promise<void> {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
-    await this.opts.platform.fs.writeFileUtf8(tmp, text);
+    // 每次用唯一临时文件：并发写同一目标时不会互相覆盖/rename 掉对方的 .tmp。
+    tempFileSeq += 1;
+    const tmp = atomicTempPath(this.vaultPath, file, tempFileSeq);
     try {
-      const fd = fs.openSync(tmp, "r+");
+      await this.opts.platform.fs.writeFileUtf8(tmp, text);
       try {
-        fs.fsyncSync(fd);
-      } finally {
-        fs.closeSync(fd);
+        const fd = fs.openSync(tmp, "r+");
+        try {
+          fs.fsyncSync(fd);
+        } finally {
+          fs.closeSync(fd);
+        }
+      } catch {
+        // 某些文件系统不支持 fsync：继续 rename，不让写记忆失败
       }
-    } catch {
-      // 某些文件系统不支持 fsync：继续 rename，不让写记忆失败
+      fs.renameSync(tmp, file);
+    } catch (err) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        // 临时文件可能尚未创建或已被清理
+      }
+      throw err;
     }
-    fs.renameSync(tmp, file);
   }
 
   /**
@@ -863,9 +994,19 @@ export class MemoryService {
     const facts = this.store.list({ includeArchived: true, includeInvalidated: true });
     const text = renderMemoryMarkdown(facts, { generatedAt: Date.now() });
     fs.mkdirSync(path.dirname(target), { recursive: true });
-    const tmp = `${target}.tmp`;
-    await this.opts.platform.fs.writeFileUtf8(tmp, text);
-    fs.renameSync(tmp, target);
+    tempFileSeq += 1;
+    const tmp = `${target}.${process.pid}.${tempFileSeq}.tmp`;
+    try {
+      await this.opts.platform.fs.writeFileUtf8(tmp, text);
+      fs.renameSync(tmp, target);
+    } catch (err) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        // ignore cleanup failure
+      }
+      throw err;
+    }
     return { path: target, bytes: Buffer.byteLength(text), count: facts.length };
   }
 
@@ -921,7 +1062,7 @@ export class MemoryService {
   }
 
   /** 后台巩固（D3 后半）：合并近似重复 + 归档长期未用条目；返回报告。 */
-  async consolidate(workspaceId?: string): Promise<{ merged: number; archived: string[]; scanned: number }> {
+  async consolidate(workspaceId?: string): Promise<ReturnType<MemoryStore["consolidate"]>> {
     const report = this.store.consolidate(Date.now(), workspaceId ? { workspaceId } : {});
     if (report.merged > 0 || report.archived.length > 0) {
       await this.save();
@@ -943,11 +1084,13 @@ export class MemoryService {
   }
 
   private scheduleSave(): void {
-    if (this.saveTimer) return;
+    if (this.disposed || this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
-      void this.save();
+      if (this.disposed) return;
+      void this.save().catch((err) => console.warn("[Loopsoar] 记忆延迟保存失败（下次写入会重试）", err));
     }, 500);
+    this.saveTimer.unref?.();
   }
 
   list(opts?: {
@@ -968,7 +1111,7 @@ export class MemoryService {
   }
 
   async add(candidate: MemoryCandidate): Promise<MemoryFact> {
-    const fact = this.store.add(candidate);
+    const fact = this.store.add(this.enrichCandidate(candidate));
     await this.save();
     await this.indexFacts([fact]);
     return fact;
@@ -1008,291 +1151,103 @@ export class MemoryService {
 
   /** 释放向量后端资源（sqlite-vec 的连接；flat 无操作）。应用退出/测试清理时调用。 */
   dispose(): void {
+    this.disposed = true;
     this.stopWatcher();
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    if (this.watcherTimer) {
+      clearTimeout(this.watcherTimer);
+      this.watcherTimer = null;
+    }
     this.hashIndex.close();
   }
 
-  /**
-   * 召回提示词片段（供 ChatService 注入 volatile 段）。
-   * 门控开启时（默认）：core recallGate 无信号命中 → 返回 ""，即不检索、不注入。
-   * 说明：召回注入保持 v1 的关键词路径（store.recall），混合检索用于显式 search / searchAsync，
-   * 避免自动注入的行为随向量权重变化而漂移（行为可回归、可对照）。
-   */
+  /** 自动召回提示词片段（委托检索引擎，门控/排序/预算行为不变）。 */
   recallPrompt(text: string, workspaceId?: string): string {
-    if (this.recallGateEnabled() && !shouldRecall(text).hit) {
-      // 门控未命中 = 本次没有召回：清空上次理由，避免面板把「上次为什么召回」当成这次。
-      this.lastRecall = { at: Date.now(), reasons: {} };
-      return "";
-    }
-    const mode = this.opts.rankingMode?.() ?? "hybrid";
-    // similarity = 旧行为（零回归，也用于做 A/B 对照）；不需要图信号。
-    if (mode === "similarity") {
-      const result = this.store.recallPromptWithHits(text, 6, workspaceId ? { workspaceId } : {});
-      this.rememberRecall(result.hits);
-      return result.text;
-    }
-    // 每次召回重置邻居缓存：记忆可能在两次同 query 召回之间新增/改链，不能复用上一次的邻居表。
-    this.neighborCache = null;
-    // 一次召回内共享快照：usage / 存活会话 / 邻居集合都不按 fact 重复计算。
-    const context = {
-      query: text,
-      usage: this.store.usageSnapshot(),
-      live: new Set(this.opts.liveSessionIds?.() ?? this.liveSessionIds?.() ?? []),
-      neighbors: this.neighborIds(text),
-    };
-    const result = this.store.recallPromptWithHits(text, 6, {
-      ...(workspaceId ? { workspaceId } : {}),
-      ranking: { mode, signal: (fact) => this.rankingSignalOf(fact, context) },
-    });
-    this.rememberRecall(result.hits);
-    return result.text;
+    return this.recall.recallPrompt(text, workspaceId);
   }
 
-  /** 缓存「最近一次自动召回」的命中理由（Fact id → reasons），供设置·记忆面板解释。 */
-  private lastRecall: { at: number; reasons: Record<string, string[]> } | null = null;
-  private rememberRecall(hits: readonly { fact: MemoryFact; reasons: string[] }[]): void {
-    const reasons: Record<string, string[]> = {};
-    for (const hit of hits) reasons[hit.fact.id] = [...hit.reasons];
-    this.lastRecall = { at: Date.now(), reasons };
+  /** 查询扩展/token 缓存诊断（测试与性能排查）。 */
+  retrievalCacheStats(): ReturnType<MemoryRecallEngine["retrievalCacheStats"]> {
+    return this.recall.retrievalCacheStats();
   }
 
-  /** 最近一次自动召回的理由快照（空对象 = 上次召回过但无命中/被门控挡住）。 */
-  lastRecallReasons(): { at: number; reasons: Record<string, string[]> } | null {
-    return this.lastRecall;
+  /** 重排观测：引擎侧生效/回退计数 + 适配器侧请求/解析/超时计数。 */
+  rerankDiagnostics(): ReturnType<MemoryRecallEngine["rerankDiagnostics"]> {
+    return this.recall.rerankDiagnostics();
   }
 
   /**
-   * 召回排序信号（方案 P1）：ACT-R 激活值 + 1 跳图邻居 + 层级。
-   * 邻居只来自「词法命中」的事实（不递归扩散），避免把整张图塞进候选；
-   * L3（90 天未用且无存活会话）默认被 ranker 排除，exact 命中才放行。
+   * 在线调整记忆预算/合并容量（设置保存后即时生效）：
+   * mergeMaxChars 写入当前 store；重排候选数/单条字符数写入召回引擎配置。
    */
-  private rankingSignalOf(
-    fact: MemoryFact,
-    context: { query: string; usage: Record<string, UsageEvent[]>; live: Set<string>; neighbors: Set<string> },
-  ): { activation: number; graph: number; band: MemoryBand; exact: boolean } {
-    const now = Date.now();
-    const activation = activationOf(`fact:${fact.id}`, fact.lastAccessed, fact.importance, now, context.usage);
-    const sessionId = fact.provenance?.sessionId;
-    let band: MemoryBand;
-    if (sessionId && context.live.has(sessionId)) band = "L1";
-    else {
-      const idleDays = Math.max(0, (now - fact.lastAccessed) / 86_400_000);
-      band = idleDays > GHOST_IDLE_DAYS ? "L3" : "L2";
+  configure(patch: { mergeMaxChars?: number; rerankMaxCandidates?: number; rerankMaxCandidateChars?: number }): void {
+    const next = { ...this.opts };
+    if (typeof patch.mergeMaxChars === "number" && Number.isFinite(patch.mergeMaxChars) && patch.mergeMaxChars > 0) {
+      next.mergeMaxChars = Math.floor(patch.mergeMaxChars);
+      this.store.setMergeMaxChars(next.mergeMaxChars);
     }
-    const graph = context.neighbors.has(fact.id) ? 1 : 0;
-    return { activation, graph, band, exact: detectExactHit(context.query, fact.content, fact.tags) };
+    if (
+      typeof patch.rerankMaxCandidates === "number" &&
+      Number.isFinite(patch.rerankMaxCandidates) &&
+      patch.rerankMaxCandidates > 0
+    ) {
+      next.rerankMaxCandidates = Math.floor(patch.rerankMaxCandidates);
+    }
+    if (
+      typeof patch.rerankMaxCandidateChars === "number" &&
+      Number.isFinite(patch.rerankMaxCandidateChars) &&
+      patch.rerankMaxCandidateChars > 0
+    ) {
+      next.rerankMaxCandidateChars = Math.floor(patch.rerankMaxCandidateChars);
+    }
+    this.opts = next;
+    this.recall.configure({
+      rerankMaxCandidates: next.rerankMaxCandidates,
+      rerankMaxCandidateChars: next.rerankMaxCandidateChars,
+    });
   }
 
-  /** 词法命中的事实 → 1 跳邻居集合（links + backlinks），缓存一次召回内多次调用。 */
-  private neighborCache: { query: string; ids: Set<string> } | null = null;
-  private neighborIds(query: string): Set<string> {
-    if (this.neighborCache && this.neighborCache.query === query) return this.neighborCache.ids;
-    const facts = this.store.list({});
-    const seeds = new Set<string>();
-    for (const fact of facts) {
-      const tagHit = fact.tags.some((tag) => query.includes(tag));
-      if (!tagHit && sharedBigrams(query, fact.content) === 0) continue;
-      seeds.add(fact.id);
-    }
-    const ids = new Set<string>();
-    for (const fact of facts) {
-      if (!seeds.has(fact.id)) continue;
-      for (const id of fact.links) ids.add(id);
-      for (const id of fact.backlinks) ids.add(id);
-    }
-    ids.delete("");
-    this.neighborCache = { query, ids };
-    return ids;
+  /** 最近一次自动召回的 token 预算/节选元数据。 */
+  lastRecallMeta(): ReturnType<MemoryRecallEngine["lastRecallMeta"]> {
+    return this.recall.lastRecallMeta();
   }
 
-  /** 壳层在会话存储就绪后注入存活会话（L1 判定）；未注入时按 provenance 判 L1。 */
-  private liveSessionIds: (() => string[]) | null = null;
+  /** 最近一次自动召回的理由快照。 */
+  lastRecallReasons(): ReturnType<MemoryRecallEngine["lastRecallReasons"]> {
+    return this.recall.lastRecallReasons();
+  }
+
+  /** 注入存活会话（L1 判定）。 */
   setLiveSessionProvider(provider: () => string[]): void {
-    this.liveSessionIds = provider;
+    this.recall.setLiveSessionProvider(provider);
   }
 
-  /** 注入/替换 LLM 重排器（壳层在模型可用时装配；缺省 = 不重排）。 */
-  private reranker: MemoryReranker | null = null;
+  /** 注入/替换 LLM 重排器。 */
   setReranker(reranker: MemoryReranker | null): void {
-    this.reranker = reranker;
+    this.recall.setReranker(reranker);
   }
 
-  /** 召回门控是否生效（默认开启；显式 recallGate:false 才关闭，便于测试/兼容对照）。 */
-  private recallGateEnabled(): boolean {
-    return this.opts.recallGate !== false;
-  }
-
-  /**
-   * 显式检索（memory_search 工具用）：不走召回门控——模型/用户明确要求搜索时应当拿到结果。
-   * 四阶段检索：门控（显式搜索跳过）→ BM25 候选 → hash 向量重排 → 阈值 + limit。
-   * 保持同步签名（工具执行链路不变）；需要真实语义向量时用 searchAsync()。
-   */
+  /** 显式检索（memory_search 工具用）；同步 hash 混合检索。 */
   search(query: string, limit = 6, workspaceId?: string): { fact: MemoryFact; score: number }[] {
-    const safeLimit = this.clampLimit(limit);
-    const facts = this.store.list(workspaceId ? { workspaceId } : {});
-    if (facts.length === 0) return [];
-    const lookup: VectorLookup = (id) => this.hashIndex.get(id);
-    // 候选仍由四阶段检索（BM25 → 向量）产生；排序统一交给 rankMemory（方案 P1：显式搜索共用 ranker）。
-    const hits = retrieveMemory({
-      query,
-      docs: facts,
-      vectors: lookup,
-      vectorDim: this.hashDim,
-      limit: DEFAULT_CANDIDATE_LIMIT,
-      minScore: -1, // 候选阶段不做阈值，阈值/排序由 ranker 统一处理
-      tokenCache: this.tokenCache,
-    });
-    return this.rankExplicit(query, facts, hits, safeLimit);
+    return this.recall.search(query, limit, workspaceId);
   }
 
-  /**
-   * 显式搜索排序（方案 P1）：候选沿用 BM25+向量，排序走同一个 rankMemory。
-   * 与自动召回的区别：关闭资格门槛（用户主动搜索允许弱相关）、放行 L3（rehydrate 后参与）、top-k 更大。
-   */
-  private rankExplicit(
-    query: string,
-    facts: readonly MemoryFact[],
-    hits: readonly RetrievalHit[],
-    limit: number,
-    opts: { touch?: boolean } = {},
-  ): { fact: MemoryFact; score: number }[] {
-    const byId = new Map(facts.map((fact) => [fact.id, fact]));
-    const now = Date.now();
-    this.neighborCache = null;
-    const context = {
-      query,
-      usage: this.store.usageSnapshot(),
-      live: new Set(this.opts.liveSessionIds?.() ?? this.liveSessionIds?.() ?? []),
-      neighbors: this.neighborIds(query),
-    };
-    const candidates = [];
-    for (const hit of hits) {
-      const fact = byId.get(hit.id);
-      if (!fact) continue;
-      const signal = this.rankingSignalOf(fact, context);
-      candidates.push({
-        id: fact.id,
-        // 关键词 + 向量合成相似度（保留语义重排信号，钳到 0..1）
-        similarity: Math.max(0, Math.min(1, hit.keywordScore + 0.5 * Math.max(0, hit.vectorScore))),
-        value: effectiveValue(fact, now),
-        tagHit: fact.tags.some((tag) => query.includes(tag)),
-        exact: signal.exact,
-        activation: signal.activation,
-        graph: signal.graph,
-        band: signal.band,
-      });
-    }
-    const ranked = rankMemory(candidates, {
-      mode: this.opts.rankingMode?.() ?? "hybrid",
-      limit,
-      minScore: 0.02,
-      requireQualification: false,
-      includeL3: true,
-    });
-    const mapped = ranked.map((hit) => ({ fact: byId.get(hit.id) as MemoryFact, score: hit.score }));
-    // D3：显式检索命中才算一次使用（自动注入不算，避免富者愈富）。
-    // 重排池阶段传 touch:false，最终结果由调用方统一 touch，避免给未展示的候选虚增使用次数。
-    if (opts.touch !== false && mapped.length > 0) {
-      this.store.touch(mapped.map((hit) => hit.fact.id));
-      this.scheduleSave();
-    }
-    return mapped;
-  }
-
-  /**
-   * 混合检索（异步，真实 embedding 优先）：外部向量可用时用 BGE-M3 语义向量重排；
-   * 外部向量/embed 不可用或失败 → 自动回退 search() 的 hash 混合检索（不抛错）。
-   */
+  /** 混合检索（异步，真实 embedding 优先，失败回退 hash）。 */
   async searchAsync(query: string, limit = 6, workspaceId?: string): Promise<{ fact: MemoryFact; score: number }[]> {
-    const safeLimit = this.clampLimit(limit);
-    const facts = this.store.list(workspaceId ? { workspaceId } : {});
-    if (facts.length === 0) return [];
-    let hits: RetrievalHit[] = [];
-    let usedExternal = false;
-    if (this.externalVectors && this.embedFn) {
-      try {
-        const queryVectors = await this.embedTexts([query]);
-        if (queryVectors && queryVectors.length === 1) {
-          hits = retrieveMemory({
-            query,
-            docs: facts,
-            vectors: (id) => this.externalVectors?.get(id) ?? null,
-            queryVector: queryVectors[0],
-            limit: DEFAULT_CANDIDATE_LIMIT,
-            minScore: -1,
-            tokenCache: this.tokenCache,
-          });
-          usedExternal = true;
-        }
-      } catch {
-        // 外部向量失败 → 下面走 hash 候选（不抛错）
-      }
-    }
-    if (!usedExternal) {
-      hits = retrieveMemory({
-        query,
-        docs: facts,
-        vectors: (id) => this.hashIndex.get(id),
-        vectorDim: this.hashDim,
-        limit: DEFAULT_CANDIDATE_LIMIT,
-        minScore: -1,
-        tokenCache: this.tokenCache,
-      });
-    }
-    // 显式搜索先取一个较大的池（供 LLM 重排），最终按 safeLimit 截断。
-    const poolLimit = Math.max(safeLimit, Math.min(RERANK_POOL, DEFAULT_CANDIDATE_LIMIT));
-    const pool = this.rankExplicit(query, facts, hits, poolLimit, { touch: false });
-    const final = await this.applyRerank(query, pool, safeLimit);
-    if (final.length > 0) {
-      this.store.touch(final.map((hit) => hit.fact.id));
-      this.scheduleSave();
-    }
-    return final;
+    return this.recall.searchAsync(query, limit, workspaceId);
   }
 
-  /** LLM 重排（方案 §3.4）：候选数 > limit 且注入了重排器才调用；失败/空/超时回退原顺序。 */
-  private async applyRerank(
-    query: string,
-    pool: { fact: MemoryFact; score: number }[],
-    limit: number,
-  ): Promise<{ fact: MemoryFact; score: number }[]> {
-    const base = pool.slice(0, limit);
-    const reranker = this.reranker ?? this.opts.rerank;
-    if (!reranker || pool.length <= limit) return base;
-    try {
-      const ids = await reranker({
-        query,
-        candidates: pool.map((hit) => ({
-          id: hit.fact.id,
-          content: hit.fact.content.slice(0, 400),
-          category: hit.fact.category,
-          tags: [...hit.fact.tags],
-          score: hit.score,
-        })),
-      });
-      if (!ids || ids.length === 0) return base;
-      const byId = new Map(pool.map((hit) => [hit.fact.id, hit]));
-      const ordered: { fact: MemoryFact; score: number }[] = [];
-      for (const id of ids) {
-        const hit = byId.get(id);
-        if (hit) {
-          ordered.push(hit);
-          byId.delete(id);
-        }
-      }
-      for (const hit of byId.values()) ordered.push(hit);
-      return ordered.slice(0, limit);
-    } catch {
-      return base;
-    }
-  }
-
-  /**
-   * 召回门控诊断：返回 shouldRecall 命中的信号列表（空数组 = 无信号、不会自动召回）。
-   * 为什么暴露：日志/测试需要判断「这次没召回是没信号还是库里没有」，否则难排查。
-   */
+  /** 召回门控诊断：返回命中信号列表。 */
   recallSignals(query: string, lastTaskType?: string): string[] {
-    return shouldRecall(query, lastTaskType).signals;
+    return this.recall.recallSignals(query, lastTaskType);
+  }
+
+  /** 给失败证据候选补技能标签；不修改入参，无技能目录时原样返回。 */
+  private enrichCandidate(candidate: MemoryCandidate, skills: readonly MemorySkillRef[] = this.recall.skillCatalog()): MemoryCandidate {
+    return skills.length > 0 ? annotateFailureCandidate(candidate, skills) : candidate;
   }
 
   /** 当前向量空间模式（hash=词法兜底；external=真实 embedding 已就绪）。 */
@@ -1326,8 +1281,17 @@ export class MemoryService {
     sessionId?: string;
     messageId?: string;
     workspaceId?: string;
+    /** 可选：本轮工具失败证据（由工具循环/聊天层采集后传入；缺省仍按文本规则）。 */
+    toolEvidence?: readonly ToolFailureEvidence[];
   }): Promise<{ added: number; merged: number; deduped: number }> {
-    const candidates = extractMemoryCandidates(input).map((candidate) => ({
+    const skills = this.recall.skillCatalog();
+    const extracted = extractMemoryCandidates({
+      userMessage: input.userMessage,
+      assistantReply: input.assistantReply,
+      ...(input.toolEvidence && input.toolEvidence.length > 0 ? { toolEvidence: input.toolEvidence } : {}),
+      ...(skills.length > 0 ? { skillHints: skills } : {}),
+    });
+    const candidates = extracted.map((candidate) => this.enrichCandidate({
       ...candidate,
       ...(input.workspaceId ? { workspaceId: input.workspaceId } : {}),
       provenance: {
@@ -1337,7 +1301,7 @@ export class MemoryService {
         trust: candidate.source === "assistant" ? ("agent" as const) : ("user" as const),
         capturedBy: "auto" as const,
       },
-    }));
+    }, skills));
     if (candidates.length === 0) return { added: 0, merged: 0, deduped: 0 };
     const result = this.store.write(candidates);
     if (result.added.length || result.merged.length || result.deduped.length) {
@@ -1429,21 +1393,4 @@ export class MemoryService {
     }
   }
 
-  private clampLimit(limit: number): number {
-    const raw = Number.isFinite(limit) ? Math.floor(limit) : 6;
-    return Math.max(1, Math.min(20, raw));
-  }
-
-  private mapHits(
-    hits: { id: string; score: number }[],
-    facts: MemoryFact[],
-  ): { fact: MemoryFact; score: number }[] {
-    const byId = new Map(facts.map((fact) => [fact.id, fact]));
-    const result: { fact: MemoryFact; score: number }[] = [];
-    for (const hit of hits) {
-      const fact = byId.get(hit.id);
-      if (fact) result.push({ fact, score: hit.score });
-    }
-    return result;
-  }
 }

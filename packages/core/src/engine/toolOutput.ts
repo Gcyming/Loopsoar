@@ -12,6 +12,8 @@
  *   宿主没注入时退化为「完整内容见会话中的工具卡片」——仍然不假装完整。
  */
 
+import { estimateTokens } from "../contextCompress.js";
+
 export interface ClipOptions {
   /** 回灌上限（字符）。<=0 表示不截断。 */
   maxChars: number;
@@ -66,3 +68,118 @@ export function clipToolOutput(text: string, opts: ClipOptions): ClipResult {
 
 /** 为宿主实现准备的默认上限（与 tool_loop 的历史值一致：20k 字符）。 */
 export const DEFAULT_TOOL_OUTPUT_MAX_CHARS = 20_000;
+
+/**
+ * 上下文压力感知的「本轮工具结果预算规划」。
+ *
+ * 背景：固定 20k 字符上限在中等窗口下仍然太大——一轮 4~6 个工具结果就可能把上下文
+ * 顶到压缩阈值，导致下一轮立刻压缩掉刚读到的内容（白读）。这里按当前已用 token、
+ * 窗口大小与目标占比，返回每个结果各自的上限（而不是统一下调），调用方再把
+ * 每个原始结果交给 clipToolOutput。
+ *
+ * 语义：
+ *   · 未提供 windowTokens（<=0）→ 永远返回 defaultMaxChars，保持旧行为；
+ *   · 本轮原始结果总 token 未超过目标余量 → 也返回 defaultMaxChars；
+ *   · 超过时按 token 余量做「水位分配」：小结果完整保留，大结果等比收紧；
+ *   · 每条上限夹在 [minChars, defaultMaxChars]；溢出文本仍由调用方负责落盘。
+ */
+export interface RoundToolResultBudgetInput {
+  /** 本批每个工具结果回灌前的完整文本（与调用顺序一一对应）。 */
+  rawTexts: readonly string[];
+  /** 默认单条上限（默认 DEFAULT_TOOL_OUTPUT_MAX_CHARS = 20k 字符）。 */
+  defaultMaxChars?: number;
+  /** 上下文窗口 token；省略/<=0 时不做压力收紧。 */
+  windowTokens?: number;
+  /** 当前已用 token（请求前消息估算 + 本轮 assistant 文本 + 工具定义）。 */
+  usedTokens?: number;
+  /** 压缩触发比例（默认 0.75）与目标压缩比例（默认 0.55）。 */
+  triggerRatio?: number;
+  targetRatio?: number;
+  /** 收紧后单条仍保留的最小上限（默认 600 字符）。 */
+  minChars?: number;
+}
+
+export interface RoundToolResultBudgetPlan {
+  /** 与 rawTexts 一一对应的单条字符上限。 */
+  maxChars: number[];
+  /** 是否有结果因上下文压力被收紧到低于默认上限。 */
+  tightened: boolean;
+  /** 本轮原始结果的总 token 估算。 */
+  rawTokens: number;
+  /** 可用于本轮工具结果的 token 余量（未提供窗口时为 null）。 */
+  availableTokens: number | null;
+  /** 平均每条可用 token（诊断用）。 */
+  perResultTokens: number | null;
+}
+
+export function planRoundToolResultBudget(input: RoundToolResultBudgetInput): RoundToolResultBudgetPlan {
+  const defaultMax = Math.max(
+    1,
+    Math.floor(input.defaultMaxChars ?? DEFAULT_TOOL_OUTPUT_MAX_CHARS),
+  );
+  const texts = input.rawTexts.map((text) => (typeof text === "string" ? text : ""));
+  const rawTokensList = texts.map((text) => (text ? estimateTokens(text) : 0));
+  const rawTokens = rawTokensList.reduce((sum, value) => sum + value, 0);
+  const defaults: RoundToolResultBudgetPlan = {
+    maxChars: texts.map(() => defaultMax),
+    tightened: false,
+    rawTokens,
+    availableTokens: null,
+    perResultTokens: null,
+  };
+
+  const windowTokens = Number(input.windowTokens ?? 0);
+  if (!Number.isFinite(windowTokens) || windowTokens <= 0 || texts.length === 0) return defaults;
+
+  const trigger = Math.min(1, Math.max(0.3, Number(input.triggerRatio ?? 0.75)));
+  const target = Math.min(trigger, Math.max(0.2, Number(input.targetRatio ?? 0.55)));
+  const targetTokens = Math.floor(windowTokens * target);
+  const used = Math.max(0, Math.ceil(Number(input.usedTokens ?? 0)));
+  const available = Math.max(0, targetTokens - used);
+  const plan: RoundToolResultBudgetPlan = {
+    ...defaults,
+    availableTokens: available,
+    perResultTokens: Math.floor(available / texts.length),
+  };
+  if (rawTokens <= available) return plan;
+
+  const minChars = Math.max(1, Math.min(defaultMax, Math.floor(input.minChars ?? 600)));
+  const allowTokens = new Array<number>(texts.length).fill(0);
+  let remaining = available;
+  let remainingIndices = texts.map((_, index) => index).filter((index) => rawTokensList[index]! > 0);
+
+  // 水位分配：token 需求小于平均份额的结果整条放行，余量留给更大的结果。
+  while (remainingIndices.length > 0) {
+    const share = remaining / remainingIndices.length;
+    const small = remainingIndices.filter((index) => rawTokensList[index]! <= share);
+    if (small.length === 0) {
+      for (const index of remainingIndices) allowTokens[index] = share;
+      remaining = 0;
+      break;
+    }
+    for (const index of small) {
+      allowTokens[index] = rawTokensList[index]!;
+      remaining -= rawTokensList[index]!;
+    }
+    remainingIndices = remainingIndices.filter((index) => rawTokensList[index]! > share);
+    if (remaining <= 0) break;
+  }
+
+  const maxChars = texts.map((text, index) => {
+    if (!text) return defaultMax;
+    const tokens = rawTokensList[index]!;
+    if (tokens <= 0) return defaultMax;
+    const charsPerToken = text.length / tokens;
+    const allowance = Math.max(0, allowTokens[index] ?? 0);
+    // 水位分配已完整覆盖该结果：不施加额外压力，只保留默认上限。
+    if (allowance >= tokens) return defaultMax;
+    const targetChars = Math.floor(allowance * charsPerToken);
+    return Math.max(minChars, Math.min(defaultMax, targetChars));
+  });
+
+  return {
+    ...plan,
+    maxChars,
+    tightened: maxChars.some((limit, index) => limit < defaultMax && texts[index]!.length > limit),
+  };
+}

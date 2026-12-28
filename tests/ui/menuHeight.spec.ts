@@ -22,7 +22,13 @@ describe("模型菜单高度", () => {
 
   it("Vibecoding 的菜单同样受限（两个入口观感一致）", () => {
     const vibe = read("packages/ui/src/VibeControls.tsx");
-    expect(vibe).toContain("min(48vh, 380px)");
-    expect(vibe).toContain("overscrollBehavior");
+    // VibeControls 已迁到共用的 AttachedMenu（AnchoredPopover 承载）：
+    // 高度上限与滚动由统一浮层负责（maxHeight 视口夹取 + overflowY:auto），
+    // 不再在组件里内联 min(48vh, 380px)。
+    expect(vibe).toContain("AttachedMenu");
+    expect(vibe).not.toContain("min(48vh, 380px)");
+    const popover = read("packages/ui/src/AnchoredPopover.tsx");
+    expect(popover).toContain("maxHeight: position.maxHeight");
+    expect(popover).toContain('overflowY: "auto"');
   });
 });

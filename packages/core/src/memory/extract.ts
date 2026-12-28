@@ -10,8 +10,15 @@
  *  - 约定：约定/决定/采用/以后/记住/规范/规则
  *  - 项目事实：项目/仓库/路径/端口/技术栈/框架/版本
  *  - 身份：我是/我的/叫我
+ *  - 教训：失败/报错/踩坑/教训/故障/error/exception
+ *  - 工具失败证据（可选输入 toolEvidence）：优先转成 lesson，关联匹配到的技能标签
  */
 import type { MemoryCandidate } from "./store.js";
+import {
+  failureLessonCandidate,
+  type MemorySkillRef,
+  type ToolFailureEvidence,
+} from "./evidence.js";
 
 interface Rule {
   category: string;
@@ -25,6 +32,7 @@ const RULES: Rule[] = [
   { category: "convention", importance: 8, pattern: /(约定|决定|采用|以后|记住|规范|规则|必须)/, tags: ["约定"] },
   { category: "project", importance: 9, pattern: /(项目|仓库|代码库|路径|端口|技术栈|框架|版本|模块)/, tags: ["项目"] },
   { category: "identity", importance: 6, pattern: /(我是|我的|叫我|用户是)/, tags: ["身份"] },
+  { category: "lesson", importance: 7, pattern: /(失败|报错|踩坑|教训|故障|error|exception)/i, tags: ["教训"] },
 ];
 
 /** 单轮最多抽取条数（防刷屏）。 */
@@ -49,14 +57,22 @@ export function extractMemoryCandidates(input: {
   userMessage: string;
   assistantReply?: string;
   maxCandidates?: number;
+  /** 可选：本轮工具失败证据（无则仍从文本规则抽取；不影响既有调用）。 */
+  toolEvidence?: readonly ToolFailureEvidence[];
+  /** 可选：技能目录投影，用于给失败证据打 `skill:<id>` 标签。 */
+  skillHints?: readonly MemorySkillRef[];
 }): MemoryCandidate[] {
   const max = input.maxCandidates ?? MAX_CANDIDATES_PER_TURN;
+  const candidates: MemoryCandidate[] = [];
+  for (const evidence of input.toolEvidence ?? []) {
+    if (candidates.length >= max) break;
+    if (!evidence.toolName.trim()) continue;
+    candidates.push(failureLessonCandidate(evidence, input.skillHints ?? []));
+  }
   const sentences = [
     ...splitSentences(input.userMessage).map((s) => ({ text: s, source: "user" as const })),
     ...splitSentences(input.assistantReply ?? "").map((s) => ({ text: s, source: "assistant" as const })),
   ];
-
-  const candidates: MemoryCandidate[] = [];
   for (const sentence of sentences) {
     if (candidates.length >= max) break;
     const matchers = RULES.filter((rule) => rule.pattern.test(sentence.text));

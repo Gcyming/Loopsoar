@@ -168,6 +168,12 @@ export interface RequestGuardOptions {
   allowLoopback?: boolean;
   isAdBlockEnabled?: () => boolean;
   resolveIps?: (host: string) => Promise<string[]>;
+  /**
+   * 查询 URL 经哪条代理路线（Chromium `session.resolveProxy` 的返回值）。
+   * 缺省直接取 `partitionSession.resolveProxy`；经代理的请求跳过本地 DNS 私网校验，
+   * 避免系统代理 + Fake-IP DNS（198.18.0.0/15 占位地址）把整站误拦成 ERR_BLOCKED_BY_CLIENT。
+   */
+  resolveProxy?: (url: string) => Promise<string>;
   dataDir?: string;
   /** `app.getPath("userData")` 的回落根（未传 dataDir 时兜底；由装配方注入，本模块不碰 electron）。 */
   userDataDir?: string;
@@ -190,6 +196,14 @@ export function installBrowserRequestGuard(
   guardedPartitions.add(guardKey);
 
   const adBlock = () => options.isAdBlockEnabled?.() ?? true;
+  // 代理路线解析：优选用注入的（测试桩），否则用 Electron 该分区的 resolveProxy（跟随系统代理）。
+  // 旧桩对象没有 resolveProxy 时保持 undefined → 校验器退回纯本地 DNS 校验，行为与以前一致。
+  const resolveProxy: RequestGuardOptions["resolveProxy"] =
+    options.resolveProxy ??
+    (typeof (partitionSession as { resolveProxy?: unknown }).resolveProxy === "function"
+      ? (url: string) => partitionSession.resolveProxy(url)
+      : undefined);
+  const proxyOption = resolveProxy ? { resolveProxy } : {};
   // Agent 标签：严格策略（私网/回环都交给后面的 Agent 回环判定，保持 web_fetch 的 SSRF 钉扎）。
   const agentPolicy = createBrowserRequestPolicy({
     allowLoopback: options.allowLoopback,
@@ -199,6 +213,7 @@ export function installBrowserRequestGuard(
   const checkAgent = createBrowserRequestChecker({
     resolveIps: options.resolveIps ?? defaultResolveIps,
     policy: agentPolicy,
+    ...proxyOption,
   });
   // 用户自己操作的标签：浏览器本来就该能打开内网站点（如 172.19.200.2、intranet）；
   // 只放开 RFC1918/ULA/link-local，云元数据等保留段仍拦截。
@@ -210,6 +225,7 @@ export function installBrowserRequestGuard(
   const checkUser = createBrowserRequestChecker({
     resolveIps: options.resolveIps ?? defaultResolveIps,
     policy: userPolicy,
+    ...proxyOption,
   });
 
   partitionSession.webRequest.onBeforeRequest((details, callback) => {

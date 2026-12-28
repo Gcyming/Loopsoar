@@ -384,7 +384,7 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: 12,
     cursor: "pointer",
   },
-  dayActive: { background: BRAND.ochreSoft, borderColor: BRAND.ochre, color: BRAND.linen },
+  dayActive: { background: BRAND.ochreSoft, borderColor: BRAND.borderStrong, color: BRAND.linen },
   run: { padding: "10px 12px", borderRadius: 9, border: `1px solid ${BRAND.border}` },
   runTop: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" },
 };

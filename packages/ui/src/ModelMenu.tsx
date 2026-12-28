@@ -21,6 +21,9 @@ export interface ModelMenuProps {
   effortOptions: string[];
   reasoningEffort: string;
   effortLabel: (value: string) => string;
+  effortStatus?: "loading" | "ready" | "unsupported" | "error";
+  effortError?: string;
+  retryEffort?: () => void;
   onReasoningEffortChange: (effort: string) => void;
   onChooseModel: (modelId: string, providerId: string) => void;
   onChooseAgent?: (agentId: string) => void;
@@ -65,13 +68,37 @@ export default function ModelMenu(props: ModelMenuProps): React.ReactElement {
       />
       {/* 推理档位固定在第一屏：它属于「这一轮怎么跑」，不该被模型列表挤走。 */}
       <div style={props.styles.modelMenuHead}>{tr("composer.effortSection")}</div>
+      {(props.effortStatus ?? "ready") === "loading" ? (
+        <div role="status" aria-live="polite" data-testid="effort-status-loading" style={{ ...props.styles.modelMenuNote, paddingTop: 4 }}>
+          {tr("composer.effortLoading")}
+        </div>
+      ) : props.effortStatus === "error" ? (
+        <div role="alert" data-testid="effort-status-error" style={{ ...props.styles.modelMenuNote, paddingTop: 4, whiteSpace: "normal", overflowWrap: "anywhere" }}>
+          <span>{tr("composer.effortUnavailable", { reason: props.effortError || tr("composer.effortNoDetail") })}</span>
+          {props.retryEffort ? (
+            <button
+              type="button"
+              className="chip"
+              style={{ ...props.styles.chip, marginLeft: 8 }}
+              onClick={props.retryEffort}
+              data-testid="effort-retry"
+            >
+              {tr("composer.effortRetry")}
+            </button>
+          ) : null}
+        </div>
+      ) : props.effortStatus === "unsupported" ? (
+        <div role="status" data-testid="effort-status-unsupported" style={{ ...props.styles.modelMenuNote, paddingTop: 4 }}>
+          {tr("composer.effortUnsupported")}
+        </div>
+      ) : (
       <div style={props.styles.effortRow}>
         {["", ...effortOptions].map((effort) => (
           <button
             key={effort || "off"}
             type="button"
             className="chip"
-            style={{ ...props.styles.chip, ...(reasoningEffort === effort ? props.styles.chipActive : {}) }}
+            style={{ ...props.styles.chip, flexShrink: 0, whiteSpace: "nowrap", ...(reasoningEffort === effort ? props.styles.chipActive : {}) }}
             onClick={() => props.onReasoningEffortChange(effort)}
             title={effort || tr("composer.effortOff")}
           >
@@ -79,6 +106,7 @@ export default function ModelMenu(props: ModelMenuProps): React.ReactElement {
           </button>
         ))}
       </div>
+      )}
       </div>
       {/*
         列表区**独立滚动 + 高度上限**。
@@ -89,8 +117,13 @@ export default function ModelMenu(props: ModelMenuProps): React.ReactElement {
       */}
       <div
         style={{
+          width: "100%",
+          minWidth: 0,
+          boxSizing: "border-box",
           maxHeight: "min(48vh, 380px)",
           overflowY: "auto",
+          // 条目本来占满容器宽度；不能因为内容或百分比宽度+内边距再撑出横向滚动条。
+          overflowX: "hidden",
           overscrollBehavior: "contain",
         }}
         data-testid="model-menu-scroll"
@@ -105,6 +138,7 @@ export default function ModelMenu(props: ModelMenuProps): React.ReactElement {
             onChooseAgent={props.onChooseAgent}
             onChooseAgentModel={props.onChooseAgentModel ?? (() => undefined)}
             onCliConnected={props.onCliConnected}
+            onManage={props.onManage}
             renderBuiltinModels={() => (
               <ProviderModelList
                 groups={modelGroups}
@@ -112,6 +146,7 @@ export default function ModelMenu(props: ModelMenuProps): React.ReactElement {
                 onChooseModel={props.onChooseModel}
                 styles={props.styles}
                 query={query}
+                onManage={props.onManage}
               />
             )}
             itemStyle={props.styles.modelMenuItem}
@@ -128,6 +163,7 @@ export default function ModelMenu(props: ModelMenuProps): React.ReactElement {
             onChooseModel={props.onChooseModel}
             styles={props.styles}
             query={query}
+            onManage={props.onManage}
           />
         </div>
       )}

@@ -5,7 +5,7 @@
  * 抽出来后直接钉边界：第几次算「重复」、warn 与 stop 的先后、失败不计进度。
  */
 import { describe, expect, it } from "vitest";
-import { NoProgressTracker, RepeatGuard } from "../../packages/core/src/engine/policy.ts";
+import { NoProgressTracker, RepeatGuard, ToolCallIdRegistry, canonicalizeArgs } from "../../packages/core/src/engine/policy.ts";
 
 describe("RepeatGuard", () => {
   it("第一次不算重复；同名不同参各自计数", () => {
@@ -70,5 +70,45 @@ describe("NoProgressTracker", () => {
     expect(tracker.limit()).toBe(1);
     tracker.idle();
     expect(tracker.exceeded()).toBe(true);
+  });
+});
+
+describe("RepeatGuard 参数键规范化", () => {
+  it("对象键顺序不同但语义相同 → 计为同一次重复", () => {
+    const guard = new RepeatGuard({ warnAt: 2, stopAt: 3 });
+    expect(guard.note("read", { a: 1, b: 2 }).count).toBe(1);
+    expect(guard.note("read", { b: 2, a: 1 }).count).toBe(2);
+    expect(guard.note("read", { b: 2, a: 1 }).stop).toBe(true);
+    expect(guard.countOf("read", { a: 1, b: 2 })).toBe(3);
+  });
+
+  it("嵌套对象顺序无关；undefined 字段与缺省等价", () => {
+    expect(canonicalizeArgs({ z: 1, a: { y: 2, x: 3 }, skip: undefined })).toBe(
+      canonicalizeArgs({ a: { x: 3, y: 2 }, z: 1 }),
+    );
+  });
+
+  it("循环引用抛错（交给 RepeatGuard 退化为按名称计数）", () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    expect(() => canonicalizeArgs(circular)).toThrow();
+  });
+});
+
+describe("ToolCallIdRegistry", () => {
+  it("合法唯一 id 原样保留；空/重复 id 现场生成唯一 id", () => {
+    const registry = new ToolCallIdRegistry();
+    expect(registry.reserve("t1", 1, 0)).toBe("t1");
+    expect(registry.reserve("t1", 1, 1)).toBe("call_r1_1");
+    expect(registry.reserve("", 1, 2)).toBe("call_r1_2");
+    expect(registry.reserve("  ", 2, 0)).toBe("call_r2_0");
+    expect(registry.reserve("t1", 2, 1)).toBe("call_r2_1");
+  });
+
+  it("生成 id 与已有生成 id 冲突时继续加后缀", () => {
+    const registry = new ToolCallIdRegistry();
+    expect(registry.reserve("call_r1_1", 1, 0)).toBe("call_r1_1");
+    expect(registry.reserve("", 1, 1)).toBe("call_r1_1_1");
+    expect(registry.reserve("", 1, 2)).toBe("call_r1_2");
   });
 });

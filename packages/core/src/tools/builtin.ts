@@ -12,11 +12,17 @@ export function registerBuiltinMinimal(registry: ToolRegistry, platform: Loopsoa
     name: "file_read",
     description: "读取文件内容（支持分页 offset/limit）",
     permissions: { read: true },
-    schema: z.object({ path: z.string(), offset: z.number().optional(), limit: z.number().optional() }),
+    concurrencySafe: true,
+    maxResultChars: 20_000,
+    schema: z.object({
+      path: z.string().min(1),
+      offset: z.number().int().min(0).optional(),
+      limit: z.number().int().min(1).max(100_000).optional(),
+    }),
     execute: async (ctx: ToolContext): Promise<ToolResult> => {
       try {
         const params = ctx.params as { path?: string; offset?: number; limit?: number };
-        const p = params?.path ?? "";
+        const p = typeof params?.path === "string" ? params.path.trim() : "";
         if (!p) return { ok: false, content: "[错误] 缺少 path 参数" };
         // 图片按 UTF-8 读只会得到二进制乱码，模型会误以为「内容坏了」。直接给可执行的下一步。
         if (/\.(png|jpe?g|webp|gif|bmp|ico)$/i.test(p)) {
@@ -28,8 +34,11 @@ export function registerBuiltinMinimal(registry: ToolRegistry, platform: Loopsoa
           };
         }
         const content = await platform.fs.readFileUtf8(p);
-        const offset = params?.offset ?? 0;
-        const limit = params?.limit ?? content.length;
+        // 模型偶尔传负数/NaN/小数：执行前归一，避免 slice 反向截取或返回空段。
+        const rawOffset = Number(params?.offset ?? 0);
+        const rawLimit = Number(params?.limit ?? content.length);
+        const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0;
+        const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : content.length;
         const sliced = content.slice(offset, offset + limit);
         return { ok: true, content: sliced };
       } catch (e: any) {

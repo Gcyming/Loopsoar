@@ -55,6 +55,25 @@ describe("readJournal", () => {
   it("空文件 → 空结果（不报错）", () => {
     expect(readJournal("")).toEqual({ events: [], corrupt: [], lastSeq: 0, gaps: [] });
   });
+
+  it("按会话拆分的日志：seq 合法跳号，contiguousSeq=false 时不误报缺口", () => {
+    const log = makeLog(4);
+    const all = log.all().map(serializeEvent);
+    const text = [all[0], all[2], all[3]].join("\n");
+    expect(readJournal(text).gaps).toEqual([[2, 2]]);
+    const sparse = readJournal(text, { contiguousSeq: false });
+    expect(sparse.gaps).toEqual([]);
+    expect(sparse.events.map((event) => event.seq)).toEqual([1, 3, 4]);
+  });
+
+  it("同一 seq 重复出现 → 坏行，不静默重复返回", () => {
+    const log = makeLog(2);
+    const all = log.all().map(serializeEvent);
+    const result = readJournal([all[0], all[1], all[1]].join("\n"));
+    expect(result.events.map((event) => event.seq)).toEqual([1, 2]);
+    expect(result.corrupt).toHaveLength(1);
+    expect(result.corrupt[0]?.error).toContain("重复");
+  });
 });
 
 describe("planAppend", () => {
@@ -140,5 +159,26 @@ describe("appendEventStream", () => {
     for (const event of log.all()) stream.push(event);
     expect(lines).toHaveLength(1);
     expect(readJournal(lines.join("")).events.map((event) => event.seq)).toEqual([2]);
+  });
+
+  it("写入失败（append 返回 false）不记账为已写，之后重试仍会写入", () => {
+    let fail = true;
+    const lines: string[] = [];
+    const stream = appendEventStream({
+      append(line) {
+        if (fail) {
+          fail = false;
+          return false;
+        }
+        lines.push(line);
+        return true;
+      },
+    });
+    const event = makeLog(1).all()[0]!;
+    stream.push(event);
+    expect(stream.stats()).toEqual({ written: 0, skipped: 0, conflicts: 0 });
+    stream.push(event);
+    expect(stream.stats()).toEqual({ written: 1, skipped: 0, conflicts: 0 });
+    expect(readJournal(lines.join("")).events).toHaveLength(1);
   });
 });

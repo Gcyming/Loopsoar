@@ -35,7 +35,7 @@ export interface PopoverSize {
 }
 
 /** 浮层种类（与契约 PopoverKindSchema 保持一致）。 */
-export type ChromePopoverKind = "more" | "bookmarks" | "history" | "downloads" | "workspaces" | "workspace" | "tabmenu";
+export type ChromePopoverKind = "more" | "bookmarks" | "history" | "downloads" | "workspaces" | "workspace" | "tabmenu" | "translation";
 
 export const CHROME_POPOVER_KINDS: readonly ChromePopoverKind[] = [
   "more",
@@ -45,10 +45,22 @@ export const CHROME_POPOVER_KINDS: readonly ChromePopoverKind[] = [
   "workspaces",
   "workspace",
   "tabmenu",
+  "translation",
 ];
 
-/** 浮层与锚点之间的默认间距。 */
-export const DEFAULT_POPOVER_GAP = 6;
+/**
+ * 常驻浮层：网页翻译询问/进度面板。普通菜单是 hover/flyout（失焦或鼠标离开就收起）；
+ * 翻译面板需要停靠在地址栏下方，用户继续滚页/阅读时保持可见 —— 不装 hover 轮询、失焦不关闭，
+ * 只由关闭按钮 / 再次点击图标 / Esc / 主窗口移动缩放 / 页面点击 / 切换浮层关闭。
+ */
+const PERSISTENT_POPOVER_KINDS: ReadonlySet<ChromePopoverKind> = new Set(["translation"]);
+
+export function isPersistentPopover(kind: ChromePopoverKind): boolean {
+  return PERSISTENT_POPOVER_KINDS.has(kind);
+}
+
+/** 浮层卡片自身已有 8px 透明边距，窗口与锚点不再额外留空。 */
+export const DEFAULT_POPOVER_GAP = 0;
 /** hover 轮询间隔：菜单打开期间检测鼠标是否已经离开（hover flyout 语义）。 */
 export const POPOVER_HOVER_POLL_MS = 120;
 /** 光标在浮层 bounds 外扩多少像素内仍算「在浮层上」。 */
@@ -67,9 +79,12 @@ export const DEFAULT_POPOVER_SIZES: Record<ChromePopoverKind, PopoverSize> = {
   // （用户 2026-12-13 截图「条目全挤在一起」的观感来源之一）。宽度同步 296 → 320 给标题行留出省略号空间。
   workspaces: { width: 320, height: 560 },
   // Agent 工作区（折叠标签组）：列出该会话里 Agent 打开/操作过的网页，点一项切过去。
-  workspace: { width: 320, height: 380 },
+  workspace: { width: 344, height: 580 },
   // 标签页右键菜单：最长项要放得下「重新打开关闭的标签页 + Ctrl+Shift+T」。
-  tabmenu: { width: 300, height: 380 },
+  // 高度留足完整菜单（含分隔线），不给正常选项产生内部滚动条。
+  tabmenu: { width: 300, height: 460 },
+  // 网页翻译面板：固定宽度留足提示/显示方式/进度按钮，高度刚好容纳英文长询问。
+  translation: { width: 416, height: 420 },
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -162,6 +177,8 @@ export interface PopoverWebContentsLike {
 export interface PopoverWindowLike {
   loadURL(url: string): Promise<void> | void;
   show(): void;
+  /** 显示但不抢焦点（翻译面板在网页继续滚动时应保持主窗口输入焦点）。 */
+  showInactive?(): void;
   hide?(): void;
   close(): void;
   destroy?(): void;
@@ -243,6 +260,8 @@ export interface ChromePopoverOpenInput {
   lang?: string;
   /** 仅 tabmenu 使用：被右键的标签 id（写入浮层 URL，由 PopoverApp 读取）。 */
   tabId?: string;
+  /** 仅 translation 使用：目标页面地址（写入浮层 URL，由 TranslationPopover 读取）。 */
+  url?: string;
 }
 
 /** 浮层内动作（由主进程转发给主窗口渲染层执行）。 */
@@ -260,7 +279,7 @@ export interface ChromePopoverManagerDeps {
   /** 主窗口（parent）；返回 null 时 open 失败而不是崩。 */
   getMainWindow: () => PopoverMainWindowLike | null;
   /** 浮层要加载的 URL（含 ?popover=<kind>&lang=；开发/生产 URL 差异由装配层决定）。 */
-  loadUrlFor: (kind: ChromePopoverKind, lang?: string, params?: { tabId?: string }) => string;
+  loadUrlFor: (kind: ChromePopoverKind, lang?: string, params?: { tabId?: string; url?: string }) => string;
   /** preload 路径（与主窗口同一个 CJS preload）。 */
   preloadPath: string;
   /** preload additionalArguments（必须带上 --loopsoar-bindings/--loopsoar-events，否则浮层拿不到 api）。 */
@@ -290,6 +309,10 @@ export interface ChromePopoverManagerDeps {
 export interface ChromePopoverManager {
   /** 打开（或切换）浮层；同一时刻只保留一个。 */
   open(input: ChromePopoverOpenInput): ChromePopoverOpenResult;
+  /** 当前浮层内容量高后贴合内容调整高度（保持原锚点侧与水平位置，限制在工作区内）。 */
+  resize(height: number): ChromePopoverOpenResult;
+  /** 发送者是否为当前显示中的浮层窗口（用于限制只有浮层自己可以调整高度）。 */
+  ownsWebContents(senderId: number): boolean;
   /** 关闭当前浮层（幂等）。refocus=true 时把焦点还给主窗口（程序化关闭）。 */
   close(refocus?: boolean): void;
   /** 浮层内动作：交给 onAction 并关闭浮层。 */
@@ -322,12 +345,21 @@ export function createChromePopoverManager(deps: ChromePopoverManagerDeps): Chro
   let lastAnchorCss: PopoverRect | null = null;
   let lastLang: string | undefined;
   let lastTabId: string | undefined;
+  let lastUrl: string | undefined;
+  /** 当前 translation 窗口对应的 tabId+url；导航后要换内容，不能只挪窗口。 */
+  let openSessionKey: string | null = null;
+  /** 本次打开时浮层可用的屏幕区域（已与主窗口内容区求交）；resize 时沿用。 */
+  let currentWorkArea: PopoverRect | null = null;
   /** 切 kind 时暂存的旧窗口：等新窗口 ready-to-show 再关，避免中间空一帧。 */
   let switchingFrom: PopoverWindowLike | null = null;
   let pollHandle: unknown = null;
   let mainWindow: PopoverMainWindowLike | null = null;
   let mainListeners: { event: string; listener: (...args: unknown[]) => void }[] = [];
   let disposed = false;
+
+  function sessionKeyOf(input: ChromePopoverOpenInput): string | null {
+    return input.kind === "translation" ? `${input.tabId ?? ""}\u0000${input.url ?? ""}` : null;
+  }
 
   function stopPolling(): void {
     if (pollHandle !== null) {
@@ -371,6 +403,8 @@ export function createChromePopoverManager(deps: ChromePopoverManagerDeps): Chro
     popover = null;
     openKind = null;
     anchorScreen = null;
+    openSessionKey = null;
+    currentWorkArea = null;
     // 切换过程中被关闭（Esc/点外部）：旧窗口也要一起收掉，不能留在屏幕上。
     const old = switchingFrom;
     switchingFrom = null;
@@ -462,6 +496,7 @@ export function createChromePopoverManager(deps: ChromePopoverManagerDeps): Chro
     lastAnchorCss = input.anchor;
     lastLang = input.lang;
     lastTabId = input.tabId;
+    lastUrl = input.url;
 
     try {
       const runtime = deps.createWindow && deps.screen ? null : loadElectronRuntime();
@@ -493,23 +528,41 @@ export function createChromePopoverManager(deps: ChromePopoverManagerDeps): Chro
         width: Math.max(1, Math.round(content.width - inset * 2)),
         height: Math.max(1, Math.round(content.height - inset * 2)),
       });
-      const bounds = computePopoverBounds(anchorRect, sizeFor(input.kind), workArea, DEFAULT_POPOVER_GAP);
+      const popoverSize = sizeFor(input.kind);
+      const bounds = computePopoverBounds(anchorRect, popoverSize, workArea, DEFAULT_POPOVER_GAP);
+      currentWorkArea = workArea;
 
       // 同一类已经打开：只更新锚点/位置，绝不销毁重建。
       // 悬停会反复触发 open（鼠标/焦点变化会再次派发 mouseenter），重建窗口就表现为菜单闪烁；
       // 同时每次重建都会重新加载整页，也会把帧率拖下去。
-      if (popover && openKind === input.kind && !popover.isDestroyed()) {
+      const sessionKey = sessionKeyOf(input);
+      if (
+        popover &&
+        openKind === input.kind &&
+        !popover.isDestroyed() &&
+        (sessionKey === null || openSessionKey === sessionKey)
+      ) {
         anchorScreen = anchorRect;
         try {
           const current = popover.getBounds();
+          // 翻译浮层已按内容贴合过高度：重复 open（同一会话）时沿用当前高度，避免又弹回默认的 420px 留白。
+          const target =
+            input.kind === "translation"
+              ? computePopoverBounds(
+                  anchorRect,
+                  { ...popoverSize, height: Math.max(1, Math.min(current.height, workArea.height)) },
+                  workArea,
+                  DEFAULT_POPOVER_GAP,
+                )
+              : bounds;
           // 位置没变就不 setBounds：避免无意义的重绘。
           if (
-            current.x !== bounds.x ||
-            current.y !== bounds.y ||
-            current.width !== bounds.width ||
-            current.height !== bounds.height
+            current.x !== target.x ||
+            current.y !== target.y ||
+            current.width !== target.width ||
+            current.height !== target.height
           ) {
-            popover.setBounds?.(bounds);
+            popover.setBounds?.(target);
           }
         } catch {
           // 位置更新失败不影响已显示的菜单
@@ -531,11 +584,14 @@ export function createChromePopoverManager(deps: ChromePopoverManagerDeps): Chro
         popover = null;
         openKind = null;
         anchorScreen = null;
+        openSessionKey = null;
       } else {
         // 同一时刻只保留一个浮层
         close();
       }
 
+      // 上面的 close() 会清空本次打开前计算的工作区；新窗口创建前重新记下本次可用区域。
+      currentWorkArea = workArea;
       const win = createWindow({
         parent: main,
         x: bounds.x,
@@ -567,11 +623,15 @@ export function createChromePopoverManager(deps: ChromePopoverManagerDeps): Chro
       popover = win;
       openKind = input.kind;
       anchorScreen = anchorRect;
+      openSessionKey = sessionKey;
+      const persistent = isPersistentPopover(input.kind);
 
       win.on("ready-to-show", () => {
         if (popover !== win) return;
         try {
-          win.show();
+          // 翻译面板不抢焦点：自动弹窗打开后，滚轮/键盘仍直接作用于网页。
+          if (persistent && typeof win.showInactive === "function") win.showInactive();
+          else win.show();
         } catch {
           close();
           return;
@@ -588,13 +648,14 @@ export function createChromePopoverManager(deps: ChromePopoverManagerDeps): Chro
             // 已销毁
           }
         }
-        startPolling(screenApi);
+        if (!persistent) startPolling(screenApi);
       });
       // 浮层失焦 → 关闭；但鼠标仍停在触发按钮（锚点）上时不关：这次失焦大概率就是
       // 「点击触发按钮」本身，交给 click 的原子 toggle 处理；否则会先关、click 再开，
       // 表现为「收起后又重复展开」（用户实测）。
       win.on("blur", () => {
         if (popover !== win) return;
+        if (persistent) return;
         try {
           const cursor = screenApi.getCursorScreenPoint();
           if (anchorScreen && isPointWithin(anchorScreen, cursor, POPOVER_ANCHOR_PADDING)) return;
@@ -615,7 +676,11 @@ export function createChromePopoverManager(deps: ChromePopoverManagerDeps): Chro
       attachMainListeners(main);
 
       try {
-        const loading = win.loadURL(deps.loadUrlFor(input.kind, input.lang, input.tabId ? { tabId: input.tabId } : undefined));
+        const params =
+          input.tabId || input.url
+            ? { ...(input.tabId ? { tabId: input.tabId } : {}), ...(input.url ? { url: input.url } : {}) }
+            : undefined;
+        const loading = win.loadURL(deps.loadUrlFor(input.kind, input.lang, params));
         if (loading && typeof (loading as Promise<void>).catch === "function") {
           void (loading as Promise<void>).catch(() => {
             if (popover === win) close();
@@ -636,7 +701,54 @@ export function createChromePopoverManager(deps: ChromePopoverManagerDeps): Chro
   /** 在同一锚点切换到另一类浮层（更多菜单里的历史/下载/收藏）。 */
   function switchKind(kind: ChromePopoverKind): ChromePopoverOpenResult {
     if (!lastAnchorCss) return { ok: false, error: "浮层尚未打开过，无法切换" };
-    return open({ kind, anchor: lastAnchorCss, lang: lastLang, tabId: lastTabId });
+    return open({
+      kind,
+      anchor: lastAnchorCss,
+      lang: lastLang,
+      tabId: lastTabId,
+      ...(kind === "translation" && lastUrl ? { url: lastUrl } : {}),
+    });
+  }
+
+  /**
+   * 贴合内容高度：只改高度，不重建窗口、不重载页面。
+   * 原位置在锚点上方（底边贴间距）时保持底边不动；在下方时保持顶边不动。
+   * 普通浮层不得超过其默认高度；翻译浮层允许增长到工作区。内容过多时由渲染层滚动。
+   */
+  function resize(height: number): ChromePopoverOpenResult {
+    if (disposed || !popover || !openKind || popover.isDestroyed()) {
+      return { ok: false, error: "当前没有可调整大小的浮层" };
+    }
+    if (!Number.isFinite(height) || height <= 0 || !anchorScreen || !currentWorkArea) {
+      return { ok: false, error: "浮层高度无效" };
+    }
+    const workArea = currentWorkArea;
+    const maxHeight = openKind === "translation"
+      ? Math.min(workArea.height, 2400)
+      : Math.min(workArea.height, sizeFor(openKind).height);
+    const nextHeight = clamp(Math.round(height), 64, maxHeight);
+    const current = popover.getBounds();
+    if (current.height === nextHeight) return { ok: true };
+    const aboveAnchor = current.y + current.height <= anchorScreen.y;
+    let y = aboveAnchor
+      ? anchorScreen.y - DEFAULT_POPOVER_GAP - nextHeight
+      : current.y;
+    y = clamp(y, workArea.y, workArea.y + workArea.height - nextHeight);
+    try {
+      popover.setBounds?.({ x: current.x, y: Math.round(y), width: current.width, height: nextHeight });
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "调整浮层高度失败" };
+    }
+  }
+
+  function ownsWebContents(senderId: number): boolean {
+    return Boolean(
+      popover &&
+      openKind &&
+      !popover.isDestroyed() &&
+      popover.webContents?.id === senderId,
+    );
   }
 
   function handleAction(payload: ChromePopoverActionInput): void {
@@ -654,6 +766,8 @@ export function createChromePopoverManager(deps: ChromePopoverManagerDeps): Chro
 
   return {
     open,
+    resize,
+    ownsWebContents,
     close,
     handleAction,
     isOpen: (kind?: ChromePopoverKind) => popover !== null && (!kind || openKind === kind),

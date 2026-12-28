@@ -16,8 +16,31 @@ import { resolveExecutable } from "../externalCliRunner.js";
 import { listCliModels } from "../externalCliModels.js";
 import { listAcpEfforts, prewarmAcp } from "../acpRunner.js";
 import { acpCommandFor } from "loopsoar-core/externalCli";
+import fs from "node:fs";
+import path from "node:path";
 
 type AgentCliModelKind = ExternalCliKind;
+
+/** 同一个可执行文件可能经 PATH/符号链接/大小写不同的方式写进来。 */
+function canonicalExecutable(bin: string): string {
+  const located = resolveExecutable(bin) ?? bin;
+  try {
+    const resolved = fs.realpathSync.native(located);
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  } catch {
+    const resolved = path.resolve(located);
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  }
+}
+
+/** 预设命令的固定参数由执行器生成，cliArgs 只有 custom 才参与调用身份。 */
+function sameConnection(profile: AgentProfile, spec: { kind: ExternalCliKind; args: string[] }, resolved: string): boolean {
+  if (profile.cliKind !== spec.kind || !profile.cliBin) return false;
+  if (canonicalExecutable(profile.cliBin) !== canonicalExecutable(resolved)) return false;
+  if (spec.kind !== "custom") return true;
+  const args = profile.cliArgs && profile.cliArgs.length > 0 ? profile.cliArgs : ["{prompt}"];
+  return args.length === spec.args.length && args.every((value, index) => value === spec.args[index]);
+}
 
 export interface AgentsDeps extends TrustedIpcDeps {
   agents: AgentRegistry;
@@ -38,6 +61,7 @@ export interface AgentSummaryView {
   builtin: boolean;
   loopId: string | null;
   toolCount: number | null;
+  toolAllowlist?: string[];
   isDefault: boolean;
   /** 定制字段（设置页表单直接回填）。 */
   systemPromptAppend?: string;
@@ -62,6 +86,7 @@ function toView(agent: AgentProfile | AgentDefinition, isDefault: boolean): Agen
     builtin: Boolean(agent.builtin),
     loopId: agent.loopId ?? null,
     toolCount: agent.toolAllowlist === undefined ? null : agent.toolAllowlist.length,
+    ...(Array.isArray(agent.toolAllowlist) ? { toolAllowlist: [...agent.toolAllowlist] } : {}),
     isDefault,
     ...(extra.systemPromptAppend ? { systemPromptAppend: extra.systemPromptAppend } : {}),
     ...(typeof agent.maxRounds === "number" ? { maxRounds: agent.maxRounds } : {}),
@@ -79,11 +104,19 @@ export function registerAgentsDomain(deps: AgentsDeps): void {
   const defaultId = (): string => deps.getDefaultAgentId?.() ?? deps.agents.defaultAgent()?.id ?? "";
 
   handleTrusted(deps, "agents:list", () => {
-    const current = defaultId();
+    const storedDefault = defaultId();
+    const registeredAgents = deps.agents.list();
+    const storedProfiles = deps.agentStore?.list() ?? [];
+    const storedDefaultExists =
+      Boolean(deps.agents.get(storedDefault)) || storedProfiles.some((profile) => profile.id === storedDefault);
+    // 老版本删除了默认档案时可能残留 preferences.agentId；界面应展示运行时真正会接手的默认者。
+    const current = storedDefaultExists
+      ? storedDefault
+      : registeredAgents.find((agent) => agent.builtin)?.id ?? storedProfiles[0]?.id ?? "";
     // 注册表里的内置 Agent + 磁盘上的自定义档案（同 id 以注册表为准，避免重复行）。
-    const registered = deps.agents.list().map((agent) => toView(agent, agent.id === current));
+    const registered = registeredAgents.map((agent) => toView(agent, agent.id === current));
     const seen = new Set(registered.map((row) => row.id));
-    const stored = (deps.agentStore?.list() ?? [])
+    const stored = storedProfiles
       .filter((profile) => !seen.has(profile.id))
       .map((profile) => toView(profile, profile.id === current));
     return { agents: [...registered, ...stored], defaultId: current };
@@ -121,7 +154,15 @@ export function registerAgentsDomain(deps: AgentsDeps): void {
     const registered = deps.agents.get(id);
     if (registered?.builtin) return { ok: false as const, error: "内置智能体不可删除" };
     if (!deps.agentStore) return { ok: false as const, error: "当前运行未配置数据目录，无法删除智能体" };
+    const wasDefault = defaultId() === id;
     const removed = deps.agentStore.remove(id);
+    if (removed && wasDefault) {
+      const fallback =
+        deps.agents.list().find((agent) => agent.builtin && agent.id !== id) ??
+        deps.agents.list().find((agent) => agent.id !== id);
+      const storedFallback = deps.agentStore.list()[0];
+      deps.setDefaultAgentId?.(fallback?.id ?? storedFallback?.id ?? "");
+    }
     deps.onAgentsChanged?.();
     return { ok: removed, ...(removed ? {} : { error: `智能体 ${id} 不存在` }) };
   });
@@ -154,7 +195,27 @@ export function registerAgentsDomain(deps: AgentsDeps): void {
       return { ok: false as const, error: `找不到可执行文件：${spec.bin}（检查 PATH，或直接粘绝对路径）` };
     }
     try {
-      const taken = new Set((deps.agentStore.list() ?? []).map((agent) => agent.id));
+      const profiles = deps.agentStore.list() ?? [];
+      const matches = profiles.filter((profile) => sameConnection(profile, spec, resolved));
+      // 历史版本可能已经留下同名副本：优先保留当前默认/最早的档案，其余等价副本一次收拢。
+      const existing =
+        matches.find((profile) => profile.id === defaultId()) ??
+        [...matches].sort((a, b) => (a.updatedAt ?? 0) - (b.updatedAt ?? 0))[0];
+      if (existing) {
+        for (const duplicate of matches) {
+          if (duplicate.id !== existing.id) deps.agentStore.remove(duplicate.id);
+        }
+        if (p.setDefault !== false) deps.setDefaultAgentId?.(existing.id);
+        deps.onAgentsChanged?.();
+        return {
+          ok: true as const,
+          reused: true as const,
+          agent: toView(existing, existing.id === defaultId()),
+          transport: spec.transport,
+          resolvedBin: resolved,
+        };
+      }
+      const taken = new Set(profiles.map((agent) => agent.id));
       for (const agent of deps.agents.list()) taken.add(agent.id);
       let id = spec.id;
       for (let i = 2; taken.has(id) && i < 50; i += 1) id = `${spec.id}-${i}`;
@@ -233,8 +294,18 @@ export function registerAgentsDomain(deps: AgentsDeps): void {
   handleTrusted(deps, "agents:cliEfforts", (payload) => {
     const p = payload as { kind: AgentCliModelKind; bin?: string; model?: string };
     return listAcpEfforts({ kind: p.kind, ...(p.bin ? { bin: p.bin } : {}), ...(p.model ? { model: p.model } : {}) }).then(
-      (result) => ({ ok: true as const, options: result.options, current: result.current }),
-    );
+      (result) => ({
+        ok: result.ok,
+        options: result.ok ? result.options : [],
+        current: result.ok ? result.current : "",
+        ...(result.error ? { error: result.error } : {}),
+      }),
+    ).catch((err: unknown) => ({
+      ok: false,
+      options: [],
+      current: "",
+      error: err instanceof Error ? err.message : String(err),
+    }));
   });
 
   /**
@@ -245,10 +316,17 @@ export function registerAgentsDomain(deps: AgentsDeps): void {
   handleTrusted(deps, "agents:cliModels", (payload) => {
     const p = payload as { kind: AgentCliModelKind; bin?: string };
     return listCliModels({ kind: p.kind, ...(p.bin ? { bin: p.bin } : {}) }).then((result) => ({
-      ok: true as const,
+      ok: result.ok,
       kind: result.kind,
-      models: result.models,
+      models: result.ok ? result.models : [],
       note: result.note,
+      ...(result.error ? { error: result.error } : {}),
+    })).catch((err: unknown) => ({
+      ok: false,
+      kind: p.kind,
+      models: [],
+      note: "ACP 模型清单不可用",
+      error: err instanceof Error ? err.message : String(err),
     }));
   });
 

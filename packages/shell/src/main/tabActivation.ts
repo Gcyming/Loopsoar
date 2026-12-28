@@ -21,9 +21,22 @@ export function activeAfterClose(
   group: { tabs: Map<string, unknown>; activeId: string | null },
   tabId: string,
   openerId?: string,
+  /** 关闭前的标签顺序快照（closingTab 已从 tabs 删除后仍能定位它原来的位置）。 */
+  order?: readonly string[],
 ): string | null {
   if (openerId && openerId !== tabId && group.tabs.has(openerId)) return openerId;
-  const ids = [...group.tabs.keys()];
+  const ids = order ? [...order] : [...group.tabs.keys()];
   const index = ids.indexOf(tabId);
-  return ids[index - 1] ?? ids[index + 1] ?? null;
+  if (index >= 0) {
+    // 在关闭前的位置上：先向左找最近的存活标签，再向右找（跳过关闭期间一并消失的标签）。
+    for (let i = index - 1; i >= 0; i--) {
+      if (ids[i] !== tabId && group.tabs.has(ids[i])) return ids[i];
+    }
+    for (let i = index + 1; i < ids.length; i++) {
+      if (ids[i] !== tabId && group.tabs.has(ids[i])) return ids[i];
+    }
+    return null;
+  }
+  // 没有顺序快照（旧调用方在删除后才算）：退回剩余标签里的第一个。
+  return [...group.tabs.keys()][0] ?? null;
 }

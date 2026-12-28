@@ -84,6 +84,15 @@ export function registerBrowserDomain(deps: BrowserDeps): void {
     return result;
   });
 
+  // 任务内的「+」必须留在这个任务：不能复用上面的全局用户标签路径。
+  handleTrusted(deps, "browser:newAgentTab", async (payload) => {
+    if (!deps.browser) return { ok: false, error: "浏览器宿主未装配" };
+    const { sessionId } = payload as { sessionId: string };
+    const result = await deps.browser.newTab(undefined, sessionId, "agent");
+    if (result.ok) deps.browser.showTask(sessionId);
+    return result;
+  });
+
   handleTrusted(deps, "browser:closeTab", async (payload) => {
     if (!deps.browser) return { closed: false };
     return { closed: await deps.browser.closeTab((payload as { tabId: string }).tabId, deps.browser.visibleSessionId()) };
@@ -139,6 +148,11 @@ export function registerBrowserDomain(deps: BrowserDeps): void {
   handleTrusted(deps, "browser:selectTab", (payload) => {
     if (!deps.browser) return { selected: false };
     return { selected: deps.browser.selectTab((payload as { tabId: string }).tabId, deps.browser.visibleSessionId()) };
+  });
+  handleTrusted(deps, "browser:bindTabSession", (payload) => {
+    if (!deps.browser) return { ok: false };
+    const p = payload as { tabId: string; sessionId: string | null };
+    return { ok: deps.browser.bindTabSession(p.tabId, p.sessionId) };
   });
 
   handleTrusted(deps, "browser:moveTab", (payload) => {
@@ -205,8 +219,15 @@ export function registerBrowserDomain(deps: BrowserDeps): void {
     deps.browser?.setBottomInset(bottom);
     return { bottom };
   });
+  // 顶部翻译等浮层预留空间：仅调整原生网页视图上沿，不冻结页面、不触碰 DOM 节点。
+  handleTrusted(deps, "browser:setTopInset", (payload) => {
+    const raw = (payload as { top: number }).top;
+    const top = Math.max(0, Math.min(2000, Number.isFinite(raw) ? Math.round(raw) : 0));
+    deps.browser?.setTopInset(top);
+    return { top };
+  });
 
-  // 修复遮挡：设置等应用内浮层打开时隐藏原生浏览器视图
+  // 修复遮挡：设置等应用内浮层打开时隐藏原生浏览器视图；不抓图、不冻结页面。
   handleTrusted(deps, "browser:setOverlay", (payload) => {
     const open = (payload as { open: boolean }).open;
     deps.browser?.setOverlayOpen(open);

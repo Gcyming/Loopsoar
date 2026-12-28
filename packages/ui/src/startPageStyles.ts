@@ -1,7 +1,7 @@
 /** StartPage 的纯样式表（与组件逻辑分离，避免单文件被样式淹没）。 */
 import type { CSSProperties } from "react";
 import { LAYOUT } from "loopsoar-contracts/layout";
-import { BRAND } from "./theme.js";
+import { BRAND, MOTION } from "./theme.js";
 
 export const styles: Record<string, CSSProperties> = {
   browserPane: {
@@ -26,7 +26,7 @@ export const styles: Record<string, CSSProperties> = {
     flexDirection: "column",
     alignItems: "center",
     textAlign: "center",
-    animation: "fadeUp 200ms ease both",
+    animation: `fadeUp 200ms ${MOTION.ease} both`,
   },
   loadingLogoWrap: { marginBottom: 16 },
   loadingTitle: { fontSize: 18, fontWeight: 700, color: BRAND.linen, letterSpacing: 0.2 },
@@ -92,7 +92,7 @@ export const styles: Record<string, CSSProperties> = {
     height: 30,
     padding: "0 16px",
     borderRadius: 8,
-    border: "1px solid rgba(200,118,60,0.55)",
+    border: `1px solid ${BRAND.borderStrong}`,
     background: "rgba(200,118,60,0.16)",
     color: BRAND.ochreHover,
     fontSize: 13,
@@ -137,7 +137,7 @@ export const styles: Record<string, CSSProperties> = {
     height: "calc(100% - 6px)",
     borderRadius: 999,
     background: "rgba(200,118,60,0.20)",
-    border: "1px solid rgba(200,118,60,0.42)",
+    border: `1px solid ${BRAND.border}`,
     transition: "transform 220ms cubic-bezier(0.2,0,0.2,1)",
     boxSizing: "border-box",
   },
@@ -196,13 +196,13 @@ export const styles: Record<string, CSSProperties> = {
   // 快捷方式网格改用独立组件自己的样式（StartPageShortcuts.tsx）：旧 quick* 块已删除。
 
   /* ── Vibecoding 输入块 ── */
-  vibeWorkspaceRow: { display: "flex", alignItems: "center", justifyContent: "flex-start", gap: 6, width: "100%", maxWidth: 720, marginTop: 6 },
+  vibeWorkspaceRow: { display: "flex", alignItems: "center", justifyContent: "flex-start", flexWrap: "wrap", gap: 7, width: "100%", maxWidth: 720, marginTop: 6 },
   /** 「浏览器控制」胶囊（关闭态中性、开启态品牌色），与工作区选择同行。 */
   vibeBrowserChip: {
     display: "inline-flex",
     alignItems: "center",
-    height: 26,
-    padding: "0 10px",
+    minHeight: 30,
+    padding: "0 12px",
     borderRadius: 999,
     fontSize: 12,
     fontWeight: 600,
@@ -211,31 +211,36 @@ export const styles: Record<string, CSSProperties> = {
     border: "1px solid transparent",
     cursor: "pointer",
     whiteSpace: "nowrap",
+    maxWidth: "100%",
+    textAlign: "center",
+    lineHeight: 1.35,
     flexShrink: 0,
     transition: "background 120ms, color 120ms, border-color 120ms",
   },
   vibeBrowserChipOn: {
     color: BRAND.ochreHover,
     background: BRAND.ochreSoft,
-    border: "1px solid rgba(200,118,60,0.55)",
+    border: `1px solid ${BRAND.borderStrong}`,
   },
   workspacePickChip: {
-    height: 26,
-    padding: "0 10px",
+    minHeight: 30,
+    padding: "0 12px",
     fontSize: 12,
     fontWeight: 600,
     display: "inline-flex",
     alignItems: "center",
-    maxWidth: 240,
-    color: BRAND.ochreHover,
-    background: BRAND.ochreSoft,
-    border: "1px solid rgba(200,118,60,0.55)",
+    maxWidth: "100%",
+    color: BRAND.linenMuted,
+    background: "rgba(255,255,255,0.045)",
+    border: `1px solid ${BRAND.borderStrong}`,
     borderRadius: 999,
-    boxShadow: "0 2px 10px rgba(200,118,60,0.12)",
+    whiteSpace: "nowrap",
+    lineHeight: 1.35,
+    textAlign: "center",
     cursor: "pointer",
     transition: "background 120ms, border-color 120ms, color 120ms",
   },
-  workspacePickText: { maxWidth: 170, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  workspacePickText: { whiteSpace: "nowrap", textAlign: "center", lineHeight: 1.35 },
   vibeBox: {
     width: "100%",
     maxWidth: 720,
@@ -306,7 +311,7 @@ export const styles: Record<string, CSSProperties> = {
     border: `1px solid ${BRAND.borderStrong}`,
     background: BRAND.inkRaised,
     boxShadow: "0 16px 40px rgba(0,0,0,0.45)",
-    animation: "fadeUp 120ms ease both",
+    animation: `fadeUp 120ms ${MOTION.ease} both`,
   },
   modelMenuNote: { padding: 12, fontSize: 12, color: BRAND.linenFaint },
   modelGroup: { padding: "4px 2px 6px" },
@@ -331,6 +336,7 @@ export const styles: Record<string, CSSProperties> = {
   modelItem: {
     display: "block",
     width: "100%",
+    boxSizing: "border-box",
     textAlign: "left",
     padding: "6px 9px",
     borderRadius: 7,
@@ -339,14 +345,14 @@ export const styles: Record<string, CSSProperties> = {
     color: BRAND.linen,
     fontSize: 12,
     cursor: "pointer",
-    overflow: "hidden",
-    textOverflow: "ellipsis",
-    whiteSpace: "nowrap",
+    whiteSpace: "normal",
+    overflowWrap: "anywhere",
+    lineHeight: 1.45,
   },
 
   /* ── Vibecoding 会话页 ── */
   chatView: { width: "100%", height: "100%", display: "flex", flexDirection: "column", minHeight: 0 },
-  chatScroll: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", padding: "6px 0 6px 8px", boxSizing: "border-box", animation: "vibePageIn 260ms ease both" },
+  chatScroll: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", padding: "6px 0 6px 8px", boxSizing: "border-box", animation: `vibePageIn 260ms ${MOTION.ease} both` },
   chatEmpty: { marginTop: 80, textAlign: "center", color: BRAND.linenFaint, fontSize: 13 },
   chatComposerWrap: {
     flexShrink: 0,
@@ -367,32 +373,37 @@ export const styles: Record<string, CSSProperties> = {
     boxShadow: "0 16px 44px rgba(0,0,0,0.30)",
   },
 
-  controls: { display: "inline-flex", alignItems: "center", gap: 6, flexWrap: "wrap" },
+  controls: { display: "inline-flex", alignItems: "center", gap: 7, flexWrap: "wrap" },
   menuWrap: { position: "relative", display: "inline-flex" },
-  /** 统一胶囊：所有控制项同高/同底/同边框，不再有深/浅混搭与被截断的省略号。 */
+  /** 统一胶囊：与圆「+」及下方工作区/浏览器控制同高（至少 30px）。超长文案单行省略、悬停滚动，不再折行撑高胶囊；minHeight 同时压过 ConnectedSelect 的 34px 默认底线。 */
   controlChip: {
     display: "inline-flex",
     alignItems: "center",
-    gap: 5,
-    height: 24,
-    padding: "0 9px",
+    justifyContent: "center",
+    gap: 6,
+    minHeight: 30,
+    padding: "0 12px",
     borderRadius: 999,
     border: `1px solid ${BRAND.border}`,
     background: "rgba(255,255,255,0.045)",
     color: BRAND.linenMuted,
-    fontSize: 11,
+    fontFamily: "inherit",
+    fontSize: 12,
+    lineHeight: 1.35,
     fontWeight: 500,
     cursor: "pointer",
     whiteSpace: "nowrap",
+    maxWidth: "100%",
+    textAlign: "center",
     boxSizing: "border-box",
     flex: "none",
   },
-  controlChipCompact: { height: 22 },
-  controlChipText: { whiteSpace: "nowrap" },
+  controlChipCompact: { padding: "0 10px" },
+  controlChipText: { whiteSpace: "nowrap", textAlign: "center", lineHeight: 1.35 },
   /** 圆形加号（与右侧会话输入区同款）：常态只有一个圆框加号。 */
   vibePlusBtn: {
-    width: 26,
-    height: 26,
+    width: 30,
+    height: 30,
     flex: "none",
     display: "inline-flex",
     alignItems: "center",
@@ -417,7 +428,7 @@ export const styles: Record<string, CSSProperties> = {
     border: `1px solid ${BRAND.borderStrong}`,
     background: BRAND.inkRaised,
     boxShadow: "0 16px 40px rgba(0,0,0,0.45)",
-    animation: "fadeUp 120ms ease both",
+    animation: `fadeUp 120ms ${MOTION.ease} both`,
   },
   menuTitle: { padding: "4px 8px 6px", fontSize: 11, fontWeight: 700, letterSpacing: 0.4, color: BRAND.linenFaint, textTransform: "uppercase" },
   menuEmpty: { padding: "6px 8px 8px", fontSize: 12, color: BRAND.linenFaint },
@@ -426,6 +437,7 @@ export const styles: Record<string, CSSProperties> = {
     alignItems: "center",
     gap: 8,
     width: "100%",
+    boxSizing: "border-box",
     padding: "6px 8px",
     borderRadius: 7,
     border: "none",
@@ -436,7 +448,7 @@ export const styles: Record<string, CSSProperties> = {
     textAlign: "left",
   },
   menuItemIcon: { flex: "none", color: BRAND.linenFaint },
-  menuItemText: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+  menuItemText: { flex: "1 1 auto", minWidth: 0, whiteSpace: "normal", overflowWrap: "anywhere", lineHeight: 1.45 },
   menuDivider: { height: 1, margin: "4px 2px", background: BRAND.border },
 
   chatTextarea: {

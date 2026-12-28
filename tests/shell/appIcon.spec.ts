@@ -42,15 +42,20 @@ describe("应用图标路径探测（dist/src/打包三种目录深度）", () =
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it("主进程接线：Windows 仅在打包态设品牌 AUMID，主窗口/会话窗口都传图标", () => {
+  it("主进程接线：Windows 开发态与打包态都设品牌 AUMID，主窗口/会话窗口都传图标", () => {
     const src = fs.readFileSync(path.join(ROOT, "packages/shell/src/main/index.ts"), "utf8");
     const paths = fs.readFileSync(path.join(ROOT, "packages/shell/src/main/mainPaths.ts"), "utf8");
     const mainWindow = fs.readFileSync(path.join(ROOT, "packages/shell/src/main/mainWindowFactory.ts"), "utf8");
     const brand = fs.readFileSync(path.join(ROOT, "packages/shell/src/shared/brand.ts"), "utf8");
     expect(brand).toContain('APP_ID = "com.loopsoar.app"');
-    // 只在打包态设 AUMID：未打包运行时 Windows 找不到与该 AUMID 关联的开始菜单快捷方式，
-    // 会把任务栏图标回退成通用白纸页（用户报障）。开发态不设，任务栏就用窗口自己的 icon。
-    expect(src).toContain('if (process.platform === "win32" && app.isPackaged) app.setAppUserModelId(APP_ID)');
+    // 开发态（pnpm dev 直接跑 electron.exe）也必须设品牌 AUMID：
+    //   · 不设时 Windows 11 任务栏按 electron.exe 的身份取图标，窗口的 icon 选项只在标题栏生效，
+    //     任务栏显示的是 Electron 原子图标（用户实机复现，PrintWindow 实拍任务栏确认）；
+    //   · 设成 com.loopsoar.app 后 dev 任务栏同样显示 Loopsoar 图标（探针实拍确认），
+    //     且分组身份与打包版一致（打包版本来就是同一个 appId）。
+    // 旧实现用 `&& app.isPackaged` 只在打包态设，正是 dev 任务栏回退成 Electron 图标的原因。
+    expect(src).toContain('if (process.platform === "win32") app.setAppUserModelId(APP_ID);');
+    expect(src).not.toContain('process.platform === "win32" && app.isPackaged) app.setAppUserModelId');
     expect(paths).toContain("resolveAppIconPath(");
     expect(mainWindow).toContain("icon: appIcon,");
     // 会进任务栏的会话栏独立窗口也要图标（否则显示 Electron 默认）

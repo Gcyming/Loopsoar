@@ -40,7 +40,7 @@ export interface TestProviderResult {
 }
 
 export type { AgentSummary, AgentProfileInput } from "./agentTypes.js";
-export type { CliEffortsResult, ExternalCliKind, ExternalCliProbe, CliModelOption, PrewarmResult } from "./externalCliTypes.js";
+export type { CliEffortsResult, CliModelOption, ExternalCliKind, ExternalCliProbe, PrewarmResult } from "./externalCliTypes.js";
 
 
 export interface BootStatus {
@@ -331,6 +331,8 @@ export interface TabState {
   muted?: boolean;
   /** 固定标签：排在最左侧，关闭其他标签时保留。 */
   pinned?: boolean;
+  /** 标签归属的聊天会话；由主进程持久化，切标签/重启都按它恢复对话。 */
+  sessionId?: string;
   /** UI 侧管理页标签（历史/下载/收藏/设置）：该标签没有 URL，标签条按它显示页面名。 */
   pageKind?: ChromePageKind;
   /** vibecoding 空白会话标签的显示名（UI 派生自 SessionMeta.title，仅展示、不入契约）。 */
@@ -354,6 +356,16 @@ export interface HistoryEntry {
   visitCount?: number;
   index?: number;
   current?: boolean;
+}
+
+/** 本机密码库的账号元数据；主进程不通过桥接返回已保存的密码。 */
+export interface PasswordVaultEntry {
+  id: string;
+  origin: string;
+  username: string;
+  url?: string;
+  createdAt?: number;
+  updatedAt?: number;
 }
 
 /** 浏览器扩展（Chrome/Edge 系，Electron 支持子集）。 */
@@ -504,40 +516,6 @@ export interface ProviderItem {
   hasKey?: boolean;
   keyHint?: string | null;
   keySource?: "stored" | "env" | null;
-}
-
-export interface SkillRecord {
-  id: string;
-  path: string;
-  frontmatter: { name: string; description: string; whenToUse?: string; version?: string; tags?: string[] };
-  body: string;
-  bytes: number;
-  enabled: boolean;
-  warnings?: string[];
-}
-
-export interface ExtensionRuntimeStatus {
-  state: "idle" | "starting" | "ready" | "error";
-  tools: string[];
-  error?: string;
-  declarative?: boolean;
-  events?: string[];
-  protocol?: number;
-}
-
-export interface McpServerInfo {
-  id: string;
-  name: string;
-  transport?: "stdio" | "http";
-  command: string;
-  args: string[];
-  url?: string;
-  enabled: boolean;
-  state: "idle" | "connecting" | "ready" | "error";
-  tools: string[];
-  capabilities: string[];
-  stderr: string[];
-  error?: string;
 }
 
 export interface SkillRecord {
@@ -786,10 +764,10 @@ export interface SavePageResult {
 export type LoopsoarEvent = EventName;
 
 /** 浏览器工具栏浮层种类（与契约 PopoverKindSchema 对齐）。 */
-export type ChromePopoverKind = "more" | "bookmarks" | "history" | "downloads" | "workspaces" | "workspace" | "tabmenu";
+export type ChromePopoverKind = "more" | "bookmarks" | "history" | "downloads" | "workspaces" | "workspace" | "tabmenu" | "translation";
 
 /** 浏览器管理整页种类（更多菜单「查看更多」/设置打开）。 */
-export type ChromePageKind = "history" | "downloads" | "bookmarks" | "settings";
+export type ChromePageKind = "history" | "downloads" | "bookmarks" | "settings" | "passwords";
 
 /** 界面主题。 */
 export type ThemeMode = "soft" | "classic";
@@ -875,9 +853,11 @@ export interface LoopsoarAPI {
   };
   /** 浏览器工具栏浮层（独立子窗口渲染）。 */
   ui: LoopsoarDomain & {
-    openPopover(payload: { kind: ChromePopoverKind; anchor: { x: number; y: number; width: number; height: number }; lang?: "zh-CN" | "en-US"; tabId?: string }): Promise<{ ok: boolean; error?: string }>;
+    openPopover(payload: { kind: ChromePopoverKind; anchor: { x: number; y: number; width: number; height: number }; lang?: "zh-CN" | "en-US"; tabId?: string; url?: string }): Promise<{ ok: boolean; error?: string }>;
     /** 原子开关：已打开 → 关闭（open:false），否则打开（open:true）。 */
-    togglePopover(payload: { kind: ChromePopoverKind; anchor: { x: number; y: number; width: number; height: number }; lang?: "zh-CN" | "en-US"; tabId?: string }): Promise<{ ok: boolean; open: boolean; error?: string }>;
+    togglePopover(payload: { kind: ChromePopoverKind; anchor: { x: number; y: number; width: number; height: number }; lang?: "zh-CN" | "en-US"; tabId?: string; url?: string }): Promise<{ ok: boolean; open: boolean; error?: string }>;
+    /** 当前浮层内容量高后贴合内容调整窗口高度（仅当前浮层子窗口可调用）。 */
+    resizePopover(payload: { height: number }): Promise<{ ok: boolean; error?: string }>;
     closePopover(): Promise<{ ok: boolean }>;
     popoverAction(payload: { action: string; payload?: unknown }): Promise<{ ok: boolean }>; setContextMenuSuppressed(payload: { suppressed: boolean }): Promise<{ ok: boolean }>;
     /** 打开 Agent 会话栏独立窗口（真·窗口化；可拖动/缩放/最小化）。 */
@@ -983,9 +963,9 @@ export interface LoopsoarAPI {
     }>;
     /** 预热已接入的外部 CLI + 按模型查档位（类型见 externalCliTypes）。 */
     prewarm(payload?: { kinds?: ExternalCliKind[] }): Promise<PrewarmResult>;
-    cliEfforts(payload: { kind: ExternalCliKind; bin?: string; model?: string }): Promise<CliEffortsResult>;
+    cliEfforts(payload: { kind: ExternalCliKind; bin?: string; model?: string }): Promise<import("./externalCliTypes.js").CliEffortsResult>;
     /** 某个外部 CLI 自己能用的模型（菜单里作为该智能体的二级列表）。 */
-    cliModels(payload: { kind: ExternalCliKind; bin?: string }): Promise<{ ok: boolean; kind: ExternalCliKind; models: CliModelOption[]; note: string }>;
+    cliModels(payload: { kind: ExternalCliKind; bin?: string }): Promise<{ ok: boolean; kind: ExternalCliKind; models: CliModelOption[]; note: string; error?: string }>;
     /** 探测本机装了哪些外部 CLI（Claude Code / Codex / OpenCode / Hermes / Gemini）。 */
     cliConfig(): Promise<{ ok: boolean; defaultId: string; agents: { id: string; name: string; role: string; loopId?: string; workspaceRoot?: string }[]; channelPrefix: string; agentsDir: string }>;
   };
@@ -1026,6 +1006,8 @@ export interface LoopsoarAPI {
     /** 删除会话时关闭该会话名下的全部网页（工作区 > 会话 > 网页；删会话才关网页，关网页不删会话）。 */
     closeSessionTabs(payload: { sessionId: string }): Promise<{ closed: number }>;
     selectTab(payload: { tabId: string }): Promise<{ selected: boolean }>;
+    /** 绑定/清空用户标签与聊天会话的持久关系。 */
+    bindTabSession(payload: { tabId: string; sessionId: string | null }): Promise<{ ok: boolean }>;
     /** 拖拽重排：把 tabId 移到 targetTabId 之前/之后。 */
     moveTab(payload: { tabId: string; targetTabId: string; after?: boolean }): Promise<{ ok: boolean }>;
     listTabs(): Promise<{ tabs: TabState[]; visibleSession: string }>;
@@ -1034,16 +1016,20 @@ export interface LoopsoarAPI {
     /** 主题外壳色：四角遮罩/网页切角跟随。 */
     setCornerColor(payload: { color: string }): Promise<{ ok: boolean }>;
     /** 所有任务（跨会话任务条）。 */
+    /** 在目标任务内新建并选中一个 Agent 绑定空白页；不改变普通标签组。 */
+    newAgentTab(payload: { sessionId: string }): Promise<{ ok: boolean; tabId?: string; error?: string }>;
     listTasks(): Promise<{ tasks: { sessionId: string; tabs: TabState[] }[]; userTabs?: TabState[]; userSession?: string; visibleSession: string }>;
     /** 进入某个任务的折叠工作区（同时应切到该会话）。 */
     showTask(payload: { sessionId: string }): Promise<{ ok: boolean; tabs: TabState[] }>;
     /** 回到全局用户标签。 */
     showUserTabs(): Promise<{ ok: boolean; tabs: TabState[] }>;
+    /** 原生视图让位：页面保持实时，不再通过抓图冻结。 */
     setOverlay(payload: { open: boolean }): Promise<{ open: boolean }>;
     /** Agent 工作区接管锁：locked=true 时该会话的网页只拦真实用户事件（放行 Agent 的合成事件）。 */
     setSidebarWidth(payload: { width: number; animate?: boolean }): Promise<{ width: number }>;
     /** 底部 DOM 面板（全宽终端）占用高度：原生网页视图让出，避免被遮挡。 */
     setBottomInset(payload: { bottom: number }): Promise<{ bottom: number }>;
+    /** 顶部翻译浮层占高：原生网页视图下移，保持浮层交互与滚动。 */ setTopInset(payload: { top: number }): Promise<{ top: number }>;
     back(payload?: { tabId?: string }): Promise<{ ok: boolean; url?: string; error?: string }>;
     forward(payload?: { tabId?: string }): Promise<{ ok: boolean; url?: string; error?: string }>;
     reload(payload?: { tabId?: string }): Promise<{ ok: boolean; url?: string; error?: string }>;
@@ -1083,6 +1069,12 @@ export interface LoopsoarAPI {
     update(payload: { id: string; title?: string; url?: string }): Promise<{ ok: boolean; bookmark?: BookmarkItem; error?: string }>;
     /** 删除书签；ok=false 表示已不存在（幂等）。 */
     remove(payload: { id: string }): Promise<{ ok: boolean }>;
+  };
+  /** 本机加密密码库（只读写账号元数据以及用户新输入的密码）。 */
+  passwords: {
+    list(): Promise<{ ok: boolean; available: boolean; entries: PasswordVaultEntry[]; error?: string }>;
+    update(payload: { id: string; username?: string; password?: string }): Promise<{ ok: boolean; entry?: PasswordVaultEntry; error?: string }>;
+    remove(payload: { id: string }): Promise<{ ok: boolean; removed: boolean; error?: string }>;
   };
   shortcuts: LoopsoarDomain & {
     /** 快捷方式列表（添加顺序；上限 24）。 */
@@ -1393,5 +1385,4 @@ declare global {
     loopsoarAPI?: LoopsoarAPI;
   }
 }
-
 export {};

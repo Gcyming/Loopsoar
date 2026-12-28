@@ -63,6 +63,8 @@ export function useExecutorSwitch(options: UseExecutorSwitchOptions): ExecutorSw
   /** 智能体列表的最新快照（chooseAgentModel 要读 cliKind/cliBin 等档案字段）。 */
   const agentsRef = React.useRef<AgentSummary[]>([]);
   agentsRef.current = agents;
+  /** 模型选择必须按点击顺序完成探测/保存/切换；仅凭“最后一个请求获胜”会在旧保存写完后留下错配档案。 */
+  const modelChoiceRef = React.useRef<{ ticket: number; chain: Promise<void> }>({ ticket: 0, chain: Promise.resolve() });
 
   const push = React.useCallback(
     (text: string): void => {
@@ -114,14 +116,32 @@ export function useExecutorSwitch(options: UseExecutorSwitchOptions): ExecutorSw
     wasBusyRef.current = busy;
   }, [busy, currentSession, nextId, setMessages]);
 
-  /** 选外部 CLI 的模型：先写档案（cliModel），再走普通切换流程。 */
+  /** 选外部 CLI 的模型：先向当前连接核实模型存在，再写档案（cliModel），最后切换。 */
   const chooseAgentModel = React.useCallback(
     (agentId: string, modelId: string): void => {
       if (!api) return;
       const agent = agentsRef.current.find((item) => item.id === agentId);
-      if (!agent) return;
-      void api.agents
-        .save({
+      if (!agent?.cliKind) {
+        setNotice("该执行者没有可切换的外部模型来源");
+        return;
+      }
+      const kind = agent.cliKind;
+      const cliBin = agent.cliBin;
+      if (!modelId.trim()) {
+        setNotice("请选择当前执行者实际可用的模型");
+        return;
+      }
+      const ticket = ++modelChoiceRef.current.ticket;
+      const run = async (): Promise<void> => {
+        if (ticket !== modelChoiceRef.current.ticket) return;
+        const available = await api.agents.cliModels({ kind, ...(cliBin ? { bin: cliBin } : {}) });
+        if (ticket !== modelChoiceRef.current.ticket) return;
+        if (!available.ok || !available.models?.some((item) => item.id === modelId)) {
+          const detail = (available as { error?: string; note?: string }).error || available.note;
+          setNotice(detail ? `无法选择模型 ${modelId}：${detail}` : `无法选择模型 ${modelId}：当前执行者没有返回该模型，请刷新后重选`);
+          return;
+        }
+        const result = await api.agents.save({
           profile: {
             id: agent.id,
             name: agent.name,
@@ -131,19 +151,26 @@ export function useExecutorSwitch(options: UseExecutorSwitchOptions): ExecutorSw
             ...(agent.systemPromptAppend ? { systemPromptAppend: agent.systemPromptAppend } : {}),
             ...(typeof agent.maxRounds === "number" ? { maxRounds: agent.maxRounds } : {}),
             ...(agent.workspaceRoot ? { workspaceRoot: agent.workspaceRoot } : {}),
+            ...(typeof agent.cliExposed === "boolean" ? { cliExposed: agent.cliExposed } : {}),
             ...(agent.cliKind ? { cliKind: agent.cliKind } : {}),
             ...(agent.cliBin ? { cliBin: agent.cliBin } : {}),
-            ...(modelId ? { cliModel: modelId } : {}),
+            ...(agent.cliArgs ? { cliArgs: agent.cliArgs } : {}),
+            ...(agent.toolAllowlist ? { toolAllowlist: [...agent.toolAllowlist] } : {}),
+            cliModel: modelId,
           },
-        })
-        .then((result) => {
-          if (!result.ok) {
-            setNotice(result.error ?? "保存模型选择失败");
-            return;
-          }
-          switchAgent(agentId);
-        })
+        });
+        if (!result.ok) {
+          setNotice(result.error ?? "保存模型选择失败");
+          return;
+        }
+        // 写入已经完成，不能因为后来点了别的模型就把这次落盘的模型晾着不生效；
+        // 串行链会继续处理下一次点击（若它有效则随后切换过去，若无效则保留这次有效选择）。
+        switchAgent(agentId);
+      };
+      const chained = modelChoiceRef.current.chain
+        .then(run, run)
         .catch((err: unknown) => setNotice(`保存模型选择失败：${err instanceof Error ? err.message : String(err)}`));
+      modelChoiceRef.current.chain = chained;
     },
     [api, setNotice, switchAgent],
   );
@@ -158,6 +185,13 @@ export function useExecutorSwitch(options: UseExecutorSwitchOptions): ExecutorSw
     },
     [api, setAgents],
   );
+
+  // 接入/删除/保存可能发生在设置页、另一个窗口或本菜单：所有入口都走同一份实时列表，
+  // 否则删完智能体后菜单还留着旧行，再点只会操作已不存在的档案。
+  React.useEffect(() => {
+    if (!api) return;
+    return api.on("agents:updated", reloadAgents);
+  }, [api, reloadAgents]);
 
   return { switchAgent, chooseAgentModel, reloadAgents, pendingHandoffs };
 }

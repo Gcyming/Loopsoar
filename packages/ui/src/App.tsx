@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AgentSummary, AskUserReply, AskUserRequest, BootStatus, BrowserSnapshotResult } from "./types.js";
-import type { PermissionsState, Preferences, ProviderStatus, SessionMeta, TabState } from "./types.js";
+import type { AgentSummary, AskUserReply, AskUserRequest, BootStatus, BrowserSnapshotResult, PermissionsState, Preferences, ProviderStatus, SessionMeta, TabState } from "./types.js";
 import { MOTION, NO_DRAG_REGION } from "./theme.js";
 import { useContributedTheme } from "./useContributedTheme.js";
 import { styles } from "./appStyles.js";
@@ -15,6 +14,9 @@ import { useBrowserPopoverOverlay, isNativePageVisible } from "./useBrowserPopov
 import { useWorkspaces } from "./useWorkspaces.js";
 import { useBrowserTabs, type CreateFreshSession } from "./useBrowserTabs.js";
 import { useSessionTabTitles } from "./useSessionTabTitles.js";
+import { useActiveTabSessionRestore } from "./useActiveTabSessionRestore.js";
+import { PageFreezeOverlays, pageColumnInnerStyle } from "./PageColumnFreeze.js";
+import { useAskResponder, useComposerSqueeze, useCornerColorSync, useNoticeAutoDismiss, usePasswordManagerEntry, useProviderFocusRefresh } from "./useAppUiEffects.js";
 import { useSettingsEntry } from "./useSettingsEntry.js";
 import { useBottomDock } from "./useBottomDock.js";
 import { useAgentActivityFollow } from "./useAgentActivityFollow.js";
@@ -29,7 +31,8 @@ import { useLoopsoarApi } from "./useLoopsoarApi.js";
 import Composer from "./Composer.js";
 import Onboarding, { isOnboardingDone } from "./Onboarding.js";
 import { setLanguage, getLanguage, t } from "./i18n.js";
-import { splitAgentTabs } from "./agentWorkspace.js";
+import { isInsideTaskWorkspace, splitAgentTabs } from "./agentWorkspace.js";
+import { inputDraftKey } from "./tabSessionState.js";
 import { useChromePageTabs } from "./useChromePageTabs.js";
 import type { ChromePageKind, SidebarMode, SidebarModeAction, ThemeMode } from "./types.js";
 import AppDialogs from "./AppDialogs.js";
@@ -66,7 +69,6 @@ import {
   applySteerToLatest,
   createSessionStreamMeta,
   currentTurnUsesBrowser,
-  restoreMessages,
   type ChatMessage,
   type SessionStreamMeta,
 } from "./chatStreamState.js";
@@ -81,7 +83,6 @@ import {
   setPendingStatus,
   type PendingSteer,
 } from "./steerQueue.js";
-
 /**
  * Loopsoar 主界面（GUI-3）：品牌三色 + 自定义标题栏 + 图标系统 + 交互反馈/动画。
  * 品牌色（界面 wordmark）：亚麻白 #F4EFE6 / 赭石 #C8763C；app icon 原始色 #0A0A0A / #FCF7F1 / #FA9C38。
@@ -118,10 +119,10 @@ export default function App(): React.JSX.Element {
   /** 事件订阅（在 useChatStreamEvents 内一次绑定）读取最新回调的引用桥。 */
   const steerAppliedRef = useRef<((sessionId: string, items: Array<{ id: string; text: string }>) => void) | null>(null);
   const streamSettledRef = useRef<((sessionId: string) => void) | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState<boolean>(() => {
-    if (typeof location === "undefined") return false;
-    return new URLSearchParams(location.search).get("e2e") === "settings";
-  });
+  /** 仅 E2E 深链用整窗模态兜底；普通入口一律在管理标签中打开设置。 */
+  const legacySettingsMode =
+    typeof location !== "undefined" && new URLSearchParams(location.search).get("e2e") === "settings";
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(legacySettingsMode);
   const [preferences, setPreferences] = useState<Preferences | null>(null);
   // 主题（soft / classic / 扩展贡献的主题）：内置走 data-theme，扩展主题只覆盖白名单 CSS 变量。
   const theme = preferences?.theme ?? "soft";
@@ -170,8 +171,6 @@ export default function App(): React.JSX.Element {
   const currentSessionRef = useRef<string | null>(null);
   currentSessionRef.current = currentSession;
   const createFreshSessionRef = useRef<CreateFreshSession | null>(null);
-  /** 标签页 ↔ 会话绑定：会话只在首次对话时创建并绑定当前标签页；切回旧标签页恢复其会话。 */
-  const tabSessionRef = useRef<Map<string, string>>(new Map());
   /** 最近一次同步到地址栏的 URL（仅活动标签 URL 变化时才覆盖，避免打断用户输入）。 */
   const lastSyncedUrlRef = useRef<string>("");
   /** tabs 快照落库前的模式同步入口（useBrowserTabs 先于 useTabModes 调用，用 ref 传递）。 */
@@ -193,6 +192,7 @@ export default function App(): React.JSX.Element {
     tabAction,
     openTabMenu,
     closeAgentWorkspace,
+    exitAgentWorkspace,
     goBack,
     goForward,
     reloadPage,
@@ -240,9 +240,9 @@ export default function App(): React.JSX.Element {
   const {
     sidebarWidth,
     setSidebarWidth,
-    vibeSidebarWidth,
-    sidebarDragging,
-    startResize,
+    resizeGuideRef,
+    contentVisible,
+    startResize, sidebarAnimating,
     sidebarWrapperRef,
     activeVibeWidth,
     effectiveSidebarWidth,
@@ -283,11 +283,7 @@ export default function App(): React.JSX.Element {
   const { splashVisible, splashOverlay, splashStatus, splashSteps } = useStartupGate({ boot, preferences, tabs });
   /** 时间线「思考过程」卡的开合（按消息 id；流式中默认展开，收尾后自动收起）。 */
   const [thinkingOpen, setThinkingOpen] = useState<Record<string, boolean>>({});
-  const { ring: contextUsage, reportContextUsage } = useContextUsage({
-    sessionId: currentSession,
-    texts: [...messages.map((message) => message.text), input],
-    contextWindow: provider?.models?.find((model) => model.id === provider.model)?.contextWindow,
-  });
+  const { ring: contextUsage, reportContextUsage } = useContextUsage({ sessionId: currentSession, texts: [...messages.map((message) => message.text), input], contextWindow: provider?.models?.find((model) => model.id === provider.model)?.contextWindow });
   /** 挤压检测：可用宽度 / 内容自然宽度；低于阈值时按钮收缩为圆形图标 */
   const [squeezeRatio, setSqueezeRatio] = useState(1);
   const [compactUi, setCompactUi] = useState(false);
@@ -296,17 +292,14 @@ export default function App(): React.JSX.Element {
   const tailSeqRef = useRef<number>(0);
   /** 消息按会话缓存：切走再切回时恢复该会话的实时状态（含后台仍在跑的流）。 */
   const messagesRef = useRef<ChatMessage[]>([]);
+  messagesRef.current = messages;
   /** 输入框草稿按会话隔离：切会话时保存本会话草稿、恢复目标会话草稿，绝不串台。 */
   const inputRef = useRef<string>("");
+  inputRef.current = input;
   const draftRef = useRef<Map<string, string>>(new Map());
+  const skipDraftPersistRef = useRef<string | null>(null);
   const sessionCacheRef = useRef(new Map<string, ChatMessage[]>());
   const sessionMetaRef = useRef(new Map<string, SessionStreamMeta>());
-  useEffect(() => {
-    messagesRef.current = messages;
-  }, [messages]);
-  useEffect(() => {
-    inputRef.current = input;
-  }, [input]);
   // 「浏览器控制」按会话水合：切会话跟着换；草稿态沿用用户刚点的选择（建会话后落库）
   useEffect(() => {
     if (!currentSession) {
@@ -355,15 +348,7 @@ export default function App(): React.JSX.Element {
     if (sessionId === sessionIdRef.current) setPendingSteers(next);
   }, []);
 
-  // 提示自动消失：成功 4.5s、失败/中断 8s；避免每条提示都要手动点掉
-  useEffect(() => {
-    if (!notice) return;
-    const sticky = /(失败|错误|无法|中断)/.test(notice);
-    // 主窗口：提示交给壳层的透明子窗口（永远压在网页之上、下方居中）。
-    if (!miniWindow && api) void api.ui.toast({ text: String(notice ?? "").slice(0, 300), sticky }).catch(() => undefined);
-    const timer = window.setTimeout(() => setNotice(""), sticky ? 8000 : 4500);
-    return () => window.clearTimeout(timer);
-  }, [notice]);
+  useNoticeAutoDismiss(notice, setNotice, miniWindow, api);
 
   // 挂载：拉取状态（启动/供应商/偏好/会话/工作区/标签）+ 订阅流式事件（逻辑见各自 hook）
   useBootstrapData({
@@ -417,7 +402,20 @@ export default function App(): React.JSX.Element {
   // E2E/演示：恢复会话后把最后一条时间线滚到可视区（只做一次）
   useE2eRestoredScroll(messages.length, busy);
 
-  const openSettings = useSettingsEntry({ api, setSection: setSettingsSection, setOpen: setSettingsOpen, setInput });
+  // Agent 工作区：Agent 打开/导航过的标签折叠进一个 chip，其余仍是普通标签条
+  // （分组规则在 agentWorkspace.ts，纯函数可单测；这里只负责渲染与副作用）。
+  const { user: userTabs, bound: boundTabs } = useMemo(() => splitAgentTabs(tabs), [tabs]);
+  const { activePageKind, activeSettingsRequest, displayUserTabs, openChromePage, closeChromePage, switchChromePage, navigateFromChromePage, openExternalFromChromePage } = useChromePageTabs({
+    api, tabs, userTabs, language: preferences?.language, navigate, setChromePage, legacyChromePage: chromePage,
+  });
+  const openSettings = useSettingsEntry({
+    api,
+    openPage: openChromePage,
+    legacySettings: legacySettingsMode,
+    setSection: setSettingsSection,
+    setOpen: setSettingsOpen,
+    setInput,
+  });
 
   const {
     modelMenuOpen,
@@ -428,49 +426,21 @@ export default function App(): React.JSX.Element {
     effortOptions,
     effortLabel,
     effectiveReasoningEffort,
+    effortStatus,
+    effortError,
+    retryEffort,
   } = useModelPicker({ api, provider, setProvider, setNotice, openSettings, agents, reasoningEffort, setReasoningEffort });
 
-  // 挤压检测：内容自然宽度 vs 可用宽度；<92% 触发图标化（阈值可调）
-  useEffect(() => {
-    const box = composerBoxRef.current;
-    const ghost = measureRowRef.current;
-    if (!box || !ghost) return;
-    const measure = (): void => {
-      const needed = ghost.scrollWidth;
-      const available = box.clientWidth - 16; // 左右内边距
-      if (needed <= 0 || available <= 0) return;
-      const ratio = Math.max(0, Math.min(1, available / needed));
-      setSqueezeRatio(ratio);
-      setCompactUi(ratio < 0.92);
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(box);
-    observer.observe(ghost);
-    return () => observer.disconnect();
-  }, [provider, permSummary, mode, effectiveReasoningEffort, sidebarWidth, modelGroups]);
+  // 选模型后菜单保持展开，等顶部推理档位刷新；用户选完档位再由 Composer 收起菜单。
+  const chooseAgentModelFromMenu = useCallback((agentId: string, modelId: string): void => {
+    chooseAgentModel(agentId, modelId);
+  }, [chooseAgentModel]);
 
-  // 供应商/模型变更同步：设置页保存后刷新模型 chip 与模型列表
-  useEffect(() => {
-    if (!api) return;
-    const refresh = (): void => {
-      void api.settings.getProvider().then(setProvider).catch(() => {});
-    };
-    window.addEventListener("loopsoar:providers-changed", refresh);
-    window.addEventListener("focus", refresh);
-    return () => {
-      window.removeEventListener("loopsoar:providers-changed", refresh);
-      window.removeEventListener("focus", refresh);
-    };
-  }, [api]);
-
-  // Agent 工作区：Agent 打开/导航过的标签折叠进一个 chip，其余仍是普通标签条
-  // （分组规则在 agentWorkspace.ts，纯函数可单测；这里只负责渲染与副作用）。
-  const { user: userTabs, bound: boundTabs } = useMemo(() => splitAgentTabs(tabs), [tabs]);
-  const { activePageKind, displayUserTabs, openChromePage, closeChromePage, switchChromePage, navigateFromChromePage, openExternalFromChromePage } = useChromePageTabs({
-    api, tabs, userTabs, language: preferences?.language, navigate, setChromePage, legacyChromePage: chromePage,
-  }); const openChromeSettings = useCallback((): void => switchChromePage("settings"), [switchChromePage]);
-  const displayUserTabsWithSession = useSessionTabTitles({ tabs: displayUserTabs, tabSessionRef, sessions, currentSession, activeTabId });
+  useComposerSqueeze({ boxRef: composerBoxRef, ghostRef: measureRowRef, deps: [provider, agents, permSummary, mode, effectiveReasoningEffort, sidebarWidth, modelGroups, preferences?.language], setSqueezeRatio, setCompactUi });
+  useProviderFocusRefresh(api, setProvider);
+  const openChromeSettings = useCallback((): void => openChromePage("settings", "general"), [openChromePage]);
+  usePasswordManagerEntry(api, openChromePage);
+  const displayUserTabsWithSession = useSessionTabTitles({ tabs: displayUserTabs, sessions, currentSession, activeTabId });
   // 工作区里最后一个网页也没了（Agent 关页/会话切走）：折叠面板不该悬空留着。
 
   const activeTabIdRef = React.useRef<string | null>(null);
@@ -491,18 +461,7 @@ export default function App(): React.JSX.Element {
   } = useBottomDock({ api, activeTabId, setNotice });
 
   // Agent 浏览器活动（会话隔离）：只让当前会话的浏览器亮灯，其它会话不动界面。
-  React.useEffect(() => {
-    if (!api) return;
-    const sendCornerColor = (): void => {
-      const raw = getComputedStyle(document.documentElement).getPropertyValue("--ls-surface-raised").trim();
-      const color = /^#[0-9a-fA-F]{6}$/.test(raw) ? raw : "#17191e";
-      void api.browser.setCornerColor({ color }).catch(() => undefined);
-    };
-    sendCornerColor();
-    const observer = new MutationObserver(sendCornerColor);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
-    return () => observer.disconnect();
-  }, [api]);
+  useCornerColorSync(api);
 
   React.useEffect(() => {
     if (!api) return;
@@ -532,40 +491,19 @@ export default function App(): React.JSX.Element {
 
   // Agent 浏览器活动跟随（按会话计数 + 切回活动标签），实现见 useAgentActivityFollow.ts。
   useAgentActivityFollow({ api, miniWindow, sessionIdRef, activeTabIdRef });
-  // 标签页 ↔ 会话绑定（只用于「空白新标签页 = 草稿」这一条产品规则）。
-  //
-  // 浏览器的标签组本身已按会话隔离（BrowserHost.groups，见 ADR-0104）：切会话时主进程
-  // 换的是可见组，所以当前看到的页面永远属于当前会话——**不能**因为映射表里查不到就把
-  // 会话重置成草稿，否则「切到一个有网页的会话」会先清空消息、再被一次无关重渲染拉回来，
-  // 看起来就像两个会话的页面/对话串在了一起。只有「空白标签页」才是新对话的入口。
-  React.useEffect(() => {
-    if (!activeTabId) return;
-    const mapped = tabSessionRef.current.get(activeTabId) ?? null;
-    if (mapped === (sessionIdRef.current || null)) return;
-    // tabs 状态可能比 activeTabId 晚一帧：查不到这个 id 时**什么也不做**。
-    // 宁可保留现状，也不能把「未知标签」当成「空白新标签」把会话重置成草稿——
-    // 那会在 Agent 刚导航完成的一瞬间清空对话，看起来像两个会话串了。
-    const tab = tabsRef.current.find((item) => item.id === activeTabId) ?? null;
-    // 未知标签（state 晚一帧）与带 URL / Agent 绑定的标签都保持现状：
-    // Agent 新建的页面在「还没开始加载」的一瞬 url 为空，若按空白页处理会把正在跑的对话清空。
-    if (!mapped && (tab === null || tab.url || tab.agentBound === true)) return;
-    if (!mapped) {
-      sessionIdRef.current = "";
-      setCurrentSession(null);
-      setMessages([]);
-      setPendingSteers([]);
-      setBusy(false);
-      setInput("");
-      return;
-    }
-    const cached = sessionCacheRef.current.get(mapped);
-    if (!cached) return; // 非本运行期创建的会话：保持现状（切换浏览器标签组由 switchSession 负责）
-    sessionIdRef.current = mapped;
-    setCurrentSession(mapped);
-    setMessages(cached);
-    setPendingSteers(readPending(mapped));
-    setBusy(metaFor(mapped).busy);
-  }, [activeTabId]);
+  // 标签自己持久化 sessionId：切标签就是切换到该标签所属的会话或它自己的草稿。
+  useActiveTabSessionRestore({
+    activeTabId,
+    tabsRef,
+    activeTabIdRef,
+    api,
+    sessionIdRef,
+    pickedSessionRef,
+    sessionCacheRef,
+    metaFor,
+    readPending, inputRef, draftRef, skipDraftPersistRef, writeSessionMessages, nextId,
+    setCurrentSession, setMessages, setPendingSteers, setBusy, setInput,
+  });
 
   // 工作区清单预载：「+ 工作区」菜单与侧栏会话树启动即可用（WorkspacePanel 之外不再等到打开面板才加载）。
   React.useEffect(() => {
@@ -580,18 +518,20 @@ export default function App(): React.JSX.Element {
 
   // 新建页只重置草稿、不建会话（m09384）；新会话=新标签页（m07920），先切工作区再 newSession。
   const createFreshSessionAndTab = useCallback(
-    async (options?: { workspaceId?: string; notice?: string; reset?: "search" | "keep"; newBlankTab?: boolean }): Promise<void> => {
+    async (options?: { workspaceId?: string; notice?: string; reset?: "search" | "keep"; newBlankTab?: boolean; forceNewTab?: boolean; keepTargetTabMode?: boolean }): Promise<void> => {
       if (!api) return;
       pickedSessionRef.current = false;
       dismissAllPopovers();
       // 模式先登记再进 async：期间任何 tabs 快照都把新活动标签直接带到目标模式，不闪中间态。
-      const carryMode = options?.reset === "keep" ? tabMode : ("search" as const);
-      const finishCarry = tabModes.beginCarry(carryMode);
+      // keepTargetTabMode（退出工作区）：不登记 carry，也不覆盖目标标签已记录的模式。
+      const carryMode = options?.keepTargetTabMode ? null : options?.reset === "keep" ? tabMode : ("search" as const);
+      const finishCarry = carryMode ? tabModes.beginCarry(carryMode) : () => undefined;
       try {
       // 新会话默认「浏览器控制」关（与 shell 侧缺省一致）；草稿标志一并清掉
       draftBrowserControlRef.current = false;
       setBrowserControl(false);
-      draftRef.current.set(sessionIdRef.current, inputRef.current);
+      const previousDraftKey = inputDraftKey(sessionIdRef.current, activeTabId);
+      if (previousDraftKey) draftRef.current.set(previousDraftKey, inputRef.current);
       if (options?.workspaceId && options.workspaceId !== activeWorkspaceId) {
         const selected = await api.workspace.select({ id: options.workspaceId });
         if (!selected.ok) {
@@ -611,19 +551,28 @@ export default function App(): React.JSX.Element {
       await api.browser.showUserTabs().catch(() => undefined);
       let tabs = await api.browser.listTabs();
       if (options?.newBlankTab) {
-        // 已经有一个空白用户页就复用它，不再叠加第二个「新建标签页」。
-        const blank = tabs.tabs.find((tab) => !tab.url);
+        // 用户主动新建标签页（forceNewTab）每次都必须新增；结束任务/工作区的收尾路径仍复用已有空白页。
+        const blank = options.forceNewTab ? undefined : tabs.tabs.find((tab) => !tab.url && !tab.sessionId && tab.agentBound !== true);
+        if (previousDraftKey && activeTabId && blank?.id !== activeTabId) skipDraftPersistRef.current = activeTabId;
         if (blank) await api.browser.selectTab({ tabId: blank.id });
         else await api.browser.newTab({});
         tabs = await api.browser.listTabs();
       } else if (tabs.tabs.length === 0) {
+        if (previousDraftKey && activeTabId) skipDraftPersistRef.current = activeTabId;
         await api.browser.newTab({});
         tabs = await api.browser.listTabs();
       }
+      let activeTab = tabs.tabs.find((tab) => tab.active);
+      // 复用当前标签进入新草稿时必须同时解绑旧会话；否则切走再切回会被旧 sessionId 拉回旧对话。
+      if (!options?.keepTargetTabMode && activeTab?.sessionId) {
+        const clearedId = activeTab.id;
+        await api.browser.bindTabSession({ tabId: clearedId, sessionId: null }).catch(() => null);
+        tabs.tabs = tabs.tabs.map((tab) => tab.id === clearedId ? { ...tab, sessionId: undefined } : tab);
+        activeTab = tabs.tabs.find((tab) => tab.id === clearedId);
+      }
       setTabs(tabs.tabs);
-      const activeTab = tabs.tabs.find((tab) => tab.active);
       // 按标签隔离的模式：新建标签/复用空白标签按本次意图落位（搜索页或继承当前模式）。
-      tabModes.setModeForTab(activeTab?.id, carryMode);
+      if (carryMode) tabModes.setModeForTab(activeTab?.id, carryMode);
       lastSyncedUrlRef.current = activeTab?.url ?? "";
       setAddress(activeTab?.url ?? "");
       setCurrentUrl(activeTab?.url ?? "");
@@ -634,7 +583,7 @@ export default function App(): React.JSX.Element {
         finishCarry();
       }
     },
-    [api, activeWorkspaceId, applyWorkspaces, tabMode, tabModes.setModeForTab, tabModes.beginCarry],
+    [api, activeWorkspaceId, activeTabId, applyWorkspaces, tabMode, tabModes.setModeForTab, tabModes.beginCarry],
   );
   // useBrowserTabs 早于 createFreshSessionAndTab 调用；这里把最新实现桥接给浏览器动作。
   createFreshSessionRef.current = createFreshSessionAndTab;
@@ -728,26 +677,8 @@ export default function App(): React.JSX.Element {
     return () => window.clearTimeout(timer);
   }, [askQueue]);
 
-  /** 回答/取消 ask_user 弹窗：先出队再回填（避免重复提交），失败只提示不阻塞界面。 */
-  const respondAsk = useCallback((reply: AskUserReply | null): void => {
-    const request = activeAsk;
-    if (!request) return;
-    setAskQueue((prev) => prev.filter((item) => item.requestId !== request.requestId));
-    if (!api?.ask) {
-      setNotice("未在 Electron shell 中运行，回答无法送达");
-      return;
-    }
-    const payload = reply === null
-      ? { requestId: request.requestId, cancelled: true }
-      : toAskRespondPayload(request.requestId, reply);
-    void api.ask
-      .respond(payload)
-      .then((result) => {
-        // received=false：问题已过期 / 会话已终止（shell 侧按取消结算了）
-        if (!result?.received) setNotice(t(getLanguage(), "app.answerUndelivered"));
-      })
-      .catch((err: unknown) => setNotice(`${t(getLanguage(), "app.answerFailed")}${err instanceof Error ? err.message : String(err)}`));
-  }, [api, activeAsk]);
+  /** 回答/取消 ask_user 弹窗（逻辑见 useAskResponder）。 */
+  const respondAsk = useAskResponder(api, activeAsk, setAskQueue, setNotice);
 
   const {
     sendText,
@@ -775,7 +706,6 @@ export default function App(): React.JSX.Element {
     reasoningEffort: effectiveReasoningEffort,
     activeWorkspaceId,
     tabs,
-    tabSessionRef,
     writeSessionMessages,
     setSessions,
     setCurrentSession,
@@ -802,6 +732,8 @@ export default function App(): React.JSX.Element {
     handleSlashCommand,
     switchSession,
     openAgentTask,
+    newAgentTab,
+    newTaskWorkspace,
     renameSession,
     forkSessionById,
     forkFrom,
@@ -814,6 +746,8 @@ export default function App(): React.JSX.Element {
     preferences,
     setPreferences,
     setSessions,
+    sessions,
+    activeWorkspaceId,
     setCurrentSession,
     setNotice,
     setSessionOpen,
@@ -829,6 +763,7 @@ export default function App(): React.JSX.Element {
     selectTab,
     closeTab,
     tabAction,
+    exitAgentWorkspace, closeAgentWorkspace,
     bindWorkspaceToCurrentSession,
     addWorkspaceForChat,
     changeSidebarMode,
@@ -842,9 +777,9 @@ export default function App(): React.JSX.Element {
     pendingRef,
     sessionCacheRef,
     inputRef,
+    activeTabId,
     draftRef,
     lastSyncedUrlRef,
-    tabSessionRef,
     writeSessionMessages,
     metaFor,
     readPending,
@@ -857,6 +792,14 @@ export default function App(): React.JSX.Element {
     setModeForTab: tabModes.setModeForTab,
     beginCarry: tabModes.beginCarry,
   });
+
+  // 会话列表是任务的另一个入口：绑定浏览器的任务必须连会话与最后操作页一起进入。
+  const openSessionFromList = useCallback((sessionId: string): void => {
+    const isTask = agentTasks.some((task) => task.sessionId === sessionId && task.tabs.some((tab) => tab.agentBound === true))
+      || sessions.some((session) => session.id === sessionId && session.task === true);
+    if (isTask) openAgentTask(sessionId);
+    else switchSession(sessionId);
+  }, [agentTasks, openAgentTask, sessions, switchSession]);
 
   // E2E 深链（?e2e=chat / model-menu / ... / settings）：脚本化验证用，生产路径不触发
   useE2eChatAutoSend(api, sendText);
@@ -979,14 +922,15 @@ export default function App(): React.JSX.Element {
         browserVisibleSession={browserVisibleSession}
         currentSession={currentSession}
         onToggleWorkspace={toggleWorkspacePopover}
-        onCloseWorkspace={closeAgentWorkspace}
-        onOpenTask={openAgentTask}
         onSelectTab={selectTab}
         onMoveTab={moveTab}
         onCloseTab={closeTab}
         onTabAction={tabAction}
         onOpenTabMenu={openTabMenu}
-        onNewTab={newTab}
+        onNewTab={() => {
+          if (isInsideTaskWorkspace(browserVisibleSession, agentTasks)) newTaskWorkspace();
+          else newTab();
+        }}
       />
       {/* 工作区：左侧「网页列」（导航工具条 + 圆角页框），右侧会话栏。
           浏览器工具条只在网页列上方；原生 WebContentsView 几何不变。 */}
@@ -997,11 +941,11 @@ export default function App(): React.JSX.Element {
             data-native-page={nativePageVisible ? "live" : undefined}
             style={{ ...styles.pageColumn, position: "relative" }}
           >
-            {popoverOverPage && browserPreview ? (
-              <div data-testid="browser-popover-preview" style={styles.browserFreeze} aria-hidden="true">
-                <img src={browserPreview} alt="" style={styles.browserFreezeImage} />
-              </div>
-            ) : null}
+            {/* 网页列内层：宽度随原子落位更新；拖拽期间只移动 guide，页面保持实时。 */}
+            <div
+              data-testid="page-column-inner"
+              style={pageColumnInnerStyle()}
+            >
             <BrowserChrome
               tabs={tabs}
               address={address}
@@ -1016,7 +960,7 @@ export default function App(): React.JSX.Element {
               onReload={reloadPage}
               onSnapshot={snapshot}
               onNotice={setNotice}
-              downloadsSummary={downloadsSummary}
+              downloadsSummary={downloadsSummary} onOpenSettings={() => openSettings("translation")}
             />
             <StartPage
               currentUrl={currentUrl}
@@ -1031,7 +975,7 @@ export default function App(): React.JSX.Element {
               modelGroups={modelGroups}
               agents={agents}
               onChooseAgent={switchAgent}
-              onChooseAgentModel={chooseAgentModel}
+              onChooseAgentModel={chooseAgentModelFromMenu}
               onChooseModel={chooseModel}
               messages={messages}
               chatMode={mode}
@@ -1079,16 +1023,20 @@ export default function App(): React.JSX.Element {
                 setWorkspacePanelOpen(true);
               }}
             />
+            </div>
+            {/* 只有短时浮层覆盖原生网页时使用截图预览；侧栏拖拽不再冻结页面。 */}
+            <PageFreezeOverlays popoverOverPage={popoverOverPage} browserPreview={browserPreview} />
           </div>
         )}
 
         {!miniWindow && !agentWindowOpen && sidebarMode === "docked" ? (
           <div className="sidebar-splitter" style={styles.splitter} onMouseDown={startResize} title="拖动调整面板宽度" />
         ) : null}
-        {/* 侧栏外框：唯一拥有 width 过渡的节点（收起/展开/窗口化都在这里动）。
-            右对齐 + overflow:hidden：宽度变窄时裁掉内容左侧、右缘钉住窗口右边；
-            原生网页视图由 useSidebarLayout 在 rAF 中逐帧调用 browser:setSidebarWidth({animate:false})
-            同步让位（主进程不再跑第二套动画，避免两套计时器互相追帧）。 */}
+        {/* 拖拽提示线：position/transform 独立合成，不触发布局或原生 bounds。 */}
+        <div ref={resizeGuideRef} style={styles.resizeGuide} aria-hidden="true">
+          <span data-resize-guide-label style={styles.resizeGuideLabel} />
+        </div>
+        {/* 侧栏外框：收起/展开由该宽度过渡驱动，与主进程原生视图动画使用同一时长和曲线。 */}
         <div
           ref={sidebarWrapperRef}
           style={{
@@ -1103,10 +1051,7 @@ export default function App(): React.JSX.Element {
             // 右侧/底部贴边与状态栏同色收口；左侧不再额外留白 —— 页框自己的 8px 内缩 + 2px splitter
             // 已构成自然分区间隙，再叠加 padding 会让「一线之隔」变成 20px+ 的空白带（用户 m04618）。
             padding: miniWindow ? 8 : 0,
-            transition:
-              miniWindow || sidebarDragging
-                ? "none"
-                : `width ${MOTION.sidebarDuration} ${MOTION.ease}, padding ${MOTION.sidebarDuration} ${MOTION.ease}`,
+            transition: miniWindow || !sidebarAnimating ? "none" : `width ${MOTION.sidebarDuration} ${MOTION.ease}`,
           }}
         >
         <AgentSidebar
@@ -1137,7 +1082,7 @@ export default function App(): React.JSX.Element {
           onRenameWorkspace={renameWorkspace}
           onRemoveWorkspace={removeWorkspace}
           onOpenWorkspaceFolder={openWorkspaceFolder}
-          onSwitchSession={switchSession}
+          onSwitchSession={openSessionFromList}
           onDeleteSession={deleteSession}
           onRenameSession={renameSession}
           onForkSession={forkSessionById}
@@ -1150,6 +1095,7 @@ export default function App(): React.JSX.Element {
           vibeMode={vibeModeActive}
           onTabModeChange={setTabMode}
           onExpandFromRail={expandSidebarWithSessions}
+          contentVisible={contentVisible}
           sessionRunState={sessionRunState}
         >
           <MessageList
@@ -1204,10 +1150,13 @@ export default function App(): React.JSX.Element {
             onChooseModel={chooseModel}
             agents={agents}
             onChooseAgent={switchAgent}
-            onChooseAgentModel={chooseAgentModel}
+            onChooseAgentModel={chooseAgentModelFromMenu}
             onCliConnected={reloadAgents}
             effortOptions={effortOptions}
             reasoningEffort={effectiveReasoningEffort}
+            effortStatus={effortStatus}
+            effortError={effortError}
+            retryEffort={retryEffort}
             onReasoningEffortChange={changeReasoningEffort}
             effortLabel={effortLabel}
             permissionLabel={permissionLabel}
@@ -1313,6 +1262,7 @@ export default function App(): React.JSX.Element {
         <React.Suspense fallback={null}>
         <ChromePage
           kind={activePageKind}
+          settingsRequest={activeSettingsRequest}
           api={api}
           onClose={closeChromePage}
           onNavigate={navigateFromChromePage}

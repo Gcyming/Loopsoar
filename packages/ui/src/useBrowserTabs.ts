@@ -14,7 +14,7 @@ import type { LoopsoarAPI, Preferences, TabState } from "./types.js";
 import type { TabMenuAction } from "./BrowserTabs.js";
 import type { TabModes } from "./useTabModes.js";
 
-export type CreateFreshSession = (options?: { newBlankTab?: boolean }) => Promise<void>;
+export type CreateFreshSession = (options?: { newBlankTab?: boolean; forceNewTab?: boolean; notice?: string; keepTargetTabMode?: boolean }) => Promise<void>;
 
 export interface UseBrowserTabsOptions {
   api: LoopsoarAPI | null;
@@ -127,7 +127,7 @@ export function useBrowserTabs({
 
   const newTab = useCallback((): void => {
     if (!api) return;
-    void createFreshSessionRef.current?.({ newBlankTab: true }).catch((err: unknown) =>
+    void createFreshSessionRef.current?.({ newBlankTab: true, forceNewTab: true }).catch((err: unknown) =>
       setNotice("新建标签页失败：" + (err instanceof Error ? err.message : String(err))),
     );
   }, [api, createFreshSessionRef, setNotice]);
@@ -376,30 +376,36 @@ export function useBrowserTabs({
     [api, setNotice],
   );
 
-  /** 关闭整个 Agent 工作区：关闭全部绑定页（任务会话本身保留，页面关闭不等于会话结束）。 */
-  const closeAgentWorkspace = useCallback((): void => {
+  /** 关闭整个 Agent 工作区：关闭该会话全部绑定页，聊天会话本身保留。 */
+  const closeAgentWorkspace = useCallback((targetSessionId?: string): void => {
     if (!api) return;
-    const ids = tabs.filter((tab) => tab.agentBound === true).map((tab) => tab.id);
-    if (ids.length === 0) return;
+    const sessionId = targetSessionId ?? currentSessionRef.current;
+    if (!sessionId) return;
     void (async () => {
-      const sessionId = currentSessionRef.current;
-      if (sessionId) {
-        // 任务确实结束：关页 + 清任务快照/标记，避免点回会话时旧页面复活。
-        await api.browser.endTask({ sessionId }).catch(() => undefined);
-      } else {
-        for (const id of ids) {
-          await api.browser.closeTab({ tabId: id }).catch(() => undefined);
-        }
-      }
-      const result = await api.browser.listTabs().catch(() => null);
+      // endTask 在同一会话事务里关闭全部绑定页并清除任务标记，避免逐页关闭产生多次重排。
+      await api.browser.endTask({ sessionId }).catch(() => undefined);
+      let result = await api.browser.listTabs().catch(() => null);
       if (!result) return;
-      applyTabSnapshot(result.tabs);
-      // 关掉折叠工作区 = 任务结束：离开特殊会话，回到一个新的空白会话。
-      if (tabs.some((tab) => tab.agentBound === true)) {
-        await createFreshSessionRef.current?.({ newBlankTab: true }).catch(() => undefined);
+      if (result.tabs.length === 0) {
+        await api.browser.newTab({}).catch(() => undefined);
+        result = await api.browser.listTabs().catch(() => null);
       }
+      if (result) applyTabSnapshot(result.tabs);
     })();
-  }, [api, applyTabSnapshot, createFreshSessionRef, currentSessionRef, tabs]);
+  }, [api, applyTabSnapshot, currentSessionRef]);
+
+  /**
+   * 退出 Agent 工作区（保留任务与全部绑定页）：回到普通用户标签/草稿会话。
+   * 与「+ 新建页」的区别：不强制新建空白页，已有用户标签时直接复用。
+   * 任务会话与绑定页留在后台，仍可从「任务工作区」chip 重新进入。
+   */
+  const exitAgentWorkspace = useCallback((): void => {
+    if (!api) return;
+    dismissAllPopovers();
+    void createFreshSessionRef.current?.({ notice: "已退出工作区，任务与网页已保留", keepTargetTabMode: true }).catch((err: unknown) => {
+      setNotice("退出工作区失败：" + (err instanceof Error ? err.message : String(err)));
+    });
+  }, [api, createFreshSessionRef, setNotice]);
 
   const goBack = useCallback((): void => {
     if (!api) return;
@@ -472,6 +478,7 @@ export function useBrowserTabs({
     tabAction,
     openTabMenu,
     closeAgentWorkspace,
+    exitAgentWorkspace,
     goBack,
     goForward,
     reloadPage,

@@ -12,7 +12,7 @@
  */
 import React, { useCallback, useEffect, useState } from "react";
 import { BADGE, BRAND } from "./theme.js";
-import { Btn, Head, S, Toggle } from "./settingsUi.js";
+import { Btn, Head, S, Toggle, useSettingsSectionActive } from "./settingsUi.js";
 import { useT } from "./i18n.js";
 import type { LoopsoarAPI } from "./types.js";
 
@@ -54,11 +54,10 @@ const MODE_LABEL_KEY: Record<Mode, string> = {
   full: "settings.remote.modeFull",
 };
 
-export default function RemoteDeviceSection({ api }: { api: LoopsoarAPI }) {
+export default function RemoteDeviceSection({ api, onOpenGeneral }: { api: LoopsoarAPI; onOpenGeneral?: () => void }) {
   const tr = useT();
+  const active = useSettingsSectionActive();
   const [status, setStatus] = useState<DeviceStatus | null>(null);
-  /** 开机自启读的是偏好而不是 device:status（它不属于设备域），所以单独存一份。 */
-  const [prefsLaunch, setPrefsLaunch] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
@@ -68,19 +67,12 @@ export default function RemoteDeviceSection({ api }: { api: LoopsoarAPI }) {
   }, [api]);
 
   useEffect(() => {
+    if (!active) return;
     void refresh();
-    void (async () => {
-      try {
-        const loaded = await api.settings.getPreferences();
-        setPrefsLaunch(loaded.preferences.launchAtLogin === true);
-      } catch {
-        // 读不到偏好就保持关闭显示：只影响展示，不影响远程能力。
-      }
-    })();
     // 10 秒轮询：远程侧可能在别处申请升档，这一页要能自己冒出批准码。
     const timer = window.setInterval(() => void refresh(), 10_000);
     return () => window.clearInterval(timer);
-  }, [refresh]);
+  }, [active, refresh]);
 
   const run = useCallback(
     async (fn: () => Promise<unknown>) => {
@@ -270,27 +262,14 @@ export default function RemoteDeviceSection({ api }: { api: LoopsoarAPI }) {
         </div>
       </div>
 
-      {/* 常驻：网关的可用性跟着进程走，所以「开机自启」是它能不能一直在线的前提 */}
+      {/* 开机自启属于系统启动行为，统一放在「通用」；这里只留一句指路，避免两处开关各说各话 */}
       <div style={S.field}>
         <div style={S.fieldLabel}>
           <span>{tr("settings.remote.launchAtLogin")}</span>
-          <span style={S.fieldHint}>{tr("settings.remote.launchAtLoginHint")}</span>
+          <span style={S.fieldHint}>{tr("settings.remote.launchAtLoginMoved")}</span>
         </div>
         <div style={{ ...S.fieldCtl, display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 10 }}>
-          <span style={{ ...S.fieldHint, minWidth: 200, textAlign: "right" }}>
-            {prefsLaunch ? tr("settings.remote.launchAtLoginOn") : tr("settings.remote.launchAtLoginOff")}
-          </span>
-          <Toggle
-            v={prefsLaunch}
-            title={tr("settings.remote.launchAtLogin")}
-            on={(on) =>
-              void run(async () => {
-                const loaded = await api.settings.getPreferences();
-                await api.settings.setPreferences({ ...loaded.preferences, launchAtLogin: on });
-                setPrefsLaunch(on);
-              })
-            }
-          />
+          {onOpenGeneral ? <Btn label={tr("settings.remote.openGeneral")} small onClick={onOpenGeneral} /> : null}
         </div>
       </div>
 

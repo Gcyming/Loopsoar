@@ -18,3 +18,4 @@ export * from "./markdown.js";
 export * from "./vault.js";
 export * from "./indexStore.js";
 export * from "./duplicates.js";
+export * from "./evidence.js";

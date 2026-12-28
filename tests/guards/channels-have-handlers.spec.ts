@@ -26,6 +26,7 @@ import { registerSkillsDomain } from "../../packages/shell/src/main/domains/skil
 import { registerMcpDomain } from "../../packages/shell/src/main/domains/mcp.ts";
 import { registerFsDomain } from "../../packages/shell/src/main/domains/fs.ts";
 import { registerDocumentsDomain } from "../../packages/shell/src/main/domains/documents.ts";
+import { registerTranslationDomain } from "../../packages/shell/src/main/domains/translation.ts";
 import { registerTerminalDomain } from "../../packages/shell/src/main/domains/terminal.ts";
 import type { TerminalSessionManager } from "../../packages/shell/src/main/terminalSession.ts";
 import { registerAskDomain } from "../../packages/shell/src/main/domains/ask.ts";
@@ -40,6 +41,7 @@ import { registerPageSaveDomain } from "../../packages/shell/src/main/domains/pa
 import { registerToastDomain } from "../../packages/shell/src/main/domains/toast.ts";
 import { registerCompactDomain } from "../../packages/shell/src/main/domains/compact.ts";
 import { registerChromePopoverDomain } from "../../packages/shell/src/main/domains/chromePopover.ts";
+import { registerCredentialVaultIpc } from "../../packages/shell/src/main/credentialVaultIpc.ts";
 import { registerAgentWindowDomain } from "../../packages/shell/src/main/domains/agentWindow.ts";
 import { registerBrowserWindowDomain } from "../../packages/shell/src/main/browserWindow.ts";
 import type { ChromePopoverManager } from "../../packages/shell/src/main/chromePopover.ts";
@@ -154,6 +156,14 @@ function assemble(): void {
     { ...deps, push: () => {}, getMainWebContentsId: () => 1 },
     fakeChromePopover,
   );
+  registerCredentialVaultIpc(deps, {
+    available: () => false,
+    listAll: () => [],
+    updateById: () => {
+      throw new Error("守卫测试不写入凭据");
+    },
+    removeById: () => false,
+  } as never);
   registerAgentWindowDomain({ ...deps, push: () => {}, getMainWebContentsId: () => 1 }, {
     open: () => ({ ok: true }),
     close: () => {},
@@ -236,6 +246,13 @@ function assemble(): void {
   });
   registerFsDomain(deps);
   registerDocumentsDomain({ ...deps, openDocument: async () => ({ ok: true }) });
+  registerTranslationDomain({
+    ...deps,
+    configDir: "C:/tmp/loopsoar-data-test",
+    getBrowser: () => undefined,
+    providers: { list: () => [] },
+    buildLlmForProvider: () => undefined,
+  });
   registerMcpDomain({
     ...deps,
     mcp: {
@@ -288,3 +305,4 @@ describe("守卫：IPC 通道与 handler 双向一致（无死码）", () => {
     }).toThrow(/不在契约/);
   });
 });
+

@@ -110,6 +110,8 @@ export interface TabState {
   muted?: boolean;
   /** 固定标签（Chrome 语义：固定在最左侧；关闭其他标签时保留）。 */
   pinned?: boolean;
+  /** 该标签归属的聊天会话；用户标签的归属会持久化，任务标签自动归属其 BrowserHost 分组。 */
+  sessionId?: string;
 }
 
 /** 一次成功访问（供壳层追加「全局历史」；与标签内部后退/前进栈无关）。 */

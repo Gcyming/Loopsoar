@@ -86,3 +86,106 @@ describe("applyLaunchAtLogin：幂等与生效", () => {
     expect(result.error).toContain("注册表");
   });
 });
+
+/**
+ * Electron 45 实测语义：
+ *   · getLoginItemSettings(probe).openAtLogin 对带 args 的条目可能恒为 false（失真的布尔值）；
+ *   · launchItems 只列「path 与探测/当前 execPath 一致」的条目（会把开关参数滤掉）；
+ *   · setLoginItemSettings({ openAtLogin:false, name }) 能删掉同名旧值，不管它 path/args 是否一致。
+ * 下面的假 app 按这套真实语义模拟 HKCU\...\Run（名字 → path/args/enabled）。
+ */
+function fakeElectron45(initial: { name: string; path: string; args: string[]; enabled?: boolean }[] = [], currentExec = "D:/loopsoar/Loopsoar.exe") {
+  type Entry = { name: string; path: string; args: string[]; enabled: boolean };
+  let entries: Entry[] = initial.map((e) => ({ enabled: true, ...e }));
+  const calls: import("../../packages/shell/src/main/loginItem.ts").LoginItemSettings[] = [];
+  const norm = (p: string) => p.replace(/\//g, "\\").toLowerCase();
+  const stripSwitches = (args: string[]) => args.filter((a) => !a.startsWith("-"));
+  const app: LoginItemApp = {
+    getLoginItemSettings: (options) => {
+      const probePath = norm(options?.path ?? currentExec);
+      return {
+        openAtLogin: false,
+        launchItems: entries
+          .filter((e) => norm(e.path) === probePath)
+          .map((e) => ({ name: e.name, path: e.path, args: stripSwitches(e.args), enabled: e.enabled })),
+      };
+    },
+    setLoginItemSettings: (settings) => {
+      calls.push(settings);
+      const name = settings.name ?? "com.loopsoar.app";
+      entries = entries.filter((e) => e.name !== name);
+      if (settings.openAtLogin) {
+        entries.push({
+          name,
+          path: settings.path ?? currentExec,
+          args: settings.args ?? [],
+          enabled: settings.enabled !== false,
+        });
+      }
+    },
+  };
+  return { app, calls, entries: () => entries };
+}
+
+describe("applyLaunchAtLogin：Electron 45 自启条目自愈", () => {
+  const APP_NAME_ID = "com.loopsoar.app";
+  const DEV_EXE = "D:/tool/electron.exe";
+  const BUNDLE = "D:/tool/repo/main.bundle.mjs";
+  const DEV_ARGS = ["--no-sandbox", BUNDLE];
+
+  it("关自启：openAtLogin 失真的情况下仍按 name 删掉残留条目", () => {
+    const { app, calls, entries } = fakeElectron45(
+      [{ name: APP_NAME_ID, path: DEV_EXE, args: DEV_ARGS }],
+      DEV_EXE,
+    );
+    const result = applyLaunchAtLogin(app, false, { name: APP_NAME_ID, path: DEV_EXE, args: DEV_ARGS });
+    expect(calls).toEqual([{ openAtLogin: false, openAsHidden: false, name: APP_NAME_ID }]);
+    expect(entries()).toEqual([]);
+    expect(result).toMatchObject({ ok: true, openAtLogin: false, changed: true });
+  });
+
+  it("打包态看不到旧的 dev electron 残留（launchItems 按当前 execPath 过滤）时，关闭依然按 name 清理", () => {
+    const { app, calls, entries } = fakeElectron45([{ name: APP_NAME_ID, path: DEV_EXE, args: DEV_ARGS }]);
+    const result = applyLaunchAtLogin(app, false, { name: APP_NAME_ID });
+    expect(calls).toEqual([{ openAtLogin: false, openAsHidden: false, name: APP_NAME_ID }]);
+    expect(entries()).toEqual([]);
+    expect(result).toMatchObject({ ok: true, openAtLogin: false, changed: false });
+  });
+
+  it("开启：同名旧条目指向旧 electron.exe 时重写为当前可执行文件", () => {
+    const { app, calls, entries } = fakeElectron45([{ name: APP_NAME_ID, path: DEV_EXE, args: DEV_ARGS }]);
+    const result = applyLaunchAtLogin(app, true, { name: APP_NAME_ID });
+    expect(calls).toEqual([{ openAtLogin: true, openAsHidden: true, name: APP_NAME_ID, enabled: true }]);
+    expect(entries()).toEqual([{ name: APP_NAME_ID, path: "D:/loopsoar/Loopsoar.exe", args: [], enabled: true }]);
+    expect(result).toMatchObject({ ok: true, openAtLogin: true, changed: true });
+  });
+
+  it("开启幂等：条目 name/path/args 已一致（读回 args 被滤掉开关）时不重复写", () => {
+    const { app, calls } = fakeElectron45([{ name: APP_NAME_ID, path: DEV_EXE, args: DEV_ARGS }], DEV_EXE);
+    const result = applyLaunchAtLogin(app, true, { name: APP_NAME_ID, path: DEV_EXE, args: DEV_ARGS });
+    expect(calls).toEqual([]);
+    expect(result).toMatchObject({ ok: true, openAtLogin: true, changed: false });
+  });
+
+  it("开启：条目被系统禁用（enabled:false）时重写并重新启用", () => {
+    const { app, calls, entries } = fakeElectron45([
+      { name: APP_NAME_ID, path: "D:/loopsoar/Loopsoar.exe", args: [], enabled: false },
+    ]);
+    const result = applyLaunchAtLogin(app, true, { name: APP_NAME_ID });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ openAtLogin: true, name: APP_NAME_ID, enabled: true });
+    expect(entries()[0].enabled).toBe(true);
+    expect(result).toMatchObject({ ok: true, openAtLogin: true, changed: true });
+  });
+
+  it("开启：入口参数变了（旧 bundle 路径）→ 重写坏条目", () => {
+    const { app, calls } = fakeElectron45(
+      [{ name: APP_NAME_ID, path: DEV_EXE, args: ["--no-sandbox", "D:/tool/old-bundle.mjs"] }],
+      DEV_EXE,
+    );
+    const result = applyLaunchAtLogin(app, true, { name: APP_NAME_ID, path: DEV_EXE, args: DEV_ARGS });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ openAtLogin: true, name: APP_NAME_ID, path: DEV_EXE, args: DEV_ARGS });
+    expect(result).toMatchObject({ ok: true, openAtLogin: true, changed: true });
+  });
+});

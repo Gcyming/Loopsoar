@@ -8,8 +8,8 @@
  */
 import type { TabState } from "./types.js";
 
-/** 标签页 → 所属会话 id 的查询（App 用 tabSessionRef 提供）。 */
-export type TabSessionLookup = (tabId: string) => string | undefined;
+/** 标签页 → 所属会话 id 的查询（直接读取持久化在标签上的 sessionId）。 */
+export type TabSessionLookup = (tab: TabState) => string | undefined;
 /** 会话 id → 显示名（App 用 sessions 列表提供；空串/undefined 视为没有名字）。 */
 export type SessionTitleLookup = (sessionId: string) => string | undefined;
 
@@ -29,7 +29,7 @@ export function withSessionTabTitles(
   let changed = false;
   const next = tabs.map((tab) => {
     if (tab.url || tab.pageKind || tab.agentBound) return tab;
-    const sessionId = lookupSession(tab.id);
+    const sessionId = lookupSession(tab);
     if (!sessionId) return tab;
     const title = (lookupTitle(sessionId) ?? "").trim();
     if (!title) return tab;

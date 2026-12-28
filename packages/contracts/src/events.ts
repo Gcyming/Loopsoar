@@ -37,6 +37,8 @@ export const EVENTS = [
   "loop:fallback",
   "loop:changed",
   "chrome:popoverAction",
+  /** 浏览器网页 preload 请求打开本机密码库整页（不携带任何凭据）。 */
+  "credentials:openManager",
   "chrome:popoverClosed",
   "chrome:dismissPopovers",
   "chrome:devToolsPanel",

@@ -10,6 +10,7 @@ import * as React from "react";
 import { BRAND } from "./theme.js";
 import { useT } from "./i18n.js";
 import type { MemoryGraphNodeView, MemoryGraphPointView, MemoryGraphResult } from "./types.js";
+import { useOnScreen } from "./useOnScreen.js";
 
 export interface MemoryGraphViewProps {
   data: MemoryGraphResult | null;
@@ -43,6 +44,7 @@ function readMode(): "2d" | "3d" {
 export default function MemoryGraphView({ data, height = 380, onSelect }: MemoryGraphViewProps): React.JSX.Element {
   const tr = useT();
   const hostRef = React.useRef<HTMLDivElement | null>(null);
+  const onScreen = useOnScreen(hostRef);
   const canvasRef = React.useRef<HTMLCanvasElement | null>(null);
   const [hovered, setHovered] = React.useState<string | null>(null);
   const [width, setWidth] = React.useState(720);
@@ -129,7 +131,7 @@ export default function MemoryGraphView({ data, height = 380, onSelect }: Memory
 
   // E-M2：激活值上升的节点脉冲 750ms
   React.useEffect(() => {
-    if (!data) return;
+    if (!data || !onScreen) return;
     const now = performance.now();
     const prev = prevActivationRef.current;
     const next = new Map<string, number>();
@@ -154,7 +156,7 @@ export default function MemoryGraphView({ data, height = 380, onSelect }: Memory
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [data]);
+  }, [data, onScreen]);
 
   // 滚轮缩放：React 的 onWheel 是 passive，preventDefault 无效，会连带滚动整页；
   // 这里用原生非 passive 监听，缩放时阻止页面滚动。

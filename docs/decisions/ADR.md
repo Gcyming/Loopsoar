@@ -1754,6 +1754,12 @@
 - **状态**：✅ 真机行为验证（2026-11-13）；帧率为主观体验项，已消除每帧原生视图 resize 这一主要来源。
 - **回退条件**：若未来需要在动画中让网页与侧栏严格同拍，需要把网页视图改为 DOM 渲染层（如 WebContentsView 画面流）或接受掉帧；当前优先流畅度。
 
+### 勘误与后续实现（m17424，2026-12-19）：冻结底图不再非等比拉伸
+
+- **背景**：后续实现把侧栏动画改为「冻结桥接」（抓当前可见网页底图 → DOM 盖底图并隐藏原生视图 → DOM 宽度过渡 → 原生用最终几何一次性落位），放弃了本节上面的 rAF 同拍方案；但底图 `<img>` 用了 `objectFit: "fill"`（100% × 100%），容器宽度随侧栏逐帧变化时截图被非等比拉伸/挤压，观感即明显脱帧与拖尾。
+- **方案**：`BrowserHost.captureVisiblePreviewFramed` 在抓图同时回传视图 CSS 尺寸（DIP，`getBounds()` 实测、回退 `lastBounds`），`browser:setOverlay` 的 `preview` 旁增加 `previewSize`；UI 把底图按原始像素 1:1 绝对定位在冻结容器左上角，容器 `overflow:hidden` 负责裁切，容器被拉宽时露出的条带用底图右缘采样底色填充（`packages/ui/src/previewBackdrop.ts`，逐通道中位数，离屏 canvas 12×12，最多等 300ms，失败回退容器底色）。`objectFit:"fill"` 彻底移除；无尺寸回包时退回等比 `cover` 左上对齐。popover 预览分支保持原样。
+- **验证**：`tests/ui/previewBackdrop.spec.ts`（8 项：样式 1:1/无 fill/两条路径都传 previewSize 与底色/中位数采样）、typecheck、source-size/renderPerf/popoverDismiss 守卫、`pnpm package:stage` 构建并热更新。
+
 
 ## ADR-0094 工作区 > 会话 > 网页：关系与关闭语义
 
@@ -2740,4 +2746,3 @@
 - **验证方式**：`tests/services/chat-rules.spec.ts`（3 条：规则进 system、空串不注入、按 session 区分）；`tests/shell/settings-domain.spec.ts` 新增 3 条（A/B 各读各的、保存写入选定工作区且停用只影响该区、未知工作区拒绝）；全量 vitest 全绿；E2E `e2e-evidence/rules-projects.png`（项目 B → 70 字节合并预览 → 保存成功，选择未跳回）。
 - **状态**：✅ 已验证（2026-11-16）
 - **已知取舍**：一个项目规则卡片同一时间只编辑一个项目；多项目批量编辑留给后续。Claude 兼容文件仍受支持，但保存统一写 AGENTS.md。
-

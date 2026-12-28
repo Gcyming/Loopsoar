@@ -85,13 +85,13 @@ describe("ACP 结果解析", () => {
     expect(meta.usage.thoughtTokens).toBe(32)
   })
 
-  it("权限询问默认挑 allow 选项（用户在菜单里已接受它的权限模型）", () => {
+  it("权限询问默认挑拒绝选项，外部 CLI 不得自动获得危险操作授权", () => {
     const reply = chooseAcpPermissionReply({
       options: [
-        { optionId: "reject", kind: "reject_once" },
         { optionId: "allow-always", kind: "allow_always" },
+        { optionId: "reject", kind: "reject_once" },
       ],
     })
-    expect(reply?.optionId).toBe("allow-always")
+    expect(reply?.optionId).toBe("reject")
   })
 })

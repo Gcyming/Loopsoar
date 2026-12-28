@@ -41,7 +41,7 @@ const S = {
     fontSize: 12,
     cursor: "pointer",
   },
-  btnPrimary: { borderColor: "rgba(200,118,60,0.55)", background: "rgba(200,118,60,0.16)", color: BRAND.ochreHover },
+  btnPrimary: { borderColor: BRAND.borderStrong, background: "rgba(200,118,60,0.16)", color: BRAND.ochreHover },
   card: {
     display: "flex",
     flexDirection: "column" as const,

@@ -25,15 +25,20 @@ describe("档位跟随模型", () => {
     const picker = read("packages/ui/src/useModelPicker.ts");
     expect(picker).toContain("cliEfforts({")
     expect(picker).toContain("externalAgent?.cliModel")
-    // 问回来之前用白名单兜底，问回来之后以它自己声明的为准
-    expect(picker).toContain("probed && probed.length > 0 ? probed")
+    // 探测中、失败或当前模型未声明档位时，不拿任何猜测的可点击选项兜底。
+    expect(picker).toContain('cliEffortState.status === "ready" ? cliEffortState.options : []');
+    expect(picker).not.toContain("CLI_EFFORT_FALLBACK");
+    expect(read("packages/ui/src/ModelMenu.tsx")).toContain('props.effortStatus === "error"');
+    expect(read("packages/ui/src/VibeControls.tsx")).toContain('effortStatus === "error"');
   })
 
   it("档位在设完模型之后才设置（项是否存在取决于模型）", () => {
     const text = read("packages/shell/src/main/acpRunner.ts");
     const modelAt = text.indexOf('configId: "model"', text.indexOf("runAcpTurn"))
-    const effortAt = text.indexOf('configId: "effort"', text.indexOf("runAcpTurn"))
+    const effortAt = text.indexOf("configId: effortConfigId", text.indexOf("runAcpTurn"))
     expect(modelAt).toBeGreaterThan(-1)
     expect(effortAt).toBeGreaterThan(modelAt)
+    expect(text).toContain('findEffortConfigOption(configOptions)')
+    expect(text).toContain('"reasoning_effort"')
   })
 })

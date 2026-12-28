@@ -241,13 +241,13 @@ class Parser {
       this.index += 1;
       const body = this.parseList([")"]);
       this.expectOp(")");
-      return { kind: "subshell", body };
+      return this.attachTrailingRedirects({ kind: "subshell", body });
     }
     if (token.kind === "op" && token.op === "{") {
       this.index += 1;
       const body = this.parseList(["}"]);
       this.expectOp("}");
-      return { kind: "group", body };
+      return this.attachTrailingRedirects({ kind: "group", body });
     }
     if (token.kind === "word" && token.word) {
       const keyword = isBareWord(token.word) ? wordText(token.word) : "";
@@ -281,7 +281,7 @@ class Parser {
       if (keyword === "if") return this.attachTrailingRedirects(this.parseIf());
       if (keyword === "for") return this.attachTrailingRedirects(this.parseFor());
       if (keyword === "while" || keyword === "until") return this.attachTrailingRedirects(this.parseWhile());
-      if (keyword === "case") return this.parseCase();
+      if (keyword === "case") return this.attachTrailingRedirects(this.parseCase());
     }
     if (token.kind === "word" && token.word && isBareWord(token.word) && wordText(token.word) === "[[") {
       return this.parseCond();
@@ -618,7 +618,7 @@ class Parser {
         if (
           token.op === ")" &&
           words.length > 0 &&
-          /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=\(/.test(wordText(words[0]!))
+          words.some((word) => /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=\(/.test(wordText(word)))
         ) {
           this.index += 1;
           const last = words[words.length - 1]!;

@@ -2,7 +2,7 @@
  * 会话切换继承界面模式的回归守卫（用户 m09048）。
  *
  * 现象：Vibecoding 模式下在右侧「会话列表」点一个会话，整页退回搜索模式侧栏。
- * 根因：switchSession 切到该会话自己的标签后，给新活动标签写的是 tabSessionRef（会话绑定），
+ * 根因：switchSession 切到该会话自己的标签后，给新活动标签写的是会话绑定，
  * 却没有给 useTabModes 补记模式；新 tabId 在 modes 里查不到 → 回落默认 "search"。
  * 修复：switchSession / openAgentTask 在拿到新的活动标签后，把当前 tabMode 继承写到该标签；
  * 并登记 beginCarry，使主进程先推来的 browser:tabs 事件里活动标签变化时，模式在同一批
@@ -25,7 +25,7 @@ describe("会话切换继承界面模式", () => {
       sessionActions.indexOf("const openAgentTask = useCallback"),
     );
     expect(body).toContain("setModeForTab(active.id, tabMode)");
-    expect(body).toContain("tabSessionRef.current.set(active.id, sessionId)");
+    expect(body).not.toContain("tabSessionRef");
   });
 
   it("switchSession / openAgentTask / 新建会话都登记 carry 防止闪搜索页", () => {
@@ -37,7 +37,9 @@ describe("会话切换继承界面模式", () => {
   it("openAgentTask 切任务标签同样继承模式", () => {
     const start = sessionActions.indexOf("const openAgentTask = useCallback");
     const body = sessionActions.slice(start, start + 1200);
-    expect(body).toContain("setModeForTab(active.id, tabMode)");
+    // 任务切换复用 applySessionSwitch，由它在新活动标签上统一落模式，避免两套逻辑漂移。
+    expect(body).toContain("applySessionSwitch(taskSessionId)");
+    expect(body).toContain("beginCarry(tabMode)");
   });
 
   it("App 把 tabMode、setModeForTab 与 beginCarry 传给 useSessionActions", () => {

@@ -13,6 +13,7 @@ const css = fs.readFileSync("packages/mobile-ui/src/app.css", "utf8");
 const card = fs.readFileSync("packages/mobile-ui/src/components/MessageCard.tsx", "utf8");
 const loop = fs.readFileSync("packages/core/src/tool_loop.ts", "utf8");
 const assembly = fs.readFileSync("packages/services/src/turnAssembly.ts", "utf8");
+const turnBudget = fs.readFileSync("packages/services/src/chatTurnBudget.ts", "utf8");
 const stream = fs.readFileSync("packages/ui/src/kernelStreamState.ts", "utf8");
 
 describe("压缩环节可见", () => {
@@ -27,7 +28,9 @@ describe("压缩环节可见", () => {
 
   it("回合前压缩同样有 start 与 end", () => {
     expect(assembly).toContain("onCompactStart");
-    expect(fs.readFileSync("packages/services/src/chat.ts", "utf8")).toContain('compactionPhase: "start"');
+    expect(fs.readFileSync("packages/services/src/chat.ts", "utf8")).toContain("compactionProgress");
+    expect(turnBudget).toContain('compactionPhase: "start"');
+    expect(turnBudget).toContain('compactionPhase: "end"');
   });
 
   it("事件被投影成时间线节点（不会被合并成一步）", () => {

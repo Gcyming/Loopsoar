@@ -19,6 +19,7 @@ import * as React from "react";
 import { BRAND } from "./theme.js";
 import { useT } from "./i18n.js";
 import { S, Btn } from "./settingsUi.js";
+import { ConnectedSelect } from "./ConnectedSelect.js";
 import type { AgentProfileInput, AgentSummary, LoopInfo, LoopsoarAPI } from "./types.js";
 
 export interface AgentSettingsSectionProps {
@@ -302,6 +303,16 @@ export default function AgentSettingsSection({ api, onNotice, onError, loops = [
     void refreshProbes();
   }, [refreshProbes]);
 
+  const loopOptions = [
+    { value: "", label: tr("settings.agent.loopDefault") },
+    ...loops.map((loop) => ({ value: loop.id, label: loop.name })),
+  ];
+  const cliOptions = CLI_OPTIONS.map((option) => {
+    const probe = probes.find((item) => item.kind === option.value);
+    const suffix = option.value && probe ? (probe.available ? "（已安装）" : "（未检测到）") : "";
+    return { value: option.value, label: tr(option.labelKey) + suffix };
+  });
+
   return (
     <div>
       <div style={{ fontSize: 15, fontWeight: 700, color: BRAND.linen }}>{tr("settings.agent.head")}</div>
@@ -321,7 +332,7 @@ export default function AgentSettingsSection({ api, onNotice, onError, loops = [
               key={agent.id}
               style={{
                 ...S.card,
-                ...(selected === agent.id ? { borderColor: BRAND.ochre, background: "rgba(200,118,60,0.10)" } : {}),
+                ...(selected === agent.id ? { borderColor: BRAND.borderStrong, background: "rgba(200,118,60,0.10)" } : {}),
               }}
             >
               <div style={S.rowBetween}>
@@ -493,29 +504,29 @@ export default function AgentSettingsSection({ api, onNotice, onError, loops = [
           </label>
           <label style={L.formRow}>
             <span style={L.formLabel}>{tr("settings.agent.fieldLoop")}</span>
-            <select
+            <ConnectedSelect
+              ariaLabel={tr("settings.agent.fieldLoop")}
+              testId="agent-loop"
+              menuTestId="agent-loop-menu"
               style={S.input}
               value={draft.loopId ?? ""}
               disabled={readonly}
-              onChange={(event) => setDraft({ ...draft, loopId: event.target.value || undefined })}
-            >
-              <option value="">{tr("settings.agent.loopDefault")}</option>
-              {loops.map((loop) => (
-                <option key={loop.id} value={loop.id}>
-                  {loop.name}
-                </option>
-              ))}
-            </select>
+              options={loopOptions}
+              onChange={(value) => setDraft({ ...draft, loopId: value || undefined })}
+            />
           </label>
           {/* 连接方式：这一轮的对话由谁执行（Loopsoar 自己的模型服务，或已装好的外部 CLI）。 */}
           <label style={L.formRow}>
             <span style={L.formLabel}>{tr("settings.agent.fieldCliKind")}</span>
-            <select
+            <ConnectedSelect
+              ariaLabel={tr("settings.agent.fieldCliKind")}
+              testId="agent-cli-kind"
+              menuTestId="agent-cli-kind-menu"
               style={S.input}
               value={draft.cliKind ?? ""}
               disabled={readonly}
-              onChange={(event) => {
-                const value = event.target.value;
+              options={cliOptions}
+              onChange={(value) => {
                 const picked = probes.find((item) => item.kind === value);
                 setDraft({
                   ...draft,
@@ -524,17 +535,7 @@ export default function AgentSettingsSection({ api, onNotice, onError, loops = [
                   ...(picked?.available && picked.path ? { cliBin: picked.path } : {}),
                 });
               }}
-            >
-              {CLI_OPTIONS.map((option) => {
-                const probe = probes.find((item) => item.kind === option.value);
-                const suffix = option.value && probe ? (probe.available ? "（已安装）" : "（未检测到）") : "";
-                return (
-                  <option key={option.value || "builtin"} value={option.value}>
-                    {tr(option.labelKey) + suffix}
-                  </option>
-                );
-              })}
-            </select>
+            />
           </label>
           {draft.cliKind ? (
             <>

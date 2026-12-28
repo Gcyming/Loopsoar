@@ -16,6 +16,8 @@ import { systemChannels } from "./system.js";
 import { shortcutsChannels } from "./shortcuts.js";
 import { agentsChannels } from "./agents.js";
 import { deviceChannels } from "./device.js";
+import { translationChannels } from "./translation.js";
+import { passwordsChannels } from "./passwords.js";
 
 /** 域文件合并表（顺序不重要，最终按 CHANNEL_ORDER 重排）。 */
 const grouped: Record<string, ChannelBinding> = {
@@ -30,6 +32,8 @@ const grouped: Record<string, ChannelBinding> = {
   ...shortcutsChannels,
   ...agentsChannels,
   ...deviceChannels,
+  ...translationChannels,
+  ...passwordsChannels,
 };
 
 /** 原始通道顺序（与拆分前 CHANNEL_BINDINGS 的 Object.keys 一致）。 */
@@ -65,6 +69,7 @@ const CHANNEL_ORDER = [
   "browser:screenshot",
   "browser:snapshot",
   "browser:newTab",
+  "browser:newAgentTab",
   "browser:closeTab",
   "browser:closeTabs",
   "browser:duplicateTab",
@@ -76,6 +81,7 @@ const CHANNEL_ORDER = [
   "browser:endTask",
   "browser:closeSessionTabs",
   "browser:selectTab",
+  "browser:bindTabSession",
   "browser:moveTab",
   "browser:resolveFavicon",
   "browser:setCornerColor",
@@ -89,6 +95,7 @@ const CHANNEL_ORDER = [
   "dialog:pickPath",
   "browser:setSidebarWidth",
   "browser:setBottomInset",
+  "browser:setTopInset",
   "memory:list",
   "memory:add",
   "memory:update",
@@ -205,6 +212,7 @@ const CHANNEL_ORDER = [
   "ask:respond",
   "ui:openPopover",
   "ui:togglePopover",
+  "ui:resizePopover",
   "ui:closePopover",
   "ui:popoverAction",
   "ui:setContextMenuSuppressed",
@@ -260,6 +268,16 @@ const CHANNEL_ORDER = [
   "device:revoke",
   "device:lockout",
   "device:unlock",
+  "translation:getConfig",
+  "translation:saveConfig",
+  "translation:inspect",
+  "translation:start",
+  "translation:cancel",
+  "translation:restore",
+  "translation:getState",
+  "passwords:list",
+  "passwords:update",
+  "passwords:remove",
 ] as const;
 
 /** 全部通道绑定；缺失/重复会在模块加载时直接失败。 */

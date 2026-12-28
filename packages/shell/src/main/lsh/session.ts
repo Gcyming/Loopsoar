@@ -89,7 +89,11 @@ export class LshSession {
   private syncBack(): void {
     this.cwd = this.state.cwd;
     this.lastCode = this.state.lastCode;
+    for (const key of Object.keys(this.env)) {
+      if (!(key in this.state.env)) delete this.env[key];
+    }
     for (const [key, value] of Object.entries(this.state.env)) {
+      if ((key.startsWith("LSH_") && !key.startsWith("LSH_OPT_")) || key.includes("[")) continue;
       if (this.env[key] !== value) this.env[key] = value;
     }
   }

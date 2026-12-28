@@ -132,7 +132,7 @@ const PROFILE_META: Record<TerminalProfileKey, ProfileMeta> = {
   lsh: {
     label: "Loopsoar Shell",
     description:
-      "默认档。**真 bash 优先**：探测到 Git Bash 时把命令原样交给 bash 解析（引号/转义/heredoc/进程替换全部按 bash 语义），没装 bash 的机器回落到内置自研解释器（lsh 子集）",
+      "默认档。真 bash 优先：探测到 Git Bash 时原样交给 bash；没装 bash 时使用内置 Bash 兼容引擎（数组/算术/参数展开/控制流/复合重定向/常用 coreutils）",
     kind: "shell",
     installHint: "lsh 随应用内置，不应出现不可用状态。",
   },

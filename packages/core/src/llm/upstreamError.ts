@@ -24,6 +24,45 @@ export const MAX_RETRY_AFTER_MS = 15_000;
 /** 429 最多重试次数（Lead 要求 1~2 次；上游额度类已在上游分类里直接失败）。 */
 export const MAX_429_RETRIES = 2;
 
+/** 值得整请求重试的 HTTP 状态：超时、限流、5xx 与 529（Anthropic overloaded）。 */
+export const RETRYABLE_UPSTREAM_STATUSES: ReadonlySet<number> = new Set([408, 429, 500, 502, 503, 504, 529]);
+
+export function isRetryableUpstreamStatus(status: number): boolean {
+  return RETRYABLE_UPSTREAM_STATUSES.has(status);
+}
+
+/** 细粒度错误分类（仅用于日志/指标/重试判断；用户提示仍走 classifyFatalUpstreamError）。 */
+export type UpstreamErrorKind =
+  | "quota"
+  | "billing"
+  | "auth"
+  | "permission"
+  | "region"
+  | "model"
+  | "rate_limit"
+  | "overloaded"
+  | "timeout"
+  | "server"
+  | "bad_request"
+  | "unknown";
+
+export function classifyUpstreamErrorKind(info: UpstreamErrorInfo): UpstreamErrorKind {
+  const text = `${info.type ?? ""} ${info.code ?? ""} ${info.message} ${info.raw}`.toLowerCase();
+  const has = (re: RegExp): boolean => re.test(text);
+  if (has(/freeusage|free usage|usage limit|usage_limit|quota|insufficient_quota|exceeded your current quota/)) return "quota";
+  if (has(/insufficient|balance|余额|credit|funds|payment required|billing|arrears/)) return "billing";
+  if (info.status === 401 || has(/invalid_api_key|invalid api key|authentication|unauthorized|unauthenticated|token expired|鉴权/)) return "auth";
+  if (has(/not available in your (country|region)|regionerror|unsupported_country|country_not_supported/)) return "region";
+  if (info.status === 403 || has(/permission_error|permission denied|forbidden|access denied/)) return "permission";
+  if (has(/model_not_found|does not exist|no such model|unknown model|invalid model/)) return "model";
+  if (info.status === 529 || has(/overloaded|overloaded_error/)) return "overloaded";
+  if (info.status === 429 || has(/rate.?limit|too many requests/)) return "rate_limit";
+  if (info.status === 408 || has(/timeout|timed out/)) return "timeout";
+  if (info.status >= 500) return "server";
+  if (info.status >= 400) return "bad_request";
+  return "unknown";
+}
+
 /** 把上游错误体解析成结构化信息（OpenAI / Anthropic / 常见中转站三种形态）。 */
 export function parseUpstreamError(status: number, body: string): UpstreamErrorInfo {
   const raw = String(body ?? "").slice(0, 800);
@@ -39,10 +78,21 @@ export function parseUpstreamError(status: number, body: string): UpstreamErrorI
 
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    const errObj = (parsed.error && typeof parsed.error === "object" ? parsed.error : null) as Record<string, unknown> | null;
-    type = pick(errObj?.type) ?? pick(parsed.type);
-    code = pick(errObj?.code) ?? pick(parsed.code);
-    message = pick(errObj?.message) ?? pick(parsed.message) ?? pick(parsed.detail);
+    const errVal = parsed.error;
+    const errObj = (errVal && typeof errVal === "object" ? errVal : null) as Record<string, unknown> | null;
+    // 部分中转站会再包一层 { error: { error: { ... } } } 或把 error 写成字符串
+    const nested =
+      errObj?.error && typeof errObj.error === "object"
+        ? (errObj.error as Record<string, unknown>)
+        : null;
+    type = pick(errObj?.type) ?? pick(nested?.type) ?? pick(parsed.type);
+    code = pick(errObj?.code) ?? pick(nested?.code) ?? pick(parsed.code);
+    message =
+      pick(errObj?.message) ??
+      pick(nested?.message) ??
+      (typeof errVal === "string" ? pick(errVal) : undefined) ??
+      pick(parsed.message) ??
+      pick(parsed.detail);
   } catch {
     // 非 JSON：保留原文
   }
@@ -114,13 +164,29 @@ export function classifyFatalUpstreamError(info: UpstreamErrorInfo): string | nu
   return null;
 }
 
-/** 解析 retry-after 响应头（秒，允许小数）→ 毫秒；缺失/非法返回 undefined。 */
+/**
+ * 解析 retry-after / retry-after-ms 响应头 → 毫秒；缺失/非法返回 undefined。
+ * 支持秒数（允许小数）与 HTTP-date（部分网关返回日期）。
+ */
 export function parseRetryAfterMs(headers: { get(name: string): string | null }): number | undefined {
+  const msRaw = headers.get("retry-after-ms");
+  if (msRaw) {
+    const ms = Number(msRaw.trim());
+    if (Number.isFinite(ms) && ms > 0) return Math.round(ms);
+  }
   const raw = headers.get("retry-after");
   if (!raw) return undefined;
-  const seconds = Number(raw.trim());
-  if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
-  return Math.round(seconds * 1000);
+  const value = raw.trim();
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) {
+    return seconds > 0 ? Math.round(seconds * 1000) : undefined;
+  }
+  const date = Date.parse(value);
+  if (Number.isFinite(date)) {
+    const delta = date - Date.now();
+    return delta > 0 ? delta : undefined;
+  }
+  return undefined;
 }
 
 /** 毫秒 → 人读等待时长（429 提示用）。 */

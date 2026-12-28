@@ -4,7 +4,7 @@
  * 否则用户点第 N 项看到的却是另一个页面。
  */
 import { describe, expect, it } from "vitest";
-import { splitAgentTabs } from "../../packages/ui/src/agentWorkspace.ts";
+import { isInsideTaskWorkspace, splitAgentTabs } from "../../packages/ui/src/agentWorkspace.ts";
 import type { TabState } from "../../packages/ui/src/types.js";
 
 function tab(id: string, agentBound?: boolean): TabState {
@@ -45,5 +45,19 @@ describe("splitAgentTabs", () => {
     const { user, bound } = splitAgentTabs([tab("a"), tab("b")]);
     expect(user.map((t) => t.id)).toEqual(["a", "b"]);
     expect(bound).toEqual([]);
+  });
+});
+
+describe("isInsideTaskWorkspace", () => {
+  const task = { sessionId: "task-1", tabs: [tab("a", true)] };
+
+  it("系统里只有任务工作区，但当前显示用户标签时，仍属于工作区外", () => {
+    expect(isInsideTaskWorkspace("__user_tabs__", [task])).toBe(false);
+    expect(isInsideTaskWorkspace(null, [task])).toBe(false);
+  });
+
+  it("真正进入带绑定页的任务工作区时才返回 true", () => {
+    expect(isInsideTaskWorkspace("task-1", [task])).toBe(true);
+    expect(isInsideTaskWorkspace("task-2", [task])).toBe(false);
   });
 });

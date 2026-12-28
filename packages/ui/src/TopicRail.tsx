@@ -13,6 +13,7 @@
  */
 import * as React from "react";
 import { DEFAULT_CHAT_RAIL, loadRailParams, onRailParams, shouldPauseWave, type RailParams } from "./railParams.js";
+import { useOnScreen } from "./useOnScreen.js";
 
 export interface TopicRailProps {
   scroller: () => HTMLElement | null;
@@ -41,6 +42,7 @@ export default function TopicRail({ scroller, contextRatio }: TopicRailProps): R
   const bumpRef = React.useRef(0);
   const reducedRef = React.useRef(false);
   const [railWidth, setRailWidth] = React.useState<number>(DEFAULT_CHAT_RAIL.w);
+  const onScreen = useOnScreen(hostRef);
 
   React.useEffect(() => {
     const apply = (params: RailParams): void => {
@@ -53,6 +55,7 @@ export default function TopicRail({ scroller, contextRatio }: TopicRailProps): R
   }, []);
 
   React.useEffect(() => {
+    if (!onScreen) return;
     reducedRef.current =
       typeof window !== "undefined" && window.matchMedia
         ? window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
@@ -457,7 +460,7 @@ export default function TopicRail({ scroller, contextRatio }: TopicRailProps): R
       host.removeEventListener("pointerleave", onPointerLeave);
       window.removeEventListener("loopsoar:rail-repaint", onRepaint);
     };
-  }, [scroller, contextRatio, railWidth]);
+  }, [scroller, contextRatio, railWidth, onScreen]);
 
   return (
     <div

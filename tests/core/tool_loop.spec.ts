@@ -106,7 +106,8 @@ describe("工具循环", () => {
       },
       sink: () => {},
     });
-    expect(calls).toBe(7);
+    // 第 7 次达到停止阈值时在 preflight 被拒绝，不执行工具再报 no-progress。
+    expect(calls).toBe(6);
     expect(outcome.status).toBe("no-progress");
     expect(outcome.reason).toContain("7 次");
   });

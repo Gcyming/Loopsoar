@@ -151,22 +151,22 @@ export function readAcpPromptResult(result: unknown): { stopReason: string; stop
 }
 
 /**
- * 权限询问的默认答复：挑第一个 allow 选项。
+ * 权限询问的默认答复：挑拒绝项；没有拒绝项就返回 null，由调用方回复 cancelled。
  *
- * 为什么默认放行：ACP 的权限询问是**外部 CLI 自己的沙箱**在问，用户在菜单里明确选了
- * 「由它执行」就等于接受了它的权限模型；我们再去拦一层只会让每个工具都卡一次。
- * 需要严格管控时，用户应当换回内置智能体（那才是 Loopsoar 自己的权限体系）。
+ * 外部 CLI 自带的权限模型不能被当成 Loopsoar 的用户授权。当前 ACP 通路还没有把询问
+ * 接到 Loopsoar 的审批 UI，因此必须 fail-closed：宁可让外部工具调用失败，也不能替用户
+ * 自动选择 allow。后续接入审批桥时，再由真实用户决策替换这层默认拒绝。
  */
 export function chooseAcpPermissionReply(params: Record<string, unknown>): { optionId: string; optionKind: string } | null {
   const options = Array.isArray(params.options) ? params.options : [];
   for (const raw of options) {
     const option = (raw ?? {}) as Record<string, unknown>;
-    const kind = typeof option.kind === "string" ? option.kind : "";
-    if (kind.startsWith("allow")) {
-    return { optionId: typeof option.optionId === "string" ? option.optionId : "", optionKind: kind };
+    const kind = typeof option.kind === "string" ? option.kind.trim().toLowerCase() : "";
+    const optionId = typeof option.optionId === "string" ? option.optionId : "";
+    if (!optionId) continue;
+    if (kind.startsWith("reject") || kind.startsWith("deny") || kind.startsWith("block") || kind.startsWith("cancel")) {
+      return { optionId, optionKind: kind };
     }
   }
-  const first = (options[0] ?? {}) as Record<string, unknown>;
-  if (typeof first.optionId !== "string") return null;
-  return { optionId: first.optionId, optionKind: typeof first.kind === "string" ? first.kind : "" };
+  return null;
 }

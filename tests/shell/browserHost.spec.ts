@@ -106,6 +106,22 @@ describe("BrowserHost（多标签）", () => {
     expect(host.listTabs().length).toBe(0);
   });
 
+  it("关闭活动标签：回落到它左侧相邻的标签，而不是永远跳回第一个", async () => {
+    const { host } = makeHost();
+    await host.navigate("https://a.example");
+    const a = host.listTabs()[0].id;
+    const b = (await host.newTab("https://b.example")).tabId;
+    const c = (await host.newTab("https://c.example")).tabId;
+    expect(host.listTabs().map((t) => t.id)).toEqual([a, b, c]);
+    expect(host.selectTab(b)).toBe(true);
+    expect(await host.closeTab(b)).toBe(true);
+    expect(host.listTabs().find((t) => t.active)?.id).toBe(a);
+    // 只剩首标签被关：右侧的 c 顶上。
+    expect(host.selectTab(a)).toBe(true);
+    expect(await host.closeTab(a)).toBe(true);
+    expect(host.listTabs().find((t) => t.active)?.id).toBe(c);
+  });
+
   it("新建标签并切换：同一时刻只有一个活动标签可见", async () => {
     const { host, created } = makeHost();
     await host.navigate("https://a.example");
@@ -165,6 +181,17 @@ describe("BrowserHost（多标签）", () => {
     expect(first.visible).toBe(false);
     await host.navigate("https://example.com", r.tabId);
     expect(created[0].visible).toBe(true);
+  });
+
+  it("连续空白新建标签页：每次调用都创建独立标签并激活最新页", async () => {
+    const { host } = makeHost();
+    const first = await host.newTab();
+    const second = await host.newTab();
+    expect(first.ok).toBe(true);
+    expect(second.ok).toBe(true);
+    expect(second.tabId).not.toBe(first.tabId);
+    expect(host.listTabs().map((tab) => tab.id)).toEqual([first.tabId, second.tabId]);
+    expect(host.listTabs().find((tab) => tab.active)?.id).toBe(second.tabId);
   });
 
   it("危险协议导航被拒绝，且不创建标签", async () => {
@@ -440,6 +467,60 @@ describe("BrowserHost（工作区 > 会话 > 网页）", () => {
     const again = await host.newTab("https://c.example");
     expect(again.ok).toBe(true);
     expect(host.listTabs().length).toBe(1);
+  });
+
+  it("用户标签绑定会话后随快照持久化；新宿主恢复空标签时保留归属", async () => {
+    const saved: import("../../packages/shell/src/main/browserSessionState.ts").PersistedBrowserState[] = [];
+    const { host } = makeHost(undefined, { onSessionStateChanged: (_sessionId, state) => saved.push(state) });
+    host.showUserTabs();
+    const created = await host.newTab(undefined, USER_TABS_SESSION);
+    expect(host.bindTabSession(created.tabId, "sess-alpha")).toBe(true);
+    expect(host.listTabs(USER_TABS_SESSION).find((tab) => tab.id === created.tabId)?.sessionId).toBe("sess-alpha");
+
+    const snapshot = host.snapshotSession(USER_TABS_SESSION);
+    expect(snapshot.tabs).toEqual([
+      expect.objectContaining({ url: "", blank: true, sessionId: "sess-alpha" }),
+    ]);
+    expect(saved.at(-1)?.tabs[0]?.sessionId).toBe("sess-alpha");
+
+    const restored = makeHost().host;
+    restored.showUserTabs();
+    await restored.restoreUserTabs(snapshot);
+    expect(restored.listTabs(USER_TABS_SESSION)).toEqual([
+      expect.objectContaining({ url: "", title: "新标签页", active: true, sessionId: "sess-alpha" }),
+    ]);
+  });
+
+  it("同一会话只绑定一个用户标签；清空绑定不删除会话也不关闭标签", async () => {
+    const { host } = makeHost();
+    host.showUserTabs();
+    const a = await host.newTab(undefined, USER_TABS_SESSION);
+    const b = await host.newTab(undefined, USER_TABS_SESSION);
+    expect(host.bindTabSession(a.tabId, "sess-one")).toBe(true);
+    expect(host.bindTabSession(b.tabId, "sess-one")).toBe(true);
+    expect(host.listTabs(USER_TABS_SESSION).find((tab) => tab.id === a.tabId)?.sessionId).toBeUndefined();
+    expect(host.listTabs(USER_TABS_SESSION).find((tab) => tab.id === b.tabId)?.sessionId).toBe("sess-one");
+
+    expect(host.bindTabSession(b.tabId, null)).toBe(true);
+    expect(host.listTabs(USER_TABS_SESSION).find((tab) => tab.id === b.tabId)?.sessionId).toBeUndefined();
+    expect(host.listTabs(USER_TABS_SESSION)).toHaveLength(2);
+  });
+
+  it("切回已有会话时选中它绑定的用户标签，不把会话关系留给 UI 猜", async () => {
+    const { host } = makeHost();
+    host.showUserTabs();
+    const a = await host.newTab("https://a.example", USER_TABS_SESSION);
+    const b = await host.newTab("https://b.example", USER_TABS_SESSION);
+    host.bindTabSession(a.tabId, "sess-a");
+    host.bindTabSession(b.tabId, "sess-b");
+
+    await host.switchSession("sess-a");
+    expect(host.visibleSessionId()).toBe(USER_TABS_SESSION);
+    expect(host.listTabs(USER_TABS_SESSION).find((tab) => tab.active)?.id).toBe(a.tabId);
+
+    await host.switchSession("sess-b");
+    expect(host.listTabs(USER_TABS_SESSION).find((tab) => tab.active)?.id).toBe(b.tabId);
+    expect(host.listTabs(USER_TABS_SESSION).find((tab) => tab.id === b.tabId)?.sessionId).toBe("sess-b");
   });
 });
 

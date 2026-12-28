@@ -14,6 +14,8 @@ export interface AgentSummary {
   builtin: boolean;
   loopId: string | null;
   toolCount: number | null;
+  /** 只读回显已有白名单，切换模型重存档案时必须原样保留。 */
+  toolAllowlist?: string[];
   isDefault: boolean;
   /** 定制字段（表单回填）：角色提示词 / 轮数 / CLI 工作区 / 是否对 CLI 可见 / 连接方式。 */
   systemPromptAppend?: string;

@@ -163,6 +163,10 @@ function operatorAllowed(source: string, index: number, op: string): boolean {
     isSpace(ch) || ch === "\n" || ch === ";" || ch === "&" || ch === "|" || ch === "(" || ch === ")";
   const boundaryBefore = boundary(before);
   const boundaryAfter = boundary(after);
+  // `a=()` has no inner word after `(`, so the usual `after === ")"` rule would
+  // split it into `a=`, `(`, `)`. Keep the opener attached to the assignment;
+  // the parser then consumes the matching `)` as the empty array literal.
+  if (op === "(" && before === "=") return false;
   // 函数定义 f() 里 "(" 前面紧贴名字：after === ")" 时一律认成运算符。
   if (op === "(") return after === ")" || boundaryBefore;
   // f() 的右括号紧跟名字/左括号，必须认成运算符，否则整个函数定义会变成一个词
@@ -377,6 +381,7 @@ export function tokenizeScript(source: string): LexResult {
     const segments: WordSegment[] = [];
     let literal = "";
     let quote: "none" | "single" | "double" = "none";
+    let extglobDepth = 0;
     const flush = (): void => {
       if (literal) segments.push({ text: literal, quote });
       literal = "";
@@ -386,6 +391,19 @@ export function tokenizeScript(source: string): LexResult {
       const c = source[i]!;
       if (quote === "none" && (isSpace(c) || c === "\n")) break;
       if (quote === "none") {
+        if (extglobDepth > 0) {
+          if (c === "(") extglobDepth += 1;
+          else if (c === ")") extglobDepth -= 1;
+          literal += c;
+          i += 1;
+          continue;
+        }
+        if ("@+?!*".includes(c) && source[i + 1] === "(") {
+          literal += c + "(";
+          extglobDepth = 1;
+          i += 2;
+          continue;
+        }
         const nextOp = OPERATORS.find((candidate) => source.startsWith(candidate, i) && operatorAllowed(source, i, candidate));
         if (nextOp) break;
       }

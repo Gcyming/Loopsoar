@@ -780,7 +780,7 @@ const errBox: React.CSSProperties = {
   lineHeight: 1.6,
 };
 const okBox: React.CSSProperties = {
-  border: `1px solid ${BRAND.ochre}`,
+  border: `1px solid ${BRAND.borderStrong}`,
   background: BRAND.ochreSoft,
   color: BRAND.linen,
   borderRadius: 8,

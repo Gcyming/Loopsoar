@@ -3,6 +3,19 @@
 > 终端默认档。**真 bash 优先，自研解释器兜底**：机器上装了 Git Bash 就把命令原样交给它跑
 > （引号/转义/heredoc/进程替换全是 bash 语义），没装才回落到自带的 TypeScript 解释器。
 
+## 2026-12-27 全面加固
+
+- **输入与格式**：`printf` 支持多参数复用、宽度/精度、`%b/%q/%c/%o/%x/%e`、64 位无符号、`-v`；`read` 支持 `-r -d -n -N -a -p -t -u` 和真实字符游标，`readarray/mapfile` 已内置。
+- **展开与算术**：补全稀疏数组/关联数组字面量、`${!a[@]}`、`"${a[*]}"` IFS 连接、数组模式剥离、`${x@Q/@E}`、锚定替换、任意进制、逗号运算符与 `&&/||/?:` 短路副作用隔离。
+- **数组补全**：支持空数组 `a=()`、索引数组赋值/读取两侧统一求值算术下标（`a[$((i+2))]=x` / `${a[$((i+2))]}`），并修正 `declare -p` 的标志输出。
+- **状态内建**：`declare -i/-A/-a/-p`、`readonly`、`local -a`、`export -n`、`umask`、`shopt`、`type -t/-p`、`set -o`、`set -x`、`trap -p`、`source` 位置参数/`return` 都按真实状态生效。
+- **执行器**：修复复合命令重定向（`{ ...; } &> log`、子 shell / if / 循环重定向）、函数内 `exit` 立即停表、`&>` 文件覆盖、`set -e` 的 `||` 例外与导出环境隔离。
+- **资源与进程边界**：命令替换严格限制在 4 MiB，不再被单次超大块写入绕过；常驻 Bash 池把排队任务也计入 busy，空闲后回收到 4 个容量上限；Windows 进程树清理等待 `taskkill /T /F` 完成，并优先直接启动 `Git\usr\bin\bash.exe`，避免 `Git\bin` 启动器多一层进程导致超时/中止后残留内层 shell。
+- **coreutils**：扩充 `grep`（`-m/-A/-B/-C/-o/-e`）、`sed -E` 捕获替换、内置轻量 AWK（BEGIN/END、字段、变量、正则、`substr/toupper`）、`find -delete/-exec/-path`、`sort -k/-t/-V`、`uniq -i`、`cut` 开区间、`tr -d/-s`、`seq` 选项、`mktemp` 真创建、`stat -c/--format`、`date -d`、`basename -s`、多参数 `dirname`、`realpath -m`。
+- **路径安全**：`rm` 的当前目录/祖先保护识别 Windows 跨盘 IO，`D:` 会话下删除 `C:` 临时文件不会再被误判为删除祖先。
+- **交互兜底**：`lshBoot` 会等待引号/`for`/`if`/heredoc 等未闭合结构，确认完整后才执行；Ctrl+C 仍只中止当前命令。
+- **验证**：三套真实 Bash 差分矩阵 **252/252** 一致；`tests/shell/lsh*.spec.ts` 全部通过；`scripts/stress-lsh.ts --full` 的解析/执行/游标/数组/重定向/畸形输入/并发池/超时中止/大输出共 **18/18** 通过；整仓 **561 文件 / 4491 用例** 与 11 个 workspace 项目类型检查、构建、stage 打包均通过；真实 Electron 终端分别覆盖直接 Git Bash 与强制 lsh 兜底两条路径。
+
 ## 真 bash 优先、自研兜底（2026-12 改造）
 
 **为什么改**：纯 TypeScript 实现的 bash 子集（约 5900 行）永远追不上 bash 的引号、转义、
@@ -20,10 +33,10 @@ here-doc、进程替换语义。用户的实际体感是「转义问题严重到
 | # | 候选 | 说明 |
 |---|---|---|
 | ① | `LOOPSOAR_BASH` 指定的路径 | 显式覆盖；指向不存在的路径会继续往下找（不静默失败） |
-| ② | `C:\Program Files\Git\bin\bash.exe` | Git for Windows 默认安装 |
-| ③ | `C:\Program Files\Git\usr\bin\bash.exe` | 同一份 Git，另一个入口 |
-| ④ | `%LOCALAPPDATA%\Programs\Git\bin\bash.exe` | 用户级安装 |
-| ⑤ | `PATH` 里的 `bash.exe` | **排除** `C:\Windows\System32\bash.exe` 与 WindowsApps 别名 |
+| ② | `C:\Program Files\Git\usr\bin\bash.exe` | 直接 bash；避免 `Git\bin\bash.exe` 启动器多起一层子进程，超时/中止时进程树更可回收 |
+| ③ | `C:\Program Files\Git\bin\bash.exe` | Git for Windows 启动器兜底 |
+| ④ | `%LOCALAPPDATA%\Programs\Git\usr\bin\bash.exe` → `Git\bin\bash.exe` | 用户级安装，同样直接文件优先 |
+| ⑤ | `PATH` 里的 `bash.exe` | Git 启动器会自动换成同目录树的 `usr\bin\bash.exe`；**排除** `C:\Windows\System32\bash.exe` 与 WindowsApps 别名 |
 | ⑥ | 非 Windows：`/bin/bash`、`/usr/bin/bash`、`/usr/local/bin/bash`、`/opt/homebrew/bin/bash` | |
 
 **为什么必须排除 System32 的 bash.exe**：那是 WSL 的转发器。它的语义（`/mnt/c/...`）与路径
@@ -93,9 +106,9 @@ here-doc、进程替换语义。用户的实际体感是「转义问题严重到
 |---|---|
 | Git for Windows（MSYS2） | 约 **300MB**，路径转换怪问题 |
 | WSL | 约 **1GB** 虚拟机，`/mnt/c` IO 慢一个量级 |
-| **lsh** | **约 102KB**（`dist/lshBoot.mjs`），零额外磁盘、零外部依赖；装了 Git Bash 时直接用它（不再有语义落差） |
+| **lsh** | **约 230KB**（`dist/lshBoot.mjs`），零额外磁盘、零外部依赖；装了 Git Bash 时直接用它（不再有语义落差） |
 
-102KB 能做什么、不能做什么，下面按能力逐条列清 —— **不用「报错」掩饰不足**：
+230KB 能做什么、不能做什么，下面按能力逐条列清 —— **不用「报错」掩饰不足**：
 凡是写不出来的一律实现掉，实在不做的都在「明确不做」里说明理由。
 
 ## 语法支持（已实测）
@@ -110,7 +123,7 @@ here-doc、进程替换语义。用户的实际体感是「转义问题严重到
 | 参数展开 | ✅ | `$VAR` `${VAR}` `${V:-默认}` `${V:=x}` `${V:?}` `${V:+}` `${#V}` `${V#p}` `${V##p}` `${V%p}` `${V%%p}` `${V/a/b}` `${V//a/b}` `${V:1:3}` `${V^^}` `${V,,}` `${V^}` `${V,}` `${V^^[a-c]}` |
 | 位置参数 | ✅ | `$1..$9` `$#` `$@` `$*` `$?` `$$` `$!`；`"$@"` 逐元素展开 |
 | 动态变量 | ✅ | `$RANDOM`（0-32767）、`$LINENO`（`-c` 下为 1） |
-| 数组 | ✅ | `a=(x y z)`、`a+=(y)`、`a[3]=q`、`${a[0]}` `${a[@]}` `${a[*]}`（IFS 首字符连接）`${#a[@]}` `${#a[1]}`；关联数组 `declare -A m; m[k]=v; ${m[k]}` |
+| 数组 | ✅ | `a=(x y z)`、稀疏 `a=([2]=x [5]=y)`、`a+=(y)`、`${a[0]}` `${a[@]}` `${a[*]}`（IFS 首字符连接）`${!a[@]}` `${#a[@]}`；关联数组 `declare -A m=([a]=1); ${m[a]}` |
 | shell 选项 | ✅ | `set -u`（未定义变量中止，退出码 127）、`set -o pipefail`（选项存在 env 保留键里，随子 shell 继承） |
 | 分词 | ✅ | 未加引号的展开结果按 IFS 分词；赋值 RHS 不分词（`x=$(echo a b)` 得到一个值） |
 | 花括号 | ✅ | `{a,b}`、`{1..5}`、`{a..e}` |
@@ -147,7 +160,7 @@ ls cat cp mv rm mkdir rmdir touch head tail wc grep sed awk find xargs
 sort uniq cut tr seq tee basename dirname realpath stat nl tac rev mktemp
 ```
 
-shell 内建：`cd pwd echo printf read export unset set shift alias unalias type which test [ [[ eval exit jobs wait kill history env sleep date clear help local readonly let declare command hash umask getopts trap times`
+shell 内建：`cd pwd echo printf read readarray mapfile export unset set shopt shift alias unalias type which test [ [[ eval exit jobs wait kill history env sleep date clear help local readonly let declare command hash umask getopts trap times`
 
 ## 数组与内部键
 
@@ -165,7 +178,8 @@ shell 内建：`cd pwd echo printf read export unset set shift alias unalias typ
 |---|---|---|
 | PTY / 交互式程序（vim、top、python REPL） | 不是终端仿真 | 用 python / node 档 |
 | `select` / `coproc` | 报 `LSH_UNSUPPORTED` | `for` + `read` |
-| `head -c` 之外的 GNU 长选项 | 只实现常用短选项 | 用 `-n N` / `-c N` |
+| 进程替换 `<(...)` / `>(...)` | 兜底路径未实现；真 Bash 路径原生可用 | 用临时文件或命名管道 |
+| 部分 GNU 长尾参数 | 已覆盖常用脚本选项，但不追求逐项 GNU 兼容 | 真 Bash 路径原生可用 |
 | 作业控制信号细节（`%1`、`disown`） | 不支持 | `jobs` / `kill` |
 | `trap` 的真实信号投递 | 只记录钩子（`EXIT` 由执行器收尾时执行） | 用 `&&` / `||` 显式处理 |
 
@@ -188,7 +202,7 @@ packages/shell/src/main/lsh/
 `realBash.ts` / `commandGates.ts` 是 2026-12 改造新增的两层：前者决定「这次用真 bash 还是
 内置解释器」，后者决定「哪些命令真的该拦」。其余文件是**兜底路径**的实现，行为不变。
 
-打包时用 esbuild 单独产出 `packages/shell/dist/lshBoot.mjs`（约 102KB），
+打包时用 esbuild 单独产出 `packages/shell/dist/lshBoot.mjs`（约 230KB），
 不把 3.9MB 的主进程 bundle 拖进每次终端会话。
 
 ## 在 Loopsoar 里的位置：**第一默认档**
@@ -196,7 +210,7 @@ packages/shell/src/main/lsh/
 - 终端面板：配置档列表第一项就是它（标签「Loopsoar Shell」），首次打开默认选中；
 - Agent 的 `terminal_run` / `terminal_background`：**不传 profile 就走 lsh**（以前是 Windows→cmd、其他→gitbash，
   同一条命令在两台机器上行为不同，那是 Agent 写命令最大的坑）；
-- 引导脚本三级回退：`dist/lshBoot.mjs`（打包产物，约 102KB）→ `dist/main/lsh/boot.js`（tsc 产物）→ 源码 `.ts`（仅 tsx/vitest）。
+- 引导脚本三级回退：`dist/lshBoot.mjs`（打包产物，约 230KB）→ `dist/main/lsh/boot.js`（tsc 产物）→ 源码 `.ts`（仅 tsx/vitest）。
   所以「从源码直接跑应用」与「安装包运行」都不会出现「找不到 lsh」。
 - Windows 上还认 MSYS 风格路径：`cd /d/projects` 等价于 `D:\projects`（从 Git Bash 过来的用户不用改习惯）。
 

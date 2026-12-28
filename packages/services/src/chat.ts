@@ -23,7 +23,6 @@ import { auditClaims, type ClaimFinding } from "loopsoar-core/claims";
 import { applyOutputFilter, createStreamFilter } from "loopsoar-core/filter";
 import type { LoopEvent } from "loopsoar-core/events";
 import { SteerBus } from "loopsoar-core/steerBus";
-import { budgetCharsForTokenTarget, compressConversation } from "loopsoar-core/contextCompress";
 import type { ToolRegistry } from "loopsoar-core/tools/registry";
 import type { SandboxManager, PermissionKind } from "loopsoar-core/sandbox";
 import {
@@ -55,6 +54,13 @@ import type {
 } from "loopsoar-core/soul";
 import { createSoulReview, reportQuestOutcome } from "./soulReview.js";
 import { assembleTurn } from "./turnAssembly.js";
+import {
+  createCompactionProgressHandlers,
+  estimateKnownOverhead,
+  MeasuredInputMemory,
+  observeMeasuredInput,
+  resolveTurnToolSurface,
+} from "./chatTurnBudget.js";
 import { StreamChunkBatcher } from "./events.js";
 import { createOutputPipeline } from "./outputPipeline.js";
 import type { ChunkBatch, ChunkItem } from "./events.js";
@@ -468,7 +474,12 @@ export class InternalToolExecutor {
   async invoke(toolCall: ToolCall): Promise<{ ok: boolean; content: string; error?: string }> {
     const { registry, sandbox, permBus } = this.opts;
     const tool = registry?.get(toolCall.name);
-    const args = (toolCall.args ?? {}) as Record<string, unknown>;
+    // 执行前按 schema 有限校验/修复；未知工具仍由下方权限链给出更准确的错误码。
+    const validation = tool ? registry?.validateCall(toolCall.name, toolCall.args ?? {}, { stripUnknown: true }) : undefined;
+    if (validation && !validation.ok) {
+      return { ok: false, content: `[错误] 工具 ${toolCall.name} 参数校验失败：${validation.errors.slice(0, 4).join("；") || "参数不符合工具 schema"}`, error: "invalid-arguments" };
+    }
+    const args = (validation?.ok ? validation.value : toolCall.args ?? {}) as Record<string, unknown>;
     const sessionRoot = this.opts.resolveWorkspaceRoot?.(this.opts.sessionId);
     // 决策链只有一处（core/toolPolicy）：类别/敏感/沙箱/规则/白名单的优先级写在纯函数里，
     // 壳层只负责「算沙箱结论 → 弹窗 → 执行」，不再自己拼一遍 if/else。
@@ -537,7 +548,7 @@ export class InternalToolExecutor {
 
     const hookInput = {
       toolName: toolCall.name,
-      args: (toolCall.args ?? {}) as Record<string, unknown>,
+      args,
       sessionId: this.opts.sessionId,
     };
     // 扩展 tool.before：位置在全部安全闸之后，扩展只能「否决」不能「放行」；
@@ -564,7 +575,7 @@ export class InternalToolExecutor {
       agentId: this.opts.agentId,
       sessionId: this.opts.sessionId,
       platform: this.opts.platform as never,
-      params: toolCall.args,
+      params: args,
     });
     try {
       this.opts.afterTool?.({
@@ -632,6 +643,7 @@ export class ChatService {
   private pauseGates = new Map<string, PauseGate>();
   /** sessionId → 上一轮 stable 段 + 输入指纹；同输入下必须字节级不变。 */
   private stableSegments = new Map<string, { key: string; stable: string }>();
+  private readonly measuredInputs = new MeasuredInputMemory();
 
   constructor(private opts: ChatServiceOptions = {}) {
     this.permBus = new PermRequestBus(
@@ -924,7 +936,8 @@ export class ChatService {
           soul: {
             // 没改动工具面的判断（寒暄/自省）属于审计信息，聊天界面不必播报；
             // 事件日志已经完整记录（kernel progress），想看随时能查。
-            quiet: soulDecision.stages.length === 0,
+            // 自动判断不再改变工具面：除真正触发求索指令外，不在聊天气泡里播报机械标签。
+            quiet: !shouldQuest(soulDecision, false),
             mode: soulDecision.mode,
             stages: soulDecision.stages,
             blocked: soulBlocked ? soulBlocked.size : 0,
@@ -998,6 +1011,15 @@ export class ChatService {
     for (const skipped of attachment.skipped) {
       emit("progress", { note: `图片附件未发送（${skipped.reason}）：${skipped.path}` });
     }
+    // 上一轮成功收尾的实测 input tokens 只作为本轮回合前压缩的触发下界；读出即消费。
+    const previousMeasuredInput = this.measuredInputs.begin(sessionId);
+    // 工具面只解析一次：预算与执行器/模型可见面共用同一份过滤后的列表。
+    const resolvedAllowlist =
+      this.opts.getToolAllowlist?.(input.mode, sessionId, userText) ?? this.opts.toolAllowlist;
+    const toolSurface = resolveTurnToolSurface(registry, resolvedAllowlist, soulBlocked, this.opts.loopDebug);
+    const toolsTokens = toolSurface.tokens;
+    const overheadTokens = estimateKnownOverhead(stableContent, userText, attachment.parts);
+    const compactionProgress = createCompactionProgressHandlers(emit, contextWindow);
     const turn = assembleTurn({ // 装配与压缩见 turnAssembly（纯拼接不该长在 stream 里）
       stableContent,
       history: rawHistory,
@@ -1006,32 +1028,12 @@ export class ChatService {
       contextWindow,
       compressRatio,
       targetRatio,
-      onCompactStart: (info) => {
-        // 回合级压缩的"开始"：与 loop 内压缩同形，UI 才能在思考历程里画出两个节点。
-        emit("progress", {
-          compactionPhase: "start",
-          beforeTokens: info.beforeTokens,
-          windowTokens: info.windowTokens,
-        });
-      },
-      onCompact: (info) => {
-        emit("progress", {
-          note: info.summary || `上下文压缩：${info.beforeTokens} → ${info.afterTokens} tokens`,
-          compressed: true,
-          compactionPhase: "end",
-          dropped: info.dropped,
-          beforeTokens: info.beforeTokens,
-          afterTokens: info.afterTokens,
-        });
-        // 近期消息本身就超预留量（cut=0）：压缩无从下手，必须明说，
-        // 而不是让上游静默截断提示词、用户以为模型「忘事」（m02515：所有截断都要可见）。
-        if (info.unstoppable) {
-          emit("progress", {
-            note: `近期消息自身已超出上下文预算（${info.beforeTokens} tokens / 窗口 ${contextWindow}），无法再压缩；建议 /compact 或新建会话`,
-            contextOverBudget: true,
-          });
-        }
-      },
+      toolsTokens,
+      overheadTokens,
+      ...(previousMeasuredInput && previousMeasuredInput > 0
+        ? { measuredInputTokens: previousMeasuredInput }
+        : {}),
+      ...compactionProgress,
     });
     const messages = turn.messages;
 
@@ -1048,10 +1050,7 @@ export class ChatService {
     const pauseGate = createPauseGate();
     this.pauseGates.set(sessionId, pauseGate);
 
-    // 工具面只解析一次：模型可见面（toolSchemas）与执行闸共用同一份名单，
-    // 否则会出现「模型看不见却仍可被调用」或反之（审计 P0-1）。
-    const resolvedAllowlist =
-      this.opts.getToolAllowlist?.(input.mode, sessionId, userText) ?? this.opts.toolAllowlist;
+    // 工具面只解析一次（上面已按同一 allowlist 估算预算），执行器与模型可见面共用。
     const executor = new InternalToolExecutor({
       registry,
       sandbox,
@@ -1074,6 +1073,8 @@ export class ChatService {
     let reason = "引擎未运行";
     let finalText = "";
     let usage = { rounds: 0, toolCalls: 0, totalTokens: 0, wallClockMs: 0 };
+    /** 本轮最后一个 measured usage 事件里的 input tokens（多轮工具调用只取最后一次）。 */
+    let turnMeasuredInput = 0;
     let claims: ClaimFinding[] = [];
     /** 器魂核验快照（验收 / 来源）；缺席表示这一轮没什么可核。 */
     /** 器魂验收结果（null = 这一轮没有可核的标准，或不是代劳轮）。 */
@@ -1082,14 +1083,10 @@ export class ChatService {
     try {
       // 白名单收窄模型可见面：undefined=全部工具，否则只广播名单内的工具（P0-1）
       // 器魂再叠一层：剔除「属于未开启阶段」的工具（与上面的白名单取交集，不是替换）。
-      const toolList = (registry
-        ? registry.toolSchemas(resolvedAllowlist).map((s) => ({
-            name: s.function.name,
-            description: s.function.description,
-            parameters: s.function.parameters,
-          }))
-        : []
-      ).filter((tool) => !soulBlocked || !soulBlocked.has(tool.name));
+      // 装配前预算与模型可见面复用同一份工具 schema；读取失败仍走 loop 的 normal error 路径，
+      // 不静默变成「没有工具」。
+      if (toolSurface.error) throw toolSurface.error;
+      const toolList = toolSurface.tools;
 
       // 工具面变化写进对话本身（engine/request）：否则模型不知道自己刚失去哪些工具，只能盲重试。
       const surfaceNow = toolList.map((tool) => tool.name);
@@ -1183,6 +1180,7 @@ export class ChatService {
         repeatToolStopAt: agentLimits.repeatToolStopAt,
         budget: { rounds: 0, toolCalls: 0, totalTokens: 0, wallClockMs: 0 },
         sink: (event: LoopEvent) => {
+          turnMeasuredInput = observeMeasuredInput(event, turnMeasuredInput);
           // 工具循环收尾时会 emit("done")，但 ChatService 在 finally 里还会发一次权威 done
           //（带输出过滤后的 finalText / claims）。这里也映射会让渲染层收到两次 done：
           // 第二次 done 到达时上一条已结算，收尾批次里迟到的 chunk 会被当成**新消息** →
@@ -1296,6 +1294,8 @@ export class ChatService {
       // 老流收尾不能把新流的控制器删掉 —— 否则新流再点停止会返回 false、永远停不下来。
       if (this.aborts.get(sessionId) === controller) this.aborts.delete(sessionId);
       if (this.pauseGates.get(sessionId) === pauseGate) this.pauseGates.delete(sessionId);
+      // 成功轮把「最后一次请求」的真实 input 留给下一轮；aborted 等不完整测量不记。
+      this.measuredInputs.finish(sessionId, outcome, turnMeasuredInput);
       /**
        * 转向总线也要随本轮一起清理。
        *

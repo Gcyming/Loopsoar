@@ -6,13 +6,21 @@
  *   - Anthropic：/messages（本文件，x-api-key + anthropic-version）
  *   - 自动推断：baseUrl 含 anthropic/claude → Anthropic，否则 OpenAI
  *
- * 限制说明：LlmMessage 没有 tool_call_id，因此工具结果以文本块回填（降级但可用）；
- * 纯文本对话、系统提示、工具调用声明、推理（thinking）均完整支持。
+ * 工具结果按 Anthropic 的 tool_result 块回填（保留 tool_use_id 与图片），
+ * 连续多个工具结果合并进同一个 user 消息；推理（thinking + signature）原样回灌。
  */
 import type { LlmChunk, LlmClient, LlmMessage, LlmRequest } from "./index.js";
+import { createOpaqueReasoningGuard, isOpaqueReasoning } from "./opaqueReasoning.js";
+import {
+  clampThinkingBudget,
+  effortToThinkingBudget,
+  isThinkingDisabled,
+  normalizeReasoningEffort,
+} from "./reasoning.js";
 import {
   classifyFatalUpstreamError,
   humanizeWait,
+  isRetryableUpstreamStatus,
   MAX_429_RETRIES,
   MAX_RETRY_AFTER_MS,
   parseRetryAfterMs,
@@ -47,10 +55,7 @@ function anthropicFinishReason(stopReason: string): string {
   return stopReason === "max_tokens" ? "length" : stopReason;
 }
 
-function effortToBudget(effort: string): number {
-  const map: Record<string, number> = { minimal: 1024, low: 2048, medium: 4096, high: 8192, xhigh: 16384 };
-  return map[effort.toLowerCase()] ?? 4096;
-}
+const DEFAULT_RETRY_BACKOFF = [1000, 3000, 7000];
 
 /** 可重试的上游 HTTP 错误（429/529/5xx）；retryAfterMs 缺省时按退避序列等待。 */
 class RetryableHttpError extends Error {
@@ -78,21 +83,42 @@ function anthropicContent(content: LlmMessage["content"]): unknown[] {
   );
 }
 
+/** 工具结果内容：纯文本保持字符串；含图片时转 content block 数组（Anthropic 支持 tool_result 内嵌图片）。 */
+function toolResultContent(content: LlmMessage["content"]): unknown {
+  if (typeof content === "string") return content;
+  if (!content.some((part) => part.type === "image")) return textOf(content);
+  return content.map((part) =>
+    part.type === "text"
+      ? { type: "text", text: part.text }
+      : { type: "image", source: { type: "base64", media_type: part.mime, data: part.base64 } },
+  );
+}
+
 function toAnthropicMessages(messages: LlmMessage[]): { system: string; messages: { role: "user" | "assistant"; content: unknown[] }[] } {
   const systemParts: string[] = [];
   const out: { role: "user" | "assistant"; content: unknown[] }[] = [];
+  // 一轮里并行多个工具调用会产生多条连续 tool 消息；Anthropic 要求它们作为
+  // 同一 user 消息里的多个 tool_result 块（分开发会被拒或语义错位）。
+  let pendingToolResults: unknown[] = [];
+  const flushToolResults = (): void => {
+    if (pendingToolResults.length === 0) return;
+    out.push({ role: "user", content: pendingToolResults });
+    pendingToolResults = [];
+  };
   for (const msg of messages) {
     if (msg.role === "system") {
       systemParts.push(textOf(msg.content));
       continue;
     }
     if (msg.role === "tool") {
-      out.push({
-        role: "user",
-        content: [{ type: "tool_result", tool_use_id: msg.tool_call_id ?? "unknown", content: textOf(msg.content) }],
+      pendingToolResults.push({
+        type: "tool_result",
+        tool_use_id: msg.tool_call_id ?? "unknown",
+        content: toolResultContent(msg.content),
       });
       continue;
     }
+    flushToolResults();
     // extended thinking 必须作为 assistant 的第一个内容块原样回放（含签名）；
     // 只回放有签名的块：没有签名的 reasoning 是别的厂商或降级数据，Anthropic 会拒绝。
     const thinkingBlocks =
@@ -112,6 +138,7 @@ function toAnthropicMessages(messages: LlmMessage[]): { system: string; messages
     }
     out.push({ role: msg.role, content: [...thinkingBlocks, ...anthropicContent(msg.content)] });
   }
+  flushToolResults();
   return { system: systemParts.join("\n\n"), messages: out };
 }
 
@@ -158,9 +185,16 @@ export function createAnthropicClient(opts: AnthropicClientOptions): LlmClient {
       // max_tokens 由 ChatService 从模型能力注入；thinking budget 必须小于 max_tokens，
       // 否则 Anthropic 会 400。模型输出上限太小时自动收敛/关闭 thinking，而不是发非法请求。
       const maxTokens = req.maxTokens && req.maxTokens > 0 ? Math.floor(req.maxTokens) : 4096;
-      const requestedBudget = req.reasoningEffort ? effortToBudget(req.reasoningEffort) : 0;
-      const thinkingBudget =
-        requestedBudget > 0 ? Math.min(requestedBudget, Math.max(0, maxTokens - 1024)) : 0;
+      const normalizedEffort = normalizeReasoningEffort(req.reasoningEffort);
+      const requestedBudget = isThinkingDisabled(normalizedEffort)
+        ? 0
+        : req.thinkingBudget !== undefined
+          ? Number.isFinite(req.thinkingBudget)
+            ? Math.floor(req.thinkingBudget)
+            : 0
+          : effortToThinkingBudget(normalizedEffort);
+      // 显式预算优先；与 effort 换算结果一样必须满足 >=1024 且 <= maxTokens-1024。
+      const thinkingBudget = clampThinkingBudget(requestedBudget, maxTokens);
       const body: Record<string, unknown> = {
         model: opts.model,
         max_tokens: maxTokens,
@@ -205,7 +239,7 @@ export function createAnthropicClient(opts: AnthropicClientOptions): LlmClient {
           yield { kind: "done" };
           return;
         }
-        if (res.status === 429 || res.status === 529) {
+        if (isRetryableUpstreamStatus(res.status)) {
           const retryAfterMs = parseRetryAfterMs(res.headers);
           if (res.status === 429) {
             // retry-after 很大：额度类限流，重试只会让用户空等 → 立即报错。
@@ -235,13 +269,23 @@ export function createAnthropicClient(opts: AnthropicClientOptions): LlmClient {
       // 非流式兜底
       if (!res.body || contentType.includes("application/json")) {
         const data = (await res.json()) as {
-          content?: { type?: string; text?: string; id?: string; name?: string; input?: unknown }[];
+          type?: string;
+          error?: { message?: string };
+          content?: { type?: string; text?: string; thinking?: string; signature?: string; id?: string; name?: string; input?: unknown }[];
           usage?: { input_tokens?: number; output_tokens?: number };
           stop_reason?: string;
         };
+        if (data.type === "error" || data.error) {
+          yield { kind: "error", message: `Anthropic 错误：${data.error?.message ?? "未知"}` };
+          yield { kind: "done" };
+          return;
+        }
         for (const block of data.content ?? []) {
           if (block.type === "text" && block.text) yield { kind: "text", text: block.text };
-          else if (block.type === "tool_use")
+          else if (block.type === "thinking") {
+            if (block.thinking && !isOpaqueReasoning(block.thinking)) yield { kind: "reasoning", text: block.thinking };
+            if (block.signature) yield { kind: "reasoning", text: "", signature: block.signature };
+          } else if (block.type === "tool_use")
             yield { kind: "tool_call", toolCall: { id: block.id ?? `call-${Date.now()}`, name: block.name ?? "", args: block.input ?? {} } };
         }
         const tokens = (data.usage?.input_tokens ?? 0) + (data.usage?.output_tokens ?? 0);
@@ -264,13 +308,22 @@ export function createAnthropicClient(opts: AnthropicClientOptions): LlmClient {
       let inputTokens = 0;
       let outputTokens = 0;
       let stopReason: string | undefined;
-      const toolBlocks = new Map<number, { id: string; name: string; json: string }>();
+      const toolBlocks = new Map<number, { id: string; name: string; json: string; initial?: unknown }>();
+      const reasoningGuard = createOpaqueReasoningGuard();
 
       const handleEvent = function* (data: string): Generator<LlmChunk> {
         let evt: {
           type?: string;
           index?: number;
-          content_block?: { type?: string; id?: string; name?: string };
+          content_block?: {
+            type?: string;
+            id?: string;
+            name?: string;
+            text?: string;
+            thinking?: string;
+            signature?: string;
+            input?: unknown;
+          };
           delta?: { type?: string; text?: string; thinking?: string; signature?: string; partial_json?: string; stop_reason?: string };
           usage?: { input_tokens?: number; output_tokens?: number };
           message?: { usage?: { input_tokens?: number; output_tokens?: number } };
@@ -285,16 +338,34 @@ export function createAnthropicClient(opts: AnthropicClientOptions): LlmClient {
           case "message_start":
             // Anthropic 的 prompt token 只在 message_start.message.usage.input_tokens 里出现，
             // 旧实现只累加 output_tokens → 长上下文永远不会触发 Token 闸（可无限突破预算）。
+            reasoningGuard.reset();
             inputTokens = evt.message?.usage?.input_tokens ?? 0;
+            outputTokens = Math.max(outputTokens, evt.message?.usage?.output_tokens ?? 0);
             break;
-          case "content_block_start":
-            if (evt.content_block?.type === "tool_use" && typeof evt.index === "number") {
-              toolBlocks.set(evt.index, { id: evt.content_block.id ?? `call-${evt.index}`, name: evt.content_block.name ?? "", json: "" });
+          case "content_block_start": {
+            const block = evt.content_block;
+            if (block?.type === "text" && block.text) {
+              yield { kind: "text", text: block.text };
+            } else if (block?.type === "thinking") {
+              if (block.thinking && !reasoningGuard.shouldDrop(block.thinking)) {
+                yield { kind: "reasoning", text: block.thinking };
+              }
+              if (block.signature) yield { kind: "reasoning", text: "", signature: block.signature };
+            } else if (block?.type === "tool_use" && typeof evt.index === "number") {
+              toolBlocks.set(evt.index, {
+                id: block.id ?? `call-${evt.index}`,
+                name: block.name ?? "",
+                json: "",
+                ...(block.input !== undefined ? { initial: block.input } : {}),
+              });
             }
             break;
+          }
           case "content_block_delta":
             if (evt.delta?.type === "text_delta" && evt.delta.text) yield { kind: "text", text: evt.delta.text };
-            else if (evt.delta?.type === "thinking_delta" && evt.delta.thinking) yield { kind: "reasoning", text: evt.delta.thinking };
+            else if (evt.delta?.type === "thinking_delta" && evt.delta.thinking && !reasoningGuard.shouldDrop(evt.delta.thinking)) {
+              yield { kind: "reasoning", text: evt.delta.thinking };
+            }
             else if (evt.delta?.type === "signature_delta" && evt.delta.signature) {
               // 签名在 thinking 块末尾单独下发；空 text 的 reasoning 块只用于携带签名，
               // tool_loop 会把它和前面的 thinking 文本配对后原样回灌。
@@ -308,17 +379,20 @@ export function createAnthropicClient(opts: AnthropicClientOptions): LlmClient {
             if (typeof evt.index === "number" && toolBlocks.has(evt.index)) {
               const block = toolBlocks.get(evt.index)!;
               toolBlocks.delete(evt.index);
-              let args: unknown = {};
-              try {
-                args = block.json ? JSON.parse(block.json) : {};
-              } catch {
-                args = { _raw: block.json };
+              let args: unknown = block.initial ?? {};
+              if (block.json) {
+                try {
+                  args = JSON.parse(block.json);
+                } catch {
+                  args = { _raw: block.json };
+                }
               }
               yield { kind: "tool_call", toolCall: { id: block.id, name: block.name, args } };
             }
             break;
           case "message_delta":
-            outputTokens += evt.usage?.output_tokens ?? 0;
+            // usage.output_tokens 是「累计值」而非增量；用 max 兼容个别只发增量的网关。
+            outputTokens = Math.max(outputTokens, evt.usage?.output_tokens ?? 0);
             if (evt.delta?.stop_reason) stopReason = evt.delta.stop_reason;
             break;
           case "message_stop":
@@ -467,7 +541,10 @@ export function createAnthropicClient(opts: AnthropicClientOptions): LlmClient {
                 yield { kind: "error", message: `上游错误（重试 ${attempt} 次后放弃）：${err.message}` };
                 return;
               }
-              await sleepWithAbort(err.retryAfterMs ?? 1000 * (attempt + 1), req.signal);
+              await sleepWithAbort(
+                err.retryAfterMs ?? DEFAULT_RETRY_BACKOFF[Math.min(attempt, DEFAULT_RETRY_BACKOFF.length - 1)],
+                req.signal,
+              );
               if (req.signal?.aborted) throw new DOMException("Aborted", "AbortError");
             }
           }

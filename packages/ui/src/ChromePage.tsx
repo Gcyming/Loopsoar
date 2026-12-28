@@ -14,12 +14,15 @@
 import * as React from "react";
 import { createPortal } from "react-dom";
 import { LAYOUT } from "loopsoar-contracts/layout";
-import { BRAND } from "./theme.js";
+import { BRAND, MOTION } from "./theme.js";
 import { Icon } from "./Icon.js";
 import DownloadIcon from "./DownloadIcon.js";
+import { PasswordVault } from "./PasswordVault.js";
 import Settings from "./Settings.js";
 import RowContextMenu, { type RowMenuItem } from "./RowContextMenu.js";
 import { getLanguage, useT } from "./i18n.js";
+import type { ChromeSettingsRequest } from "./useChromePageTabs.js";
+import type { SectionId } from "./settingsSections.js";
 import type {
   BookmarkItem,
   ChromePageKind,
@@ -31,6 +34,8 @@ import type {
 export interface ChromePageProps {
   /** 打开哪一类管理页。 */
   kind: ChromePageKind;
+  /** 设置标签的打开/定位请求（带 nonce，重复进入同一分区也会切回）。 */
+  settingsRequest?: ChromeSettingsRequest | null;
   /** preload 暴露的受控 API（非 Electron 环境为 null，页面显示不可用）。 */
   api: LoopsoarAPI | null;
   /** 顶部「← 返回」与 Esc：由 App 收起整页、回到主界面。 */
@@ -116,6 +121,7 @@ function StateBox({ kind, text, onRetry, retryLabel }: {
 
 function ChromePage({
   kind,
+  settingsRequest,
   api,
   onClose,
   onNavigate,
@@ -143,6 +149,7 @@ function ChromePage({
     | { kind: "history"; x: number; y: number; item: HistoryEntry };
   const [rowMenu, setRowMenu] = React.useState<RowMenu | null>(null);
   const [editBookmark, setEditBookmark] = React.useState<{ item: BookmarkItem; title: string; url: string } | null>(null);
+  const [vaultEditing, setVaultEditing] = React.useState(false);
 
   const title = tr(`chromePage.title.${kind}`);
 
@@ -201,6 +208,7 @@ function ChromePage({
     setSideFilter("all");
     setHistorySelectMode(false);
     setHistorySelected(new Set());
+    setVaultEditing(false);
   }, [kind]);
 
   // 下载页跟随主进程推送实时刷新（进度/完成/取消都会变）
@@ -220,6 +228,7 @@ function ChromePage({
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key !== "Escape") return;
+      if (vaultEditing) return;
       if (editBookmark) {
         setEditBookmark(null);
         return;
@@ -232,7 +241,7 @@ function ChromePage({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [editBookmark, onClose, rowMenu]);
+  }, [editBookmark, onClose, rowMenu, vaultEditing]);
 
   /* ── 左侧索引栏：搜索 + 分类（Edge 式三栏：索引 / 内容） ── */
   const dayStart = (offset: number): number => {
@@ -780,6 +789,18 @@ function ChromePage({
                 <Icon name="star" size={15} />
               </button>
             ) : null}
+            {kind !== "passwords" && onOpenPage ? (
+              <button
+                type="button"
+                className="icon-btn"
+                title={tr("chromePage.openPasswords")}
+                aria-label={tr("chromePage.openPasswords")}
+                data-testid="open-password-vault"
+                onClick={() => onOpenPage("passwords")}
+              >
+                <Icon name="lock" size={15} />
+              </button>
+            ) : null}
             {onOpenSettings ? (
               <button type="button" className="icon-btn" title={tr("chromePage.openSettings")} aria-label={tr("chromePage.openSettings")} onClick={onOpenSettings}>
                 <Icon name="settings" size={15} />
@@ -803,9 +824,18 @@ function ChromePage({
           </span>
         ) : null}
       </header>
-      <main style={kind === "settings" ? styles.bodyFill : styles.bodySplit}>
+      <main style={kind === "settings" || kind === "passwords" ? styles.bodyFill : styles.bodySplit}>
         {kind === "settings" ? (
-          <Settings fullPage api={api} onClose={onClose} onOpenUrl={onOpenUrl} />
+          <Settings
+            fullPage
+            api={api}
+            onClose={onClose}
+            onOpenUrl={onOpenUrl}
+            initialSection={settingsRequest?.section as SectionId | undefined}
+            sectionRequestKey={settingsRequest?.nonce}
+          />
+        ) : kind === "passwords" ? (
+          <PasswordVault api={api} onNavigate={onNavigate} onNotice={(text) => onNotice?.(text)} onEditingChange={setVaultEditing} />
         ) : (
           <>
             {/* 左侧索引栏（Edge 式）：顶部搜索框 + 分类筛选，把每行左侧的空白利用起来 */}
@@ -899,7 +929,7 @@ const styles: Record<string, React.CSSProperties> = {
     minHeight: 0,
     background: BRAND.ink,
     color: BRAND.linen,
-    animation: "fadeUp 160ms ease both",
+    animation: `fadeUp 160ms ${MOTION.ease} both`,
   },
   topBar: {
     display: "flex",
@@ -922,7 +952,7 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: 12,
     padding: "0 12px",
     borderRadius: 7,
-    border: "1px solid rgba(200,118,60,0.55)",
+    border: `1px solid ${BRAND.borderStrong}`,
     background: "rgba(200,118,60,0.14)",
     color: BRAND.ochreHover,
     cursor: "pointer",
@@ -1035,7 +1065,7 @@ const styles: Record<string, React.CSSProperties> = {
     display: "block",
     height: "100%",
     background: "linear-gradient(90deg, rgba(200,118,60,0.5), var(--ls-accent, #c8763c))",
-    transition: "width 180ms ease",
+    transition: `width 180ms ${MOTION.ease}`,
   },
   menuBackdrop: { position: "fixed", inset: 0, zIndex: 70, background: "transparent" },
   downloadMenu: {
@@ -1104,7 +1134,7 @@ const styles: Record<string, React.CSSProperties> = {
   modalPrimary: { background: "var(--ls-accent, #c8763a)", color: "#fff" },
   // —— 历史批量选择 ——
   rowSelecting: { cursor: "pointer" },
-  rowSelected: { borderColor: "rgba(200,118,60,0.55)", background: "rgba(200,118,60,0.10)" },
+  rowSelected: { borderColor: BRAND.borderStrong, background: "rgba(200,118,60,0.10)" },
   /** 勾选框占位：宽度/透明度过渡，进入批量模式时「平滑出现」而不是整行跳一下。 */
   checkSlot: {
     display: "inline-flex",
@@ -1112,7 +1142,7 @@ const styles: Record<string, React.CSSProperties> = {
     justifyContent: "center",
     flex: "none",
     overflow: "hidden",
-    transition: "width 140ms ease, opacity 140ms ease, margin 140ms ease",
+    transition: `width 140ms ${MOTION.ease}, opacity 140ms ${MOTION.ease}, margin 140ms ${MOTION.ease}`,
   },
   checkbox: {
     width: 16,
@@ -1140,7 +1170,7 @@ const styles: Record<string, React.CSSProperties> = {
     borderRadius: 9,
     border: `1px solid ${BRAND.border}`,
     background: BRAND.inkRaised,
-    animation: "fadeUp 160ms ease both",
+    animation: `fadeUp 160ms ${MOTION.ease} both`,
   },
   selectionAll: {
     display: "inline-flex",

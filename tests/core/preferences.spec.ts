@@ -154,3 +154,32 @@ describe("推理强度偏好", () => {
     expect(() => mergePreferences({ reasoningEffort: 123 })).toThrow(/偏好配置非法/);
   });
 });
+
+describe("记忆预算偏好", () => {
+  it("缺省为 5000 / 30 / 400，并在 PreferencesSchema 下可读写", () => {
+    const defaults = mergePreferences({});
+    expect(defaults.memoryMergeMaxChars).toBe(5000);
+    expect(defaults.memoryRerankMaxCandidates).toBe(30);
+    expect(defaults.memoryRerankMaxCandidateChars).toBe(400);
+    expect(PreferencesSchema.parse(defaults)).toEqual(defaults);
+  });
+
+  it("合法自定义值保留", () => {
+    const merged = mergePreferences({
+      memoryMergeMaxChars: 8000,
+      memoryRerankMaxCandidates: 12,
+      memoryRerankMaxCandidateChars: 800,
+    });
+    expect(merged.memoryMergeMaxChars).toBe(8000);
+    expect(merged.memoryRerankMaxCandidates).toBe(12);
+    expect(merged.memoryRerankMaxCandidateChars).toBe(800);
+  });
+
+  it("越界或非整数被拒绝，避免写入不可用预算", () => {
+    expect(() => mergePreferences({ memoryMergeMaxChars: 100 })).toThrow(/偏好配置非法/);
+    expect(() => mergePreferences({ memoryRerankMaxCandidates: 0 })).toThrow(/偏好配置非法/);
+    expect(() => mergePreferences({ memoryRerankMaxCandidates: 31 })).toThrow(/偏好配置非法/);
+    expect(() => mergePreferences({ memoryRerankMaxCandidateChars: 50 })).toThrow(/偏好配置非法/);
+    expect(() => mergePreferences({ memoryRerankMaxCandidateChars: 400.5 })).toThrow(/偏好配置非法/);
+  });
+});

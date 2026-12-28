@@ -101,6 +101,13 @@ class PersistentBashShell {
   private outDecoder = new OutputDecoder();
   private errDecoder = new OutputDecoder();
   private queue: Promise<void> = Promise.resolve();
+  /** Includes queued calls, not only the command currently awaiting a receipt. */
+  private activeWork = 0;
+
+  /** 当前有正在执行或排队的工作；池满时不能淘汰这些 shell。 */
+  get busy(): boolean {
+    return this.pending !== null || this.activeWork > 0;
+  }
 
   constructor(key: string, rootWin: string) {
     this.key = key;
@@ -133,6 +140,8 @@ class PersistentBashShell {
     }
     this.child = child;
     this.dead = false;
+    liveShells.add(this);
+    if (!shells.has(this.key)) shells.set(this.key, this);
     this.outDecoder = new OutputDecoder();
     this.errDecoder = new OutputDecoder();
     child.stdout?.on("data", (chunk: Buffer) => this.onData(this.outDecoder.write(chunk)));
@@ -142,15 +151,16 @@ class PersistentBashShell {
       exitCode = code;
     });
     child.on("error", () => {
-      this.handleGone(1);
+      if (this.child === child) this.handleGone(1);
     });
     child.on("close", () => {
-      this.handleGone(exitCode !== undefined ? exitCode : 1);
+      if (this.child === child) this.handleGone(exitCode !== undefined ? exitCode : 1);
     });
   }
 
   private handleGone(code: number | null): void {
     this.dead = true;
+    liveShells.delete(this);
     if (shells.get(this.key) === this) shells.delete(this.key);
     const pending = this.pending;
     if (pending) pending.finish(code, { gone: true });
@@ -256,11 +266,12 @@ class PersistentBashShell {
   }
 
   run(input: PersistentBashInput): Promise<ToolResult> {
-    const task = this.queue.then(() => this.executeOne(input));
-    this.queue = task.then(
-      () => undefined,
-      () => undefined,
-    );
+    this.activeWork += 1;
+    const task = this.queue.then(() => this.executeOne(input)).finally(() => {
+      this.activeWork -= 1;
+      pruneIdleShells();
+    });
+    this.queue = task.then(() => undefined, () => undefined);
     return task;
   }
 
@@ -373,11 +384,6 @@ class PersistentBashShell {
     if (shells.get(this.key) === this) shells.delete(this.key);
     if (this.child) {
       killProcessTree(this.child);
-      try {
-        this.child.stdin?.destroy();
-      } catch {
-        // 已关闭
-      }
     }
     this.pendingResult = null;
   }
@@ -385,6 +391,24 @@ class PersistentBashShell {
 
 let persistentBashSeq = 0;
 const shells = new Map<string, PersistentBashShell>();
+/**
+ * 所有仍可能持有子进程树的壳，独立于 LRU 映射表。
+ * 被池淘汰/重连的壳即使已不在 shells 里，退出时也必须一起清理，不能留下孤儿 bash。
+ */
+const liveShells = new Set<PersistentBashShell>();
+
+/** Trim only idle shells so a concurrent burst never kills queued work. */
+function pruneIdleShells(): void {
+  if (shells.size <= MAX_SHELLS) return;
+  const idle = [...shells.values()]
+    .filter((candidate) => !candidate.dead && !candidate.busy)
+    .sort((a, b) => a.lastUsed - b.lastUsed);
+  for (const victim of idle) {
+    if (shells.size <= MAX_SHELLS) break;
+    victim.kill();
+    shells.delete(victim.key);
+  }
+}
 
 /**
  * 在会话常驻 bash 中执行一条命令（仅 lsh 档真 bash 路径调用）。
@@ -394,11 +418,14 @@ export function runPersistentBash(input: PersistentBashInput): Promise<ToolResul
   const key = `${input.sessionId}${CTRL}${toBashPath(input.root)}`;
   let shell = shells.get(key);
   if (!shell || shell.dead) {
+    for (const [candidateKey, candidate] of shells) {
+      if (candidate.dead) shells.delete(candidateKey);
+    }
     if (shells.size >= MAX_SHELLS) {
-      // 淘汰最久未使用的空闲 shell
+      // 只淘汰真正空闲的 shell；所有 shell 都在执行时宁可短暂超池，也不能打断活跃任务。
       let victim: PersistentBashShell | null = null;
       for (const candidate of shells.values()) {
-        if (candidate.dead) continue;
+        if (candidate.dead || candidate.busy) continue;
         if (!victim || candidate.lastUsed < victim.lastUsed) victim = candidate;
       }
       if (victim) {
@@ -414,11 +441,18 @@ export function runPersistentBash(input: PersistentBashInput): Promise<ToolResul
 
 /** 应用退出时调用：杀掉所有常驻 bash（含其进程树）。 */
 export function shutdownPersistentShells(): void {
-  for (const shell of shells.values()) shell.kill();
+  const targets = new Set<PersistentBashShell>([...shells.values(), ...liveShells]);
+  for (const shell of targets) shell.kill();
   shells.clear();
+  liveShells.clear();
 }
 
 /** 供测试/诊断：当前池中的活跃 shell 数。 */
 export function persistentShellCount(): number {
   return shells.size;
+}
+
+/** 供测试/诊断：仍由本模块持有、尚未确认退出的 shell 实例数（含已从 LRU 表淘汰者）。 */
+export function persistentLiveShellCount(): number {
+  return liveShells.size;
 }

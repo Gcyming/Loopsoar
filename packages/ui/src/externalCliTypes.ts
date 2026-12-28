@@ -35,6 +35,9 @@ export interface CliEffortsResult {
   options: string[];
   /** 上游当前值（如 default）。 */
   current: string;
+  /** 当前模型不可用、上游未声明档位或 ACP 请求失败时的可读原因。 */
+  error?: string;
+  note?: string;
 }
 
 /** 某个外部 CLI 自己能用的一个模型（菜单里作为该智能体的二级条目）。 */

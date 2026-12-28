@@ -20,6 +20,8 @@
 import {
   budgetCharsForTokenTarget,
   compressConversation,
+  estimateMessagesTokens,
+  estimateTokens,
   messageChars,
   type CompactableMessage,
 } from "loopsoar-core/contextCompress";
@@ -65,6 +67,18 @@ export interface CompactResult {
   savedRatio: number;
   /** 压缩摘要（未压缩时为空串）；apply 时同内容已写入会话。 */
   summary?: string;
+  /** 实际写入持久化的摘要正文（带固定标记；旧 `summary` 仍是可读展示句）。 */
+  summaryText?: string;
+  /** 压缩前消息 token 估算（与核心同一 CJK/英文口径，诊断用）。 */
+  beforeTokens?: number;
+  /** 压缩后消息 token 估算（摘要 + 保留消息）。 */
+  afterTokens?: number;
+  /** 摘要正文行数 / 整条摘要字符数 / 摘要 token 估算（诊断与持久化审计用）。 */
+  summaryLines?: number;
+  summaryChars?: number;
+  summaryTokens?: number;
+  /** 收紧保留条数与摘要长度后仍高于本次预算。 */
+  stillOverBudget?: boolean;
   /** 仅预览模式（apply=false）返回：写回后的消息列表（文本截断 200 字）。 */
   preview?: CompactMessagePreview[];
 }
@@ -160,6 +174,7 @@ export function runCompact(
     // 不因为预算小就偷偷把保留条数缩到 2 条；若仍超预算由 stillOverBudget 在上层提示。
     const result = compressConversation(messages, { budgetChars, minKeepRecent: 14 });
     const before: CompactStats = { messages: persisted.length, chars: result.beforeChars };
+    const beforeTokens = estimateMessagesTokens(messages);
 
     // 未触发压缩：before=after，不写盘、不推送（apply 也保持幂等无副作用）。
     if (!result.compressed) {
@@ -174,13 +189,29 @@ export function runCompact(
         dropped: 0,
         savedRatio: 0,
         summary: "",
+        beforeTokens,
+        afterTokens: beforeTokens,
+        ...(result.stillOverBudget ? { stillOverBudget: true } : {}),
       };
     }
 
     const { messages: nextMessages, summary } = toPersistedMessages(result.messages, persisted, Date.now());
     const after: CompactStats = { messages: nextMessages.length, chars: charsOf(nextMessages) };
+    const afterTokens = estimateMessagesTokens(result.messages);
+    const summaryText = summary;
+    const summaryLines =
+      result.summaryLines ??
+      summaryText.split("\n").filter((line) => line.trim().length > 0).length;
     const savedRatio =
       before.chars > 0 ? Math.round((1 - after.chars / before.chars) * 10000) / 10000 : 0;
+    const diagnostics = {
+      beforeTokens,
+      afterTokens,
+      summaryLines,
+      summaryChars: summaryText.length,
+      summaryTokens: summaryText ? estimateTokens(summaryText) : 0,
+      ...(result.stillOverBudget ? { stillOverBudget: true } : {}),
+    };
     const base = {
       ok: true,
       sessionId,
@@ -190,6 +221,8 @@ export function runCompact(
       dropped: result.droppedCount,
       savedRatio,
       summary: result.summary || summary,
+      summaryText,
+      ...diagnostics,
     };
 
     if (!apply) {
@@ -214,6 +247,8 @@ export function runCompact(
       dropped: base.dropped,
       savedRatio,
       summary: base.summary,
+      summaryText,
+      ...diagnostics,
       applied: true,
     });
     return { ...base, applied: true };
