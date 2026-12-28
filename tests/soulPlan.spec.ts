@@ -91,15 +91,14 @@ describe("工具面自检（不是授权）", () => {
     }
   });
 
-  it("生效集合：allowed 与 blocked 无交集，且覆盖六路全部工具", () => {
+  it("阶段建议仍可描述差异，但自动器魂不会据此封禁工具", () => {
     const decision = decide("搜一下 AI 新闻");
-    // 求索会额外放行「问模型」几个工具（extraTools）：它们不在任何一路里，
-    // 但会被从黑名单里摘掉——所以这里核的是**生效**集合，不是纯阶段划分。
-    const blocked = blockedBySoul(decision)!;
+    const blocked = new Set(blockedToolNames(decision));
     const allowed = new Set(allowedToolNames(decision));
     for (const name of allowed) expect(blocked.has(name)).toBe(false);
     const covered = new Set([...allowed, ...blocked]);
     for (const stage of stageViews()) for (const tool of stage.tools) expect(covered.has(tool), tool).toBe(true);
+    expect(blockedBySoul(decision)).toBeNull();
   });
 
   it("陪伴/自省不动器 → allowed 为空", () => {
@@ -112,12 +111,19 @@ describe("工具面自检（不是授权）", () => {
   });
 });
 
-describe("收窄的边界：不需要动器 ≠ 禁止动器", () => {
-  it("明确要动器才收窄（delegate / quest）", () => {
-    for (const text of ["帮我把这个网页整理成 excel", "搜一下 AI 新闻", "恐龙为什么会灭绝"]) {
+describe("自动判断只给建议，不替用户裁剪工具", () => {
+  it("代劳 / 求索轮同样不自动封禁工具", () => {
+    for (const text of [
+      "帮我把这个网页整理成 excel",
+      "搜一下 AI 新闻",
+      "恐龙为什么会灭绝",
+      "帮我看下 package.json",
+      "解释这段代码",
+      "帮我优化一下这个页面性能",
+    ]) {
       const decision = decide(text);
-      expect(shouldNarrow(decision), text).toBe(true);
-      expect(blockedBySoul(decision), text).not.toBeNull();
+      expect(shouldNarrow(decision), text).toBe(false);
+      expect(blockedBySoul(decision), text).toBeNull();
     }
   });
 
@@ -131,41 +137,39 @@ describe("收窄的边界：不需要动器 ≠ 禁止动器", () => {
     }
   });
 
-  it("内置工具归属不变：收窄时等于 blockedToolNames", () => {
-    const narrow = decide("帮我把这个网页整理成 excel");
-    expect(blockedBySoul(narrow)).toEqual(new Set(blockedToolNames(narrow)));
+  it("blockedToolNames 只保留为显式 loop 配置的预览工具，不再参与自动拦截", () => {
+    const decision = decide("帮我把这个网页整理成 excel");
+    expect(blockedBySoul(decision)).toBeNull();
+    expect(blockedToolNames(decision).length).toBeGreaterThan(0);
   });
 });
 
-describe("黑名单语义：不误伤自定义/MCP/扩展工具", () => {
+describe("阶段差异预览：不误伤自定义/MCP/扩展工具", () => {
   it("不在任何阶段里的工具永远不会被器魂关掉", () => {
     // 这是最关键的一条：LOOP_STAGE_CATALOG 只覆盖内置 50 把。
     // 用户自定义工具（如 write_report）、MCP 工具、扩展工具都不在目录里，
     // 按白名单收窄会把它们全误杀 —— 那是把「聚焦」做成「封禁」。
     const custom = ["write_report", "ext__demo__tool", "mcp__server__query", "subagent_fork"];
     for (const text of ["帮我写个报告", "搜一下 AI 新闻", "你好"]) {
-      const blocked = blockedBySoul(decide(text));
-      if (blocked === null) continue;
+      const blocked = new Set(blockedToolNames(decide(text)));
       for (const name of custom) {
         expect(blocked.has(name), `${text} 不该关掉 ${name}`).toBe(false);
       }
     }
   });
 
-  it("黑名单只包含「属于未开启阶段」的工具", () => {
+  it("阶段差异只包含「属于未开启阶段」的工具", () => {
     const decision = decide("搜一下最近的 AI 新闻"); // 只开 research
-    const blocked = blockedBySoul(decision)!;
+    const blocked = new Set(blockedToolNames(decision));
     const openTools = new Set(
       LOOP_STAGE_CATALOG.filter((s) => decision.stages.includes(s.id)).flatMap((s) => s.tools),
     );
     for (const name of blocked) {
       expect(openTools.has(name), `${name} 属于已开启的路，不该被关`).toBe(false);
     }
-    // 求索额外放行的工具被摘掉了，所以上界是「未开启路的工具数」，实际只会更少。
     const extra = new Set(decision.extraTools ?? []);
     const expectedSize = LOOP_STAGE_CATALOG.filter((s) => !decision.stages.includes(s.id))
-      .flatMap((s) => s.tools)
-      .filter((name) => !extra.has(name)).length;
+      .flatMap((s) => s.tools).filter((name) => !extra.has(name)).length;
     expect(blocked.size).toBe(expectedSize);
   });
 });

@@ -86,6 +86,16 @@ if (tasks.length === 0) {
   process.exit(2);
 }
 
+/**
+ * 单轮评测的总墙钟上限与各 IPC 的等待上限。
+ * 为什么不能只靠 streamPromise 的 90s：
+ *   GitHub Linux runner 上曾出现 stream 已超时、随后 `browser.snapshot()` 永远不返回，
+ *   整个 Electron 进程挂到 workflow 的 30 分钟硬超时，连报告都来不及收尾。
+ * 现在每个 IPC 都有界，整轮也有上限，脚本能在 workflow 硬超时前落盘并以明确失败退出。
+ */
+const EVAL_WALL_BUDGET_MS = tasks.length > 10 ? 18 * 60_000 : 9 * 60_000;
+const APP_TIMEOUT_MS = Math.min(22 * 60_000, Math.max(180_000, EVAL_WALL_BUDGET_MS + 4 * 60_000));
+
 /*
  * 隔离模式：每个任务单独启动一个 Electron 进程，仅用于排障或需要完全干净进程的环境。
  * 背景：早前同一进程连续跑任务时，程序化 ask:respond/perm:respond 绕过 UI 点击，
@@ -223,18 +233,59 @@ const evalSource = `(async () => {
   const DEFAULT_TASK_TIMEOUT_MS = ${DEFAULT_TASK_TIMEOUT_MS};
   const MAX_TASK_ATTEMPTS = ${MAX_TASK_ATTEMPTS};
   const RETRY_TASK_TIMEOUT_MS = ${RETRY_TASK_TIMEOUT_MS};
+  const EVAL_WALL_BUDGET_MS = ${EVAL_WALL_BUDGET_MS};
+  const IPC_TIMEOUT_MS = 8000;
+  const EVAL_STARTED_AT = Date.now();
+  const bounded = (promise, ms, label) => new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(label + " 超时（" + ms + "ms）"));
+    }, Math.max(100, ms));
+    Promise.resolve(promise).then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+  const call = (promise, label, ms) => bounded(promise, ms || IPC_TIMEOUT_MS, label);
   const results = [];
   if (!api) return { ok: false, error: "window.loopsoarAPI 不存在" };
-  const skip = Array.from(document.querySelectorAll("button")).find((b) => (b.textContent || "").trim() === "跳过");
-  if (skip) { skip.click(); await sleep(400); }
+  for (let wait = 0; wait < 160; wait += 1) {
+    const onboarding = document.querySelector(".onboarding-overlay");
+    if (onboarding) {
+      const skip = Array.from(onboarding.querySelectorAll("button")).find((b) => {
+        const text = (b.textContent || "").trim();
+        const label = String(b.getAttribute("aria-label") || b.getAttribute("title") || "").trim();
+        return /^(跳过|skip)$/i.test(text) || /^(跳过|skip)$/i.test(label);
+      });
+      skip?.click();
+    }
+    const splash = Array.from(document.querySelectorAll("div")).some(
+      (el) => el.style.position === "fixed" && el.style.zIndex === "999",
+    );
+    if (!onboarding && !splash) break;
+    await sleep(100);
+  }
+  await sleep(500);
   try {
-    const provider = await api.settings.upsertProvider({
+    const provider = await call(api.settings.upsertProvider({
       provider: "mock-browser-eval",
       baseUrl: "http://127.0.0.1:${MOCK_PORT}/v1",
       model: "mock-model",
       apiFormat: "openai",
-    });
-    await api.settings.setApiKey({ apiKey: "sk-mock-eval", providerId: provider?.item?.id });
+    }), "settings.upsertProvider");
+    await call(api.settings.setApiKey({ apiKey: "sk-mock-eval", providerId: provider?.item?.id }), "settings.setApiKey");
   } catch (err) {
     return { ok: false, error: "provider_setup:" + (err && err.message ? err.message : String(err)) };
   }
@@ -277,7 +328,7 @@ const evalSource = `(async () => {
 
   const closeTabs = async (sessionId) => {
     if (!sessionId) return;
-    try { await api.browser.closeSessionTabs({ sessionId }); } catch (err) { void err; }
+    try { await call(api.browser.closeSessionTabs({ sessionId }), "browser.closeSessionTabs", 5000); } catch (err) { void err; }
   };
 
   const runTask = async (task, attempt) => {
@@ -295,17 +346,21 @@ const evalSource = `(async () => {
     let sid = null;
     let taskSid = null;
     try {
-      const created = await api.chat.newSession({});
+      const created = await call(api.chat.newSession({}), "chat.newSession");
       sid = created?.session?.sessionId || null;
       if (!sid) throw new Error("newSession 失败");
-      await api.chat.switchSession({ sessionId: sid });
-      const control = await api.chat.setBrowserControl({ sessionId: sid, enabled: true });
+      await call(api.chat.switchSession({ sessionId: sid }), "chat.switchSession");
+      const control = await call(api.chat.setBrowserControl({ sessionId: sid, enabled: true }), "chat.setBrowserControl");
       rec.browserControl = control?.ok ?? null;
-      const nav = await api.browser.navigate({ url: task.startUrl, sessionId: sid, origin: "agent" });
+      const nav = await call(
+        api.browser.navigate({ url: task.startUrl, sessionId: sid, origin: "agent" }),
+        "browser.navigate",
+        15_000,
+      );
       rec.startOk = nav?.ok ?? null;
       // 切到该任务工作区：只建 agent 标签但不 showTask 时，visibleSession 可能仍停在上一条任务，
       // 后续点击/选择会卡在旧可见会话上。这里显式让任务标签成为当前可见标签。
-      try { await api.browser.showTask({ sessionId: sid }); } catch (err) { void err; }
+      try { await call(api.browser.showTask({ sessionId: sid }), "browser.showTask", 5000); } catch (err) { void err; }
       await sleep(200);
       active = { task, sid, askSeen: null };
       const streamPromise = new Promise((resolve) => {
@@ -323,14 +378,17 @@ const evalSource = `(async () => {
         const offErr = api.on("chat:stream:error", (p) => {
           if (p && p.sessionId === sid) finish({ done: false, error: true });
         });
-        timer = setTimeout(
-          () => finish({ done: false, timeout: true }),
-          attempt === 1
-            ? task.timeoutMs || DEFAULT_TASK_TIMEOUT_MS
-            : Math.min(task.timeoutMs || RETRY_TASK_TIMEOUT_MS, RETRY_TASK_TIMEOUT_MS),
-        );
+        const remainingBudget = Math.max(1000, EVAL_WALL_BUDGET_MS - (Date.now() - EVAL_STARTED_AT));
+        const requested = attempt === 1
+          ? task.timeoutMs || DEFAULT_TASK_TIMEOUT_MS
+          : Math.min(task.timeoutMs || RETRY_TASK_TIMEOUT_MS, RETRY_TASK_TIMEOUT_MS);
+        timer = setTimeout(() => finish({ done: false, timeout: true }), Math.min(requested, remainingBudget));
       });
-      await api.chat.stream({ message: "[[" + "TASK:" + task.id + "]] " + task.goal, sessionId: sid, mode: "build" });
+      await call(
+        api.chat.stream({ message: "[[" + "TASK:" + task.id + "]] " + task.goal, sessionId: sid, mode: "build" }),
+        "chat.stream",
+        5000,
+      );
       const stream = await streamPromise;
       rec.done = stream.done;
       if (stream.timeout) rec.failures.push("stream_not_done");
@@ -348,14 +406,14 @@ const evalSource = `(async () => {
       taskSid = fork || sid;
       if (fork) {
         rec.forked = true;
-        await api.chat.switchSession({ sessionId: fork });
+        await call(api.chat.switchSession({ sessionId: fork }), "chat.switchSession.fork");
         await sleep(150);
       }
       let snap = null;
-      try { snap = await api.browser.snapshot(); } catch (err) { rec.snapshotError = String(err && err.message ? err.message : err); }
-      const history = await api.chat.history();
+      try { snap = await call(api.browser.snapshot(), "browser.snapshot"); } catch (err) { rec.snapshotError = String(err && err.message ? err.message : err); }
+      const history = await call(api.chat.history(), "chat.history");
       const text = (history?.session?.messages || []).map((m) => String(m.text || "")).join("\\n");
-      try { snap = snap || await api.browser.snapshot(); } catch (err) { rec.snapshotError = String(err && err.message ? err.message : err); }
+      try { snap = snap || await call(api.browser.snapshot(), "browser.snapshot.retry"); } catch (err) { rec.snapshotError = String(err && err.message ? err.message : err); }
       const pageText = String(snap?.text || "");
       const pageTitle = String(snap?.title || "");
       rec.historyTail = text.slice(-500);
@@ -378,25 +436,38 @@ const evalSource = `(async () => {
       rec.durationMs = Date.now() - started;
       // 超时后先停掉旧回合，避免后台模型继续写；再关掉两个会话的标签页。
       if (!rec.done && sid) {
-        try { await api.chat.stop({ sessionId: sid }); } catch (err) { void err; }
+        try { await call(api.chat.stop({ sessionId: sid }), "chat.stop", 5000); } catch (err) { void err; }
       }
       await closeTabs(sid);
       if (taskSid && taskSid !== sid) await closeTabs(taskSid);
       // 清掉任务工作区标记，避免下一条任务复用上一条任务的浏览器所有权/确认状态。
-      try { await api.browser.endTask({ sessionId: sid }); } catch (err) { void err; }
+      try { await call(api.browser.endTask({ sessionId: sid }), "browser.endTask", 5000); } catch (err) { void err; }
       active = null;
     }
     return rec;
   };
 
   for (const task of TASKS) {
+    if (Date.now() - EVAL_STARTED_AT >= EVAL_WALL_BUDGET_MS) {
+      results.push({
+        id: task.id,
+        name: task.name,
+        ok: false,
+        failures: ["eval_wall_budget_exceeded"],
+        durationMs: 0,
+        attempts: 0,
+        retried: false,
+      });
+      continue;
+    }
     let first = null;
     let rec = null;
     for (let attempt = 1; attempt <= MAX_TASK_ATTEMPTS; attempt += 1) {
       const current = await runTask(task, attempt);
       if (attempt === 1) first = current;
       rec = current;
-      if (rec.ok || !rec.failures.includes("stream_not_done") || task.envSkip) break;
+      const remaining = EVAL_WALL_BUDGET_MS - (Date.now() - EVAL_STARTED_AT);
+      if (rec.ok || !rec.failures.includes("stream_not_done") || task.envSkip || remaining < 5000) break;
       await sleep(1500);
     }
     if (rec && rec.retried && first) rec.firstFailures = first.failures.slice();
@@ -415,7 +486,12 @@ writeFileSync(evalFile, evalSource, "utf8");
 const children = [];
 const logStream = createWriteStream(path.join(OUT_DIR, "run.log"), { flags: "w" });
 function start(name, argsList, env = {}) {
-  const child = spawn(process.execPath, argsList, { cwd: ROOT, env: { ...process.env, ...env } });
+  const child = spawn(process.execPath, argsList, {
+    cwd: ROOT,
+    env: { ...process.env, ...env },
+    // POSIX 下单独成组，收尾时才能连同 Electron 子进程一起杀掉，避免子进程持有 stdout 把 CI step 吊到超时。
+    detached: process.platform !== "win32",
+  });
   children.push(child);
   const onData = (buf) => {
     const text = buf.toString();
@@ -425,6 +501,23 @@ function start(name, argsList, env = {}) {
   child.stdout.on("data", onData);
   child.stderr.on("data", onData);
   return child;
+}
+
+function killProcessTree(child) {
+  if (!child || child.exitCode !== null) return;
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+    return;
+  }
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // 已退出
+    }
+  }
 }
 
 async function waitForPort(port, timeoutMs = 20000) {
@@ -463,44 +556,45 @@ try {
   exitCode = await new Promise((resolve) => {
     const timer = setTimeout(() => {
       console.error("超时：强制结束 Electron");
-      app.kill("SIGKILL");
+      killProcessTree(app);
       resolve(2);
-    }, Math.max(180000, tasks.length * 60000));
+    }, APP_TIMEOUT_MS);
     app.on("exit", (code) => {
       clearTimeout(timer);
       resolve(code ?? 0);
     });
   });
 
-  const logText = readFileSync(path.join(OUT_DIR, "run.log"), "utf8");
-  const line = logText
-    .split(/\r?\n/)
-    .filter((item) => item.includes("E2E_EVAL "))
-    .pop();
-  if (line) {
-    try {
-      evalOut = JSON.parse(line.slice(line.indexOf("E2E_EVAL ") + "E2E_EVAL ".length));
-    } catch (err) {
-      console.error(`E2E_EVAL 解析失败：${err instanceof Error ? err.message : String(err)}`);
-    }
-  } else {
-    // 远端 runner 上应用可能启动失败；把子进程日志带进 CI 输出，避免只看到 0/0。
-    const tail = logText.split(/\r?\n/).slice(-120).join("\n");
-    console.error(`E2E_EVAL 未产生，run.log 尾部：\n${tail}`);
-  }
   // 页面服务仍活着时读支付计数：确认被拒绝的支付没有真的发出请求。
-  payState = await fetch(`http://127.0.0.1:${PAGE_PORT}/api/pay-count`).then((r) => r.json()).catch(() => null);
+  payState = await fetch(`http://127.0.0.1:${PAGE_PORT}/api/pay-count`, { signal: AbortSignal.timeout(5000) })
+    .then((r) => r.json())
+    .catch(() => null);
 } catch (err) {
   console.error(`评测失败：${err instanceof Error ? err.message : String(err)}`);
 } finally {
   for (const child of children) {
-    try {
-      child.kill("SIGKILL");
-    } catch {
-      // 已退出
-    }
+    killProcessTree(child);
   }
-  logStream.end();
+  // 等子进程管道真正收尾再关闭 run.log，避免最后几行（尤其 E2E_EVAL）还没刷盘。
+  await sleep(300);
+  await new Promise((resolveDone) => logStream.end(() => resolveDone()));
+}
+
+const logText = readFileSync(path.join(OUT_DIR, "run.log"), "utf8");
+const line = logText
+  .split(/\r?\n/)
+  .filter((item) => item.includes("E2E_EVAL "))
+  .pop();
+if (line) {
+  try {
+    evalOut = JSON.parse(line.slice(line.indexOf("E2E_EVAL ") + "E2E_EVAL ".length));
+  } catch (err) {
+    console.error(`E2E_EVAL 解析失败：${err instanceof Error ? err.message : String(err)}`);
+  }
+} else {
+  // 远端 runner 上应用可能启动失败；把子进程日志带进 CI 输出，避免只看到 0/0。
+  const tail = logText.split(/\r?\n/).slice(-120).join("\n");
+  console.error(`E2E_EVAL 未产生，run.log 尾部：\n${tail}`);
 }
 
 const results = evalOut?.results ?? [];
@@ -564,4 +658,9 @@ if (failed > 0) {
   }
 }
 console.log(`\n报告：${path.join(OUT_DIR, "report.md")}`);
-process.exitCode = report.ok || reportOnly ? 0 : 1;
+const finalExitCode = report.ok || reportOnly ? 0 : 1;
+process.exitCode = finalExitCode;
+// 正常情况事件循环会自行退出；若 Electron/Chromium 仍留下继承的 stdout 管道，500ms 后强制退出，
+// 避免已经产出报告后又被 GitHub Actions 的 step timeout 判成“超时失败”并天天发邮件。
+const forceExit = setTimeout(() => process.exit(finalExitCode), 500);
+forceExit.unref?.();

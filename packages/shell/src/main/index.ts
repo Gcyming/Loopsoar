@@ -158,7 +158,6 @@ import { installAutoUpdateForApp } from "./domains/update.js";
 import { configureUserData, installCrashReporter, installUiProtocolFromApp } from "./bootWiring.js";
 import type { AutoUpdateHandle } from "./autoUpdate.js";
 import { createShutdownHandler } from "./shutdown.js";
-
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 /** 启动链路计时：LOOPSOAR_BOOT_TRACE=1 时打印各阶段耗时（默认关闭，无开销）。 */
 const bootTrace = createBootTrace();

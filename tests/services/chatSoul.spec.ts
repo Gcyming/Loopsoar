@@ -2,7 +2,7 @@
  * ChatService × 器魂接线契约。
  *
  * 验的是「接线有没有真接上」，不是「判断准不准」（后者在 soul.spec.ts）：
- *   · 明确要动器的轮次 → 模型收到的 tools 被收窄，且被剔工具有二次拦截
+ *   · 自动判断只提供建议 → 不再按关键词裁剪模型可见工具
  *   · 陪伴/自省轮 → **不干预**（不是封禁），工具面与接入前逐字一致
  *   · 自定义/MCP/扩展工具（不在六路目录里）→ 永不被器魂误杀
  *   · soulEnabled:false → 完全回到接入前行为
@@ -72,33 +72,25 @@ const BUILTIN = [
   "delegate_work", // delegate
 ];
 
-describe("器魂接线：模型可见面真的被收窄", () => {
-  it("明确要动器 → 未开启那几路的工具从模型可见面消失", async () => {
-    const llm = oneShot();
-    const service = new ChatService({
-      llm,
-      platform: createNodePlatform(),
-      registry: makeRegistry(BUILTIN),
-      sandbox: new SandboxManager(),
-    });
+describe("器魂接线：自动建议不裁剪工具面", () => {
+  it("代劳与求索请求都保留全部内置工具，避免关键词误判封掉真实能力", async () => {
+    for (const message of ["帮我把这个网页的表格整理成 excel", "帮我看下 package.json", "React 19 的 useOptimistic 怎么用？"]) {
+      const llm = oneShot();
+      const service = new ChatService({
+        llm,
+        platform: createNodePlatform(),
+        registry: makeRegistry(BUILTIN),
+        sandbox: new SandboxManager(),
+      });
 
-    await service.stream({ message: "帮我把这个网页的表格整理成 excel" });
+      await service.stream({ message });
 
-    const visible = llm.toolsAt(0);
-    // browse + workspace 该开
-    expect(visible).toContain("browser_navigate");
-    expect(visible).toContain("file_read");
-    // research / interact / delegate / plan 没开
-    expect(visible).not.toContain("web_search");
-    expect(visible).not.toContain("web_fetch");
-    expect(visible).not.toContain("browser_click");
-    expect(visible).not.toContain("delegate_work");
-    expect(visible).not.toContain("todo_write");
-    expect(visible.length).toBe(3);
+      expect(llm.toolsAt(0), message).toEqual([...BUILTIN].sort());
+    }
   });
 
-  it("被剔的工具：执行器二次拦截（模型凭空造名也打不进去）", async () => {
-    const llm = toolThenDone("web_search"); // 这一轮没开 research，但它硬要调
+  it("自动判断不伪造执行拦截：工具仍由真实权限链与显式 Loop 配置约束", async () => {
+    const llm = toolThenDone("web_search");
     const service = new ChatService({
       llm,
       platform: createNodePlatform(),
@@ -108,12 +100,10 @@ describe("器魂接线：模型可见面真的被收窄", () => {
 
     const result = await service.stream({ message: "帮我把文件整理成 excel" });
     expect(result.finalText).toBeTruthy();
-    // 第二轮请求里必须出现「器魂拒绝」的回灌结果，而不是真实执行
     expect(llm.requests.length).toBeGreaterThanOrEqual(2);
-    const second = llm.requests[1];
-    const toolMsg = second?.messages.find((m) => m.role === "tool");
-    expect(toolMsg, "工具结果必须回灌").toBeDefined();
-    expect(String(toolMsg?.content)).toContain("器魂");
+    const toolMsg = llm.requests[1]?.messages.find((m) => m.role === "tool");
+    expect(toolMsg).toBeDefined();
+    expect(String(toolMsg?.content)).toContain("web_search done");
   });
 
   it("陪伴轮不干预：模型可见面与接入前逐字一致（不是封禁）", async () => {
@@ -214,12 +204,12 @@ describe("器魂判断可见", () => {
 
     const result = await service.stream({ message: "帮我把文件整理成 excel" });
     expect(result.finalText).toBe("我还好");
-    expect(llm.toolsAt(0).length).toBeLessThan(BUILTIN.length);
+    expect(llm.toolsAt(0)).toEqual([...BUILTIN].sort());
   });
 });
 
-describe("求索：不只靠浏览器（m01735 的要求）", () => {
-  it("求索轮放行 delegate_research（问模型），其余 delegate 工具仍然关着", async () => {
+describe("求索建议不会伤及同一注册表中的其他工具", () => {
+  it("求索轮仍保留检索、问模型与其他能力，由模型自行选择", async () => {
     const llm = oneShot();
     const service = new ChatService({
       llm,
@@ -231,13 +221,13 @@ describe("求索：不只靠浏览器（m01735 的要求）", () => {
     await service.stream({ message: "React 19 的 useOptimistic 怎么用？" });
 
     const visible = llm.toolsAt(0);
-    expect(visible).toContain("web_search"); // 检索
-    expect(visible).toContain("delegate_research"); // 问模型
-    expect(visible).not.toContain("delegate_work"); // delegate 那一整路不开
-    expect(visible).not.toContain("file_write");
+    expect(visible).toContain("web_search");
+    expect(visible).toContain("delegate_research");
+    expect(visible).toContain("delegate_work");
+    expect(visible).toContain("file_write");
   });
 
-  it("代劳轮不放行 delegate_research（那是求索的补脑手段，不是干活手段）", async () => {
+  it("代劳轮同样不会误删 delegate_research", async () => {
     const llm = oneShot();
     const service = new ChatService({
       llm,
@@ -247,7 +237,7 @@ describe("求索：不只靠浏览器（m01735 的要求）", () => {
     });
 
     await service.stream({ message: "帮我把这个网页的表格整理成 excel" });
-    expect(llm.toolsAt(0)).not.toContain("delegate_research");
+    expect(llm.toolsAt(0)).toContain("delegate_research");
   });
 });
 

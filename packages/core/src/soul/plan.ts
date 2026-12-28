@@ -48,18 +48,14 @@ export function toLoopStages(
 }
 
 /**
- * 这一轮该不该**收窄**工具面。
+ * 自动器魂只给阶段建议，不再接管工具面。
  *
- * 为什么不收窄 = 不干预，而不是「全部禁用」：
- *   `companion`（打招呼）与 `reflect`（问她自己的事）的语义是「**不需要**动器」，
- *   不是「**禁止**动器」。用户常常先寒暄一句再提任务；若在寒暄轮就锁死工具面，
- *   既误伤后续轮次，也让「你好 → 帮我改个文件」这种正常对话变成两段。
- *
- *   「禁止」是 permissions/sandbox 的职责，不是器魂的职责。器魂做的是**聚焦**：
- *   明确知道要动器时，把不相干的路收起来，让她专注。
+ * 关键词分类无法可靠覆盖“帮我看下 package.json”“解释这段代码”“修一下登录页 bug”
+ * 这类真实表达；一旦按错分类封工具，模型会连读取、执行或编辑能力一起失去。
+ * 真正需要裁剪工具面的场景由用户在 Agent-Loop 里显式配置阶段并持久化，不靠这里猜。
  */
-export function shouldNarrow(decision: SoulDecision): boolean {
-  return decision.mode === "delegate" || decision.mode === "quest";
+export function shouldNarrow(_decision: SoulDecision): boolean {
+  return false;
 }
 
 /**
@@ -89,12 +85,8 @@ export function allowedToolNames(decision: SoulDecision): string[] {
  * 器魂的语义因此收敛为：**只关掉「明确属于某一未开启阶段」的工具，其余不动。**
  */
 export function blockedBySoul(decision: SoulDecision): Set<string> | null {
-  if (!shouldNarrow(decision)) return null;
-  const blocked = new Set(blockedToolNames(decision));
-  // 显式放行的工具必须从黑名单里摘掉：求索要能「问模型」，
-  // 而 delegate_research 属于未开启的 delegate 路——不放行的话它会被自己这一路封掉。
-  for (const name of decision.extraTools ?? []) blocked.delete(name);
-  return blocked;
+  void decision;
+  return null;
 }
 
 /**
@@ -107,5 +99,6 @@ export function blockedToolNames(decision: SoulDecision): string[] {
     if (open.has(stage.id)) continue;
     for (const tool of stage.tools) names.add(tool);
   }
-  return [...names].sort();
+  const extra = new Set(decision.extraTools ?? []);
+  return [...names].filter((name) => !extra.has(name)).sort();
 }

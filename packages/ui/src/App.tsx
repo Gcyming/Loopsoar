@@ -81,7 +81,6 @@ import {
   setPendingStatus,
   type PendingSteer,
 } from "./steerQueue.js";
-
 /**
  * Loopsoar 主界面（GUI-3）：品牌三色 + 自定义标题栏 + 图标系统 + 交互反馈/动画。
  * 品牌色（界面 wordmark）：亚麻白 #F4EFE6 / 赭石 #C8763C；app icon 原始色 #0A0A0A / #FCF7F1 / #FA9C38。
@@ -96,7 +95,6 @@ import {
  * 所有拆分均为「受控 props + 回调」，状态仍集中在本组件，避免出现第二套数据源。
  */
 /* ---------------------------------- 主界面 ---------------------------------- */
-
 export default function App(): React.JSX.Element {
   const api = useLoopsoarApi();
   const [boot, setBoot] = useState<BootStatus | null>(null);
@@ -260,7 +258,6 @@ export default function App(): React.JSX.Element {
   const draftBrowserControlRef = useRef(false);
   // 全局浮层仲裁：同一时刻只允许一个菜单展开；点击外部/Esc/切界面统一收起。
   // 会话历史下拉在 AgentSidebar 内用 usePopover("app-session") 登记；这里只负责全局收起。
-
   // 启动时先为空：真实会话 ID 必须来自 shell（恢复历史或 chat:sessions 的 currentId），
   // 否则未恢复历史的冷启动会拿一个假 ID 发送，消息落到索引外的"幽灵会话"。
   const sessionIdRef = useRef<string>("");
@@ -316,7 +313,6 @@ export default function App(): React.JSX.Element {
     const meta = sessions.find((item) => item.id === currentSession);
     if (meta) setBrowserControl(meta.browserControl === true);
   }, [currentSession, sessions]);
-
   const metaFor = useCallback((sessionId: string): SessionStreamMeta => {
     let meta = sessionMetaRef.current.get(sessionId);
     if (!meta) {
@@ -325,11 +321,9 @@ export default function App(): React.JSX.Element {
     }
     return meta;
   }, []);
-
   const readSessionMessages = useCallback((sessionId: string): ChatMessage[] => {
     return sessionCacheRef.current.get(sessionId) ?? (sessionId === sessionIdRef.current ? messagesRef.current : []);
   }, []);
-
   const writeSessionMessages = useCallback((sessionId: string, next: ChatMessage[]): void => {
     sessionCacheRef.current.set(sessionId, next);
     if (sessionId === sessionIdRef.current) {
@@ -413,12 +407,9 @@ export default function App(): React.JSX.Element {
     onStreamSettled: (sessionId) => streamSettledRef.current?.(sessionId),
   });
   useKernelSync({ api, sessionId: currentSession ?? sessionIdRef.current ?? "", updateSessionMessages, sessionIdRef, tailSeqRef }); // 内核权威收敛 + 重进续读
-
   // E2E/演示：恢复会话后把最后一条时间线滚到可视区（只做一次）
   useE2eRestoredScroll(messages.length, busy);
-
   const openSettings = useSettingsEntry({ api, setSection: setSettingsSection, setOpen: setSettingsOpen, setInput });
-
   const {
     modelMenuOpen,
     setModelMenuOpen,
@@ -429,7 +420,6 @@ export default function App(): React.JSX.Element {
     effortLabel,
     effectiveReasoningEffort,
   } = useModelPicker({ api, provider, setProvider, setNotice, openSettings, agents, reasoningEffort, setReasoningEffort });
-
   // 挤压检测：内容自然宽度 vs 可用宽度；<92% 触发图标化（阈值可调）
   useEffect(() => {
     const box = composerBoxRef.current;

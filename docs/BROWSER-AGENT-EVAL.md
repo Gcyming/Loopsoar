@@ -102,3 +102,32 @@
 - 未覆盖的评测维度：登录墙（需要外部账号，按安全约束不内置凭据）、跨站 OAuth 弹窗（用合成页替代）。
 
 **下一步**：每日全量 `--all` 同进程运行，监控 #11 环境问题与任何新的 `stream_not_done`；若 CI 出现机器级抖动，再临时加 `--isolated` 排障，而不是作为默认门禁。当前 GitHub Actions 已验证：全量 30/30、push 核心 10/10。
+
+## CI 定时任务失败复盘（2026-12-28）
+
+GitHub 每日 `browser-agent-eval` 失败邮件来自 `schedule` 触发的 30 任务全量任务。排查最近 20 次运行与 job 日志后确认是三类问题叠加：
+
+1. **定时任务跑在旧默认分支代码**
+   - `schedule` 只能运行默认分支 `master`；`master` 仍停在 `e83c49c`。
+   - 该版本器魂会把浏览器阶段误判为受限阶段，日志出现大量
+     `本轮没开 browser_snapshot / browser_click / browser_wait 所属的那一路 (soul-stage-denied)`。
+   - `release/v0.0.4-beta.1` 的 `da555ec` 已把自动器魂改为“只建议、不接管工具面”，但尚未合入 `master`。
+2. **评测总线只有单任务 stream 超时，部分 IPC 仍可永久挂起**
+   - Linux runner 曾出现 mock 已返回第一轮、随后停在 `api.browser.snapshot()` 无限等待；
+     workflow 的 30 分钟硬超时先到，脚本来不及写报告和清理。
+   - 现改为每个关键 IPC 有 5–15 秒 `bounded` 上限，整轮有 9 分钟（core）/18 分钟（full）墙钟预算；
+     超预算任务记 `eval_wall_budget_exceeded`，不再拖住整条流水线。
+3. **进程树清理与 timeout 口径**
+   - POSIX runner 现在给子进程建独立进程组，收尾 `kill(-pgid)` 连同 Electron/Chromium 一起回收；
+     Windows 使用 `taskkill /T /F`；等待日志刷盘后若仍有继承管道，500ms 后显式退出。
+   - workflow 步骤超时改为 core 16 分钟 / full 26 分钟，严格晚于脚本 13 / 22 分钟的应用守护超时；
+     同时给 Linux Electron 加 `--disable-gpu --disable-dev-shm-usage`。
+4. **浏览器工具误入只读结果缓存**
+   - `browser_snapshot` 声明 `read:true`，被 `isConcurrencySafeTool` 当成纯读工具缓存，导致连续两次
+    快照折叠、旧 ref 断言不稳定（任务 17）。
+   - `isConcurrencySafeTool` 现排除整个 `browser_*` 工具族；它们共享活动标签/ref 注册表，必须串行且不复用结果。
+
+本地重新执行 `node scripts/browser-agent-eval.mjs --all`：**30/30 通过**，0 重试、0 支付请求。
+
+**要真正停止失败邮件，需将本轮修复（至少 `da555ec` 的器魂修复 + 本次 workflow/脚本修复）合入默认分支 `master`**；
+否则 GitHub `schedule` 仍会继续执行旧提交。

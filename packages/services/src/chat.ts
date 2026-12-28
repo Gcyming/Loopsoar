@@ -428,9 +428,9 @@ export function resolveToolSurface(options: {
  * 未注册的工具一律按不安全处理（fail-closed：宁可串行，也不要乱序写）。
  */
 export function isConcurrencySafeTool(registry: ToolRegistry | undefined, name: string): boolean {
+  if (name.startsWith("browser_")) return false;
   const permissions = registry?.get(name)?.permissions as Record<string, unknown> | undefined;
-  if (!permissions) return false;
-  if (permissions.read !== true) return false;
+  if (!permissions || permissions.read !== true) return false;
   return !permissions.write && !permissions.terminal && !permissions.network && !permissions.browser;
 }
 
