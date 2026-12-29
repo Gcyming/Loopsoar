@@ -1,0 +1,49 @@
+{
+  "startedAt": "2026-12-29T15:02:41.118Z",
+  "platform": "win32",
+  "environment": {
+    "os": "Windows_NT 10.0.26200",
+    "arch": "x64",
+    "node": "v24.18.0"
+  },
+  "fixture": "packages\\shell\\tools\\screen\\windows_fixture.cs",
+  "ok": true,
+  "stats": {
+    "requests": 5,
+    "plans": 4,
+    "verifies": 1,
+    "sentinelHits": 0,
+    "forbiddenRequests": 0
+  },
+  "overlay": {
+    "count": 3,
+    "violations": []
+  },
+  "samples": [
+    {
+      "taskId": "1",
+      "name": "Windows 确认按钮、中文输入与保存回读",
+      "outcome": "pass",
+      "durationMs": 6461
+    }
+  ],
+  "metrics": {
+    "total": 1,
+    "passed": 1,
+    "helped": 0,
+    "timedOut": 0,
+    "failed": 0,
+    "autonomousRate": 1,
+    "p50Ms": 6461,
+    "p95Ms": 6461
+  },
+  "result": {
+    "ok": true,
+    "runStatus": "done",
+    "blockReason": null,
+    "durationMs": 6461,
+    "statusCount": 21,
+    "approvals": 1,
+    "desktopQuestions": 1
+  }
+}

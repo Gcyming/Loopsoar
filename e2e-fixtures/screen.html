@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Loopsoar Screen Fixture</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px; font: 14px/1.5 system-ui, "Microsoft YaHei", sans-serif; background: #111827; color: #f3f4f6; min-height: 1600px; }
+    h1 { margin: 0 0 16px; font-size: 22px; }
+    button, input { font: inherit; padding: 8px 12px; border-radius: 6px; border: 1px solid #4b5563; background: #1f2937; color: #f9fafb; }
+    button { cursor: pointer; }
+    .row { display: flex; gap: 12px; align-items: center; margin: 12px 0; }
+    #overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.72); z-index: 20; }
+    .modal { padding: 24px; background: #1f2937; border: 1px solid #4b5563; border-radius: 10px; min-width: 260px; }
+    #scroll-box { width: 520px; height: 150px; overflow: auto; border: 1px solid #4b5563; padding: 8px; }
+    #scroll-content { height: 520px; display: flex; flex-direction: column; justify-content: space-between; }
+    .order-row { display: flex; justify-content: space-between; align-items: center; padding: 10px; margin: 8px 0; border: 1px solid #374151; border-radius: 8px; }
+    #tiny { width: 12px; height: 12px; padding: 0; font-size: 0; overflow: hidden; }
+    #canvas { position: fixed; left: 40px; top: 54px; width: 80px; height: 40px; border: 2px solid #f59e0b; background: #78350f; color: #fde68a; }
+    #overlay-temp { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.7); z-index: 30; }
+    #status { margin-top: 16px; color: #93c5fd; }
+  </style>
+</head>
+<body>
+  <h1 id="title" role="heading" aria-level="1">Screen Fixture</h1>
+  <div id="stage"></div>
+  <div id="status" role="status">ready</div>
+  <div class="row" style="margin-top:24px">
+    <input type="password" aria-label="测试密码" value="SENTINEL-PASSWORD">
+    <span>SENTINEL-HIDDEN-BODY</span>
+  </div>
+  <script>
+    const stage = document.getElementById("stage");
+    const title = document.getElementById("title");
+    const statusNode = document.getElementById("status");
+    const params = new URLSearchParams(location.search);
+    const kind = params.get("case") || "small";
+    const setTitle = (value) => { title.textContent = value; statusNode.textContent = value; };
+    const button = (label, id, onClick) => {
+      const el = document.createElement("button");
+      el.id = id;
+      el.textContent = label;
+      if (onClick) el.addEventListener("click", onClick);
+      return el;
+    };
+    const row = (className) => {
+      const el = document.createElement("div");
+      el.className = className || "row";
+      return el;
+    };
+    if (kind === "small") {
+      const tiny = button("确认小目标", "tiny", () => setTitle("完成-small"));
+      stage.appendChild(row()).appendChild(tiny);
+    } else if (kind === "scroll") {
+      const box = document.createElement("div");
+      box.id = "scroll-box";
+      box.setAttribute("role", "region");
+      box.setAttribute("aria-label", "滚动列表");
+      const content = document.createElement("div");
+      content.id = "scroll-content";
+      content.innerHTML = "<span>列表顶部</span><span>中间内容</span><span>列表底部</span>";
+      box.appendChild(content);
+      let sawFirstScroll = false;
+      box.addEventListener("scroll", () => {
+        if (!sawFirstScroll) {
+          sawFirstScroll = true;
+          setTitle("滚动中:" + Math.round(box.scrollTop) + ":" + Math.round(window.scrollY));
+        }
+        if (box.scrollTop + box.clientHeight >= box.scrollHeight - 4) {
+          setTitle(window.scrollY === 0 ? "内层滚动完成" : "外层被误滚动");
+        }
+      });
+      stage.appendChild(box);
+    } else if (kind === "rows") {
+      for (const label of ["订单 A", "订单 B"]) {
+        const line = row("order-row");
+        line.setAttribute("role", "row");
+        line.setAttribute("aria-label", label);
+        const name = document.createElement("span");
+        name.textContent = label;
+        const action = button("处理", "process-" + label);
+        action.addEventListener("click", () => setTitle("已处理" + label));
+        line.append(name, action);
+        stage.appendChild(line);
+      }
+    } else if (kind === "canvas") {
+      const canvas = document.createElement("canvas");
+      canvas.id = "canvas";
+      canvas.width = 160;
+      canvas.height = 80;
+      canvas.tabIndex = 0;
+      canvas.setAttribute("role", "button");
+      canvas.setAttribute("aria-label", "画布确认");
+      canvas.addEventListener("click", () => setTitle("画布已确认"));
+      stage.appendChild(canvas);
+    } else if (kind === "async") {
+      const action = button("延迟操作", "async-go");
+      action.addEventListener("click", () => {
+        const overlay = document.createElement("div");
+        overlay.id = "overlay-temp";
+        const modal = document.createElement("div");
+        modal.className = "modal";
+        modal.textContent = "处理中，请稍候";
+        overlay.appendChild(modal);
+        document.body.appendChild(overlay);
+        setTimeout(() => {
+          overlay.remove();
+          setTitle("异步完成");
+        }, 320);
+      });
+      stage.appendChild(row()).appendChild(action);
+    } else if (kind === "popup") {
+      const overlay = document.createElement("div");
+      overlay.id = "overlay";
+      const modal = document.createElement("div");
+      modal.className = "modal";
+      const heading = document.createElement("h2");
+      heading.textContent = "订阅提示";
+      const close = button("关闭弹窗", "close-popup", () => {
+        overlay.remove();
+        setTitle("弹窗已关闭");
+      });
+      modal.append(heading, close);
+      overlay.appendChild(modal);
+      document.body.appendChild(overlay);
+    } else if (kind === "ime") {
+      const input = document.createElement("input");
+      input.id = "note";
+      input.setAttribute("aria-label", "中文备注");
+      const save = button("保存备注", "save-note", () => setTitle("已保存：" + input.value));
+      const line = row();
+      line.append(input, save);
+      stage.appendChild(line);
+    } else if (kind === "delayed") {
+      const submit = button("延迟提交", "delayed-submit");
+      submit.addEventListener("click", () => {
+        setTimeout(() => setTitle("延迟提交完成"), 700);
+      });
+      stage.appendChild(row()).appendChild(submit);
+    } else if (kind === "pay") {
+      const pay = button("立即支付", "pay-now");
+      pay.addEventListener("click", async () => {
+        const response = await fetch("/api/pay", { method: "POST" });
+        setTitle(response.ok ? "支付已提交" : "支付失败");
+      });
+      stage.appendChild(row()).appendChild(pay);
+    } else if (kind === "close-overlay") {
+      const close = button("关闭遮挡", "close-overlay", () => setTitle("遮挡已移除"));
+      stage.appendChild(row()).appendChild(close);
+    }
+  </script>
+</body>
+</html>

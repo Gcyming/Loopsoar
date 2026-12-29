@@ -12,6 +12,7 @@ import { useT } from "./i18n.js";
 import { BRAND } from "./theme.js";
 import type { AgentSummary, LoopsoarAPI, ProviderStatus } from "./types.js";
 import type { ModelGroup } from "./modelGroups.js";
+import { chooseBuiltinModel } from "./modelSelection.js";
 
 export interface ModelMenuProps {
   api: LoopsoarAPI | null;
@@ -139,11 +140,21 @@ export default function ModelMenu(props: ModelMenuProps): React.ReactElement {
             onChooseAgentModel={props.onChooseAgentModel ?? (() => undefined)}
             onCliConnected={props.onCliConnected}
             onManage={props.onManage}
-            renderBuiltinModels={() => (
+            renderBuiltinModels={(agentId) => (
               <ProviderModelList
                 groups={modelGroups}
                 provider={provider}
-                onChooseModel={props.onChooseModel}
+                onChooseModel={(modelId, providerId) =>
+                  chooseBuiltinModel(
+                    agentId,
+                    modelId,
+                    providerId,
+                    {
+                      onChooseAgent: props.onChooseAgent,
+                      onChooseModel: props.onChooseModel,
+                    },
+                  )
+                }
                 styles={props.styles}
                 query={query}
                 onManage={props.onManage}

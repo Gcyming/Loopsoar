@@ -52,11 +52,11 @@ export function buildPointProbeScript(x: number, y: number, space: PointSpace = 
   const dpr = Number(window.devicePixelRatio) > 0 ? Number(window.devicePixelRatio) : 1;
   const px = space === 'image' ? rawX / dpr : rawX;
   const py = space === 'image' ? rawY / dpr : rawY;
-  if (!Number.isFinite(px) || !Number.isFinite(py) || px < 0 || py < 0 || px > window.innerWidth || py > window.innerHeight) {
+  if (!Number.isFinite(px) || !Number.isFinite(py) || px < 0 || py < 0 || px >= window.innerWidth || py >= window.innerHeight) {
     return { ok: false, code: 'INVALID_ARGS', message: '坐标越界：' + rawX + ',' + rawY + '（视口 ' + window.innerWidth + 'x' + window.innerHeight + '，space=' + space + '）' };
   }
-  const cx = Math.min(Math.max(px, 0), Math.max(window.innerWidth - 1, 0));
-  const cy = Math.min(Math.max(py, 0), Math.max(window.innerHeight - 1, 0));
+  const cx = px;
+  const cy = py;
   if (typeof document.elementFromPoint !== 'function') {
     return { ok: false, code: 'SCRIPT_ERROR', message: '页面不支持 elementFromPoint' };
   }
@@ -65,10 +65,14 @@ export function buildPointProbeScript(x: number, y: number, space: PointSpace = 
     return { ok: false, code: 'NO_TARGET', message: '坐标 (' + cx + ',' + cy + ') 没有可点击元素（命中页面空白）' };
   }
   const rect = el.getBoundingClientRect();
-  const labelRaw = el.getAttribute('aria-label') || el.getAttribute('title') || el.innerText || el.textContent || el.value || el.getAttribute('placeholder') || el.getAttribute('alt') || el.getAttribute('name') || '';
-  const text = String(labelRaw).replace(/\\s+/g, ' ').trim().slice(0, 80);
   const tag = el.tagName.toLowerCase();
+  const type = tag === 'input' ? String(el.getAttribute('type') || 'text').toLowerCase() : '';
   const role = (el.getAttribute('role') || '').trim().toLowerCase() || (tag === 'a' ? 'link' : tag === 'button' ? 'button' : tag === 'input' ? 'textbox' : tag);
+  const editable = tag === 'textarea' || (tag === 'input' && ['text','search','url','tel','email','password','number'].indexOf(type) >= 0) || Boolean(el.isContentEditable);
+  const multiline = tag === 'textarea' || Boolean(el.isContentEditable);
+  // 文本字段/可编辑区只返回显式标签，不把用户输入 value 或正文当作“元素文案”。
+  const labelRaw = el.getAttribute('aria-label') || el.getAttribute('title') || (editable ? '' : el.innerText || el.textContent) || el.getAttribute('placeholder') || el.getAttribute('alt') || el.getAttribute('name') || '';
+  const text = String(labelRaw).replace(/\\s+/g, ' ').trim().slice(0, 80);
   const clickable = Boolean(el.matches && el.matches('a,button,input,textarea,select,summary,[role="button"],[role="link"],[onclick],[tabindex],[contenteditable="true"]'));
   return {
     ok: true,
@@ -77,9 +81,15 @@ export function buildPointProbeScript(x: number, y: number, space: PointSpace = 
     width: Math.max(rect.width, 2),
     height: Math.max(rect.height, 2),
     tag,
+    type,
     role,
     ...(text ? { text } : {}),
     clickable,
+    editable,
+    multiline,
+    readonly: Boolean(el.readOnly || el.getAttribute('aria-readonly') === 'true'),
+    disabled: Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true'),
+    focused: document.activeElement === el || Boolean(document.activeElement && el.contains && el.contains(document.activeElement)),
     space,
     dpr,
     // 诊断上下文：点偏时能直接看出「视口多大、命中框在哪」，而不是只给一句「命中 div」。

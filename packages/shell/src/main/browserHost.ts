@@ -13,6 +13,7 @@ import { computeBrowserViewBounds, LAYOUT, type BrowserViewBounds, type WindowSi
 import { normalizeNavigateUrl } from "loopsoar-contracts/navigation";
 import { pathToFileURL } from "node:url";
 import { officeDocumentTitle, officeFileFromUrl } from "./officePreview.js";
+import { notifyLocalPreview, previewAssetUrls } from "./localPreviewLinks.js";
 import { closeBlankDownloadTab, type DownloadSourceHost } from "./downloadSource.js";
 import { activateTab, activeAfterClose } from "./tabActivation.js";
 import { moveTabRelative } from "./tabOrder.js";
@@ -30,9 +31,10 @@ import type { BrowserHostDeps, BrowserVisit, HostView, TabState } from "./browse
 import { AgentInputDriver } from "./agentInput.js";
 import { BrowserViewLayout, type LayoutGroup } from "./browserViewLayout.js";
 import { SidebarWidthAnimator } from "./sidebarWidthAnimation.js";
-import { mergeRecent, toTabStates } from "./browserTabView.js";
+import { isActiveTabVisible, mergeRecent, toTabStates } from "./browserTabView.js";
 import { ClosedTabStack, type ClosedTabView } from "./closedTabStack.js";
 import { downloadCompatibleReferer, refererForNavigation } from "./browserNavigationSupport.js";
+import { ScreenViewRegistry, screenViewBindingState } from "./screen/browserSurface.js";
 export type { BrowserHostDeps, BrowserVisit, HostView, TabState } from "./browserHostTypes.js";
 export { createDebouncedRunner } from "./debouncedRunner.js";
 
@@ -86,6 +88,7 @@ interface TabEntry {
   sessionId?: string;
   /** 本地文档预览：file:// PDF；不写入浏览器持久化状态，避免重启恢复时被 URL 策略拒绝。 */
   localPreview?: boolean;
+  localPreviewAssets?: string[];
   /** 接管锁脚本已推送到当前文档：导航/加载开始时会重置（用于去重与失败重试）。 */
   lockPushed: boolean;
 }
@@ -119,8 +122,10 @@ export class BrowserHost {
   private lockAttempts = new Map<string, number>();
   /** 同一 webContents+file URL 的 file:// 导航可能同时触发 will-navigate 与请求守卫，短时间去重。 */
   private localDropHandled = new Map<string, number>();
+  private screenViews: ScreenViewRegistry;
 
   constructor(private deps: BrowserHostDeps) {
+    this.screenViews = new ScreenViewRegistry(deps.onScreenView);
     this.layout = new BrowserViewLayout({
       getWindowSize: () => this.deps.getWindowSize(),
       onViewLayout: (rect) => this.deps.onViewLayout?.(rect),
@@ -307,6 +312,7 @@ export class BrowserHost {
     // 新标签必须立即成为该会话的活动标签
     activateTab(group, id);
     this.observability.attach(sessionId, id, view.webContents);
+    this.screenViews.bind(sessionId, id, Number(view.webContents.id ?? -1), view, () => screenViewBindingState(entry));
     return entry;
   }
   private activeEntry(sessionId?: string): TabEntry | null {
@@ -389,8 +395,7 @@ export class BrowserHost {
   }
 
   private activeEntryId(sessionId?: string): string | null {
-    const group = this.group(sessionId);
-    return group.activeId ?? null;
+    return this.group(sessionId).activeId ?? null;
   }
 
   /**
@@ -743,17 +748,12 @@ export class BrowserHost {
     }
   }
 
-  /**
-   * 本地文档预览：新建标签页直接加载 file:// PDF（Chromium 内置 PDF 查看器）。
-   *
-   * 不走 navigate() 的 http(s) 白名单：这里只允许主进程已经转换/校验过的本地 PDF；
-   * 预览页标记 localPreview，不写入浏览器恢复状态，避免重启时 file:// 被策略拒绝。
-   */
+  /** 本地文件预览：只加载主进程生成/校验的 file:// 页面与标签专用资源。 */
   async openLocalPreview(
     file: string,
     sessionId?: string,
     title?: string,
-    options: { tabId?: string } = {},
+    options: { tabId?: string; assets?: string[] } = {},
   ): Promise<{
     ok: boolean;
     tabId?: string;
@@ -769,7 +769,7 @@ export class BrowserHost {
       if (!existing) return { ok: false, error: "预览标签已关闭" };
       entry = existing;
       id = options.tabId;
-      if (entry.localPreview) this.deps.onLocalPreview?.(Number(entry.view.webContents.id ?? -1), entry.url, false);
+      if (entry.localPreview) notifyLocalPreview(this.deps, Number(entry.view.webContents.id ?? -1), entry.url, entry.localPreviewAssets, false);
       activateTab(group, id);
     } else {
       entry = this.createTab(sid, { preview: true });
@@ -777,14 +777,16 @@ export class BrowserHost {
     }
     // 文档转换期间先给一个 data: 加载页（同一标签随后替换为 PDF），避免用户以为应用卡死。
     const url = file.startsWith("data:") ? file : pathToFileURL(file).href;
+    const assetUrls = previewAssetUrls(url, options.assets);
     const previewTitle = officeDocumentTitle(title || file);
     entry.localPreview = true;
+    entry.localPreviewAssets = assetUrls;
     entry.url = url;
     entry.title = previewTitle;
     entry.history = [url];
     entry.index = 0;
     entry.navigating = true;
-    this.deps.onLocalPreview?.(Number(entry.view.webContents.id ?? -1), url, true);
+    notifyLocalPreview(this.deps, Number(entry.view.webContents.id ?? -1), url, assetUrls, true);
     this.emitTabs(sid);
     try {
       await entry.view.webContents.loadURL(url);
@@ -1024,13 +1026,14 @@ export class BrowserHost {
     const entry = group.tabs.get(tabId);
     if (!entry) return false;
     const sid = sessionId ?? this.activeSession;
+    this.screenViews.release(sid, tabId);
     // 只有真正有地址的网页才进「最近关闭」：空白新标签页重开没有意义。
     if (entry.url) {
       this.closedTabs.pushEntry({ url: entry.url, title: entry.title, sessionId: sid, agentBound: entry.agentBound, pinned: entry.pinned });
     }
     // 关闭前先静音：视图销毁/分离的瞬间，页面仍可能继续播放声音。
     entry.view.webContents.setAudioMuted?.(true);
-    if (entry.localPreview) this.deps.onLocalPreview?.(Number(entry.view.webContents.id ?? -1), entry.url, false);
+    if (entry.localPreview) notifyLocalPreview(this.deps, Number(entry.view.webContents.id ?? -1), entry.url, entry.localPreviewAssets, false);
     // 关闭前的顺序快照：delete 之后 Map 里已没有 tabId，必须靠它定位原位置才能回落到左邻标签。
     const order = [...group.tabs.keys()];
     group.tabs.delete(tabId);
@@ -1087,11 +1090,7 @@ export class BrowserHost {
    * Agent 覆盖指针只在「用户正看着这个网页」时出现——后台会话的动作不能把光标画到前台。
    */
   isSessionVisible(sessionId?: string): boolean {
-    const sid = sessionId ?? this.activeSession;
-    if (sid !== this.activeSession) return false;
-    const group = this.groups.get(sid);
-    const entry = group?.activeId ? group.tabs.get(group.activeId) : null;
-    return Boolean(entry?.lastVisible);
+    return isActiveTabVisible(this.groups, this.activeSession, sessionId ?? this.activeSession);
   }
 
   /** 页面缩放系数：覆盖层与真实输入都按「CSS 像素 × 缩放」换算（假视图没有实现时按 1）。 */

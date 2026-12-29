@@ -42,7 +42,6 @@ const DOCUMENT_EXTENSIONS = new Set([
   ".xlt",
   ".xltx",
   ".xltm",
-  ".csv",
   ".ods",
   ".ots",
   ".ppt",
@@ -116,6 +115,33 @@ function cachePathFor(file: string, stat: fs.Stats, cacheDir: string): string {
     .update(`${path.resolve(file)}\0${stat.size}\0${stat.mtimeMs}\0${stat.ctimeMs}\0${CACHE_VERSION}`)
     .digest("hex");
   return path.join(cacheDir, `${key}.pdf`);
+}
+
+/**
+ * 原始 PDF 也放进受控缓存目录，而不是把目录外 file:// 直接交给 Chromium。
+ * 请求守卫会按 webContentsId 拒绝目录外文件，而 PDF 查看器的数据请求来自独立扩展进程。
+ */
+function cacheSourcePdf(file: string, stat: fs.Stats, cacheDir: string): string {
+  const resolvedCache = path.resolve(cacheDir);
+  fs.mkdirSync(resolvedCache, { recursive: true });
+  const cached = cachePathFor(file, stat, resolvedCache);
+  if (usablePdf(cached)) return cached;
+  const temporary = `${cached}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    try {
+      fs.copyFileSync(file, temporary, fs.constants.COPYFILE_FICLONE);
+    } catch {
+      fs.copyFileSync(file, temporary);
+    }
+    try {
+      fs.renameSync(temporary, cached);
+    } catch (err) {
+      if (!usablePdf(cached)) throw err;
+    }
+    return cached;
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
 }
 
 export interface OfficePreviewOptions {
@@ -197,7 +223,7 @@ export async function prepareOfficePreview(
 
   const title = path.basename(resolved);
   if (ext === ".pdf") {
-    return { pdf: resolved, title, converted: false };
+    return { pdf: cacheSourcePdf(resolved, stat, path.resolve(options.cacheDir)), title, converted: false };
   }
 
   const cacheDir = path.resolve(options.cacheDir);

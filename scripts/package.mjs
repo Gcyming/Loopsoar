@@ -16,6 +16,7 @@ import { createRequire } from "node:module";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { stageScreenAgent } from "./stage-screen-agent.mjs";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 const APP_DIR = path.join(ROOT, "release/app");
@@ -111,7 +112,7 @@ function stageApp() {
   copyInto(path.join(ROOT, "packages/shell/dist/main.bundle.mjs"), path.join(APP_DIR, "dist/main.bundle.mjs"));
   // 独立运行时文件（spawn 子进程用）：扩展/脚本 worker + Loopsoar Shell（lsh）引导脚本。
   // 白名单漏一个的后果是「界面里一切正常，一开终端就报找不到」——0.0.3 首包就漏过 lshBoot.mjs。
-  for (const worker of ["extensionWorker.mjs", "scriptLoopWorker.mjs", "lshBoot.mjs"]) {
+  for (const worker of ["extensionWorker.mjs", "scriptLoopWorker.mjs", "lshBoot.mjs", "frameWorker.mjs"]) {
     copyInto(path.join(ROOT, "packages/shell/dist", worker), path.join(APP_DIR, "dist", worker));
   }
   // preload（协议注入 + 浏览器面板）
@@ -119,6 +120,7 @@ function stageApp() {
   copyInto(path.join(ROOT, "packages/shell/src/preload/browser.cjs"), path.join(APP_DIR, "src/preload/browser.cjs"));
   // 渲染层产物：放 dist/ui，与 uiProtocol 的「bundle 同目录」契约一致
   copyInto(path.join(ROOT, "packages/ui/dist"), path.join(APP_DIR, "dist/ui"));
+  stageScreenAgent();
   stageNativeModules();
   // pdf.js fake worker：主进程 bundle 内联了 pdf.mjs，worker 必须作为独立文件存在
   const pdfjsDir = resolvePackageDir("pdfjs-dist");

@@ -52,6 +52,17 @@ function deny(status: number, message: string): Error {
   return Object.assign(new Error(message), { statusCode: status });
 }
 
+/** 屏幕运行期间禁止远程抓屏；开始后返回的在途结果也拒绝送出。 */
+export async function guardedRemoteCapture<T>(
+  screenActive: () => boolean,
+  capture: () => Promise<T>,
+): Promise<T> {
+  if (screenActive()) throw deny(423, "屏幕操作进行中，远程抓屏已暂停");
+  const result = await capture();
+  if (screenActive()) throw deny(423, "屏幕操作进行中，远程抓屏结果已拦截");
+  return result;
+}
+
 /**
  * 远程可读路径的判定（这一层是**唯一**的判定点，网关只负责转发）。
  *
@@ -163,6 +174,8 @@ export interface ShellGatewayHostDeps {
   allowedRoots: () => string[];
   /** 抓屏实现（桌面端注入 Electron 版本；测试注入假的，缺省 501）。 */
   captureScreen?: (options: { maxWidth?: number }) => Promise<{ bytes: Buffer; mime: string; width: number; height: number }>;
+  /** 本机屏幕操作持有目标时，远程抓屏与在途结果都必须拒绝。 */
+  screenActive?: () => boolean;
   sessions: {
     list(): SessionMeta[];
     get(id: string): PersistedSession | null;
@@ -459,7 +472,10 @@ export function createShellGatewayHost(deps: ShellGatewayHostDeps): GatewayHost 
 
     async captureScreen(options: { maxWidth?: number }) {
       if (!deps.captureScreen) throw deny(501, "当前宿主未提供抓屏能力");
-      return deps.captureScreen(options);
+      return guardedRemoteCapture(
+        () => deps.screenActive?.() === true,
+        () => deps.captureScreen!(options),
+      );
     },
 
     async exec(command: string, options: { cwd?: string }): Promise<GatewayExecResponse> {

@@ -4,7 +4,12 @@
  * 否则用户点第 N 项看到的却是另一个页面。
  */
 import { describe, expect, it } from "vitest";
-import { isInsideTaskWorkspace, splitAgentTabs } from "../../packages/ui/src/agentWorkspace.ts";
+import {
+  isInsideTaskWorkspace,
+  isVisibleTaskSession,
+  shouldDetachTaskBinding,
+  splitAgentTabs,
+} from "../../packages/ui/src/agentWorkspace.ts";
 import type { TabState } from "../../packages/ui/src/types.js";
 
 function tab(id: string, agentBound?: boolean): TabState {
@@ -59,5 +64,21 @@ describe("isInsideTaskWorkspace", () => {
   it("真正进入带绑定页的任务工作区时才返回 true", () => {
     expect(isInsideTaskWorkspace("task-1", [task])).toBe(true);
     expect(isInsideTaskWorkspace("task-2", [task])).toBe(false);
+  });
+});
+
+describe("退出任务工作区的状态判据", () => {
+  it("可见组不是用户标签组时，即使任务列表里暂时查不到也必须允许退出", () => {
+    expect(isVisibleTaskSession("task-1")).toBe(true);
+    expect(isVisibleTaskSession("__user_tabs__")).toBe(false);
+    expect(isVisibleTaskSession("")).toBe(false);
+    expect(isVisibleTaskSession(null)).toBe(false);
+  });
+
+  it("活动用户标签若仍绑定被退出的任务，退出前必须解绑，避免被标签恢复逻辑拉回任务", () => {
+    expect(shouldDetachTaskBinding("task-1", "task-1")).toBe(true);
+    expect(shouldDetachTaskBinding("chat-1", "task-1")).toBe(false);
+    expect(shouldDetachTaskBinding(undefined, "task-1")).toBe(false);
+    expect(shouldDetachTaskBinding("task-1", null)).toBe(false);
   });
 });

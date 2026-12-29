@@ -20,6 +20,7 @@ const perms: Record<string, { read?: boolean; write?: boolean; terminal?: boolea
   web_fetch: { network: true },
   browser_click: { browser: true },
   ask_user: { read: true },
+  screen_operate: { read: true },
   subagent_tasks: { read: true },
 };
 const permissionsOf = (name: string) => perms[name];
@@ -35,6 +36,7 @@ describe("deriveSubagentTools", () => {
     expect(tools).toContain("file_write");
     expect(tools).toContain("terminal_run");
     expect(tools).not.toContain("ask_user");
+    expect(tools).not.toContain("screen_operate");
     expect(tools).not.toContain("subagent_tasks");
   });
 
@@ -45,6 +47,7 @@ describe("deriveSubagentTools", () => {
   it("永不委派名单覆盖委派原语与回滚（防递归、防越权撤销）", () => {
     expect(NEVER_DELEGATE_TOOLS).toContain("delegate_child");
     expect(NEVER_DELEGATE_TOOLS).toContain("checkpoint_restore");
+    expect(NEVER_DELEGATE_TOOLS).toContain("screen_operate");
   });
 });
 

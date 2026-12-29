@@ -104,7 +104,8 @@ describe("file_write × 检查点", () => {
     const list = registry.get("checkpoint_list")!;
     const restore = registry.get("checkpoint_restore")!;
     try {
-      await write.execute({ agentId: "a", sessionId: "s", params: { path: "a.txt", content: "v1" }, platform: {} });
+      const first = await write.execute({ agentId: "a", sessionId: "s", params: { path: "a.txt", content: "v1" }, platform: {} });
+      expect(parseDiffResult(first.content).diff?.checkpointId).toMatch(/^cp-/);
       store.end("s");
       await write.execute({ agentId: "a", sessionId: "s", params: { path: "a.txt", content: "v2" }, platform: {} });
       store.end("s");

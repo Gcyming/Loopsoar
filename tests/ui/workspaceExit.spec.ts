@@ -49,7 +49,9 @@ describe("Agent 工作区 · 入口、新建与退出", () => {
     expect(body).toContain('data-workspace-new-task="1"');
     expect(body).toContain('dispatch("newTaskWorkspace")');
     expect(body).toContain('data-workspace-exit="2"');
-    expect(body).toContain('dispatch("exitWorkspace")');
+    expect(body).toContain('dispatch("exitWorkspace", { sessionId: workspaceVisibleSession })');
+    expect(body).toContain("isVisibleTaskSession(workspaceVisibleSession)");
+    expect(body).toContain("sessionId: workspaceVisibleSession");
     expect(body).toContain("data-task-close={task.sessionId}");
     expect(body).toContain('dispatch("closeTaskWorkspace", { sessionId: task.sessionId })');
     // 退出入口在独立浮层组件内；顶部主窗口不渲染它。
@@ -75,7 +77,7 @@ describe("Agent 工作区 · 入口、新建与退出", () => {
     expect(actions).toContain('p?.action === "newTaskWorkspace"');
     expect(actions).toContain("newTaskWorkspaceRef.current()");
     expect(actions).toContain('p?.action === "exitWorkspace"');
-    expect(actions).toContain("exitAgentWorkspace();");
+    expect(actions).toContain("exitAgentWorkspace(p.payload?.sessionId)");
     expect(actions).toContain('p?.action === "closeTaskWorkspace"');
     expect(actions).toContain("closeAgentWorkspace(p.payload.sessionId)");
     // 新工作区走独立 browser.newAgentTab；不会落到全局 user newTab。
@@ -96,6 +98,8 @@ describe("Agent 工作区 · 入口、新建与退出", () => {
     expect(start).toBeGreaterThan(0);
     const body = tabs.slice(start, tabs.indexOf("const goBack = useCallback", start));
     expect(body).toContain("dismissAllPopovers()");
+    expect(body).toContain("showUserTabs()");
+    expect(body).toContain("bindTabSession({ tabId: activeTab.id, sessionId: null })");
     expect(body).toContain('createFreshSessionRef.current?.({ notice: "已退出工作区，任务与网页已保留", keepTargetTabMode: true })');
     expect(body).not.toContain("endTask");
     expect(body).not.toContain("closeTab");

@@ -26,6 +26,13 @@ export const CHROME_PAGE_I18N: Record<string, { zh: string; en: string }> = {
   "chromePage.title.bookmarks": { zh: "收藏夹", en: "Bookmarks" },
   "chromePage.title.settings": { zh: "设置", en: "Settings" },
   "chromePage.title.passwords": { zh: "密码库", en: "Password vault" },
+  "chromePage.title.artifacts": { zh: "变更详情", en: "Change details" },
+
+  /* ── 变更详情 ── */
+  "chromePage.artifacts.missing": {
+    zh: "这条变更详情记录已经不可用，请回到会话重新打开。",
+    en: "This change detail is no longer available. Reopen it from the conversation.",
+  },
 
   /* ── 本机密码库 ── */
   "chromePage.passwords.heading": { zh: "保存的账号与密码", en: "Saved accounts and passwords" },

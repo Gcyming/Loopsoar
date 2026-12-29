@@ -10,6 +10,7 @@ import { app, BrowserWindow, screen } from "electron";
 import type { AgentWindowManager } from "./agentWindow.js";
 import type { BrowserHost } from "./browserHost.js";
 import type { BrowserExtensionHost } from "./browserExtensions.js";
+import { getDesktopPointerWindow } from "./electronBrowser.js";
 
 export interface E2eHooksContext {
   /** 终端管理器（LOOPSOAR_E2E_TERMINAL 验收用；未装配时返回 null）。 */
@@ -54,6 +55,80 @@ export function setE2eTerminals(manager: TerminalLike | null): void {
   e2eTerminals = manager;
 }
 
+/** 桌面屏幕验收：只记录独立指针覆盖层自身最终合成状态，不读取任何真实桌面内容。 */
+function recordScreenPointerEvidence(): void {
+  const dir = process.env.LOOPSOAR_SCREEN_EVAL_DIR;
+  if (!dir) return;
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "overlay.jsonl"), "", "utf8");
+  let lastKey = "";
+  let savedKey = "";
+  let stableSince = 0;
+  let savedSeq = 0;
+  let busy = false;
+  const timer = setInterval(() => {
+    if (busy) return;
+    busy = true;
+    void (async () => {
+      try {
+        const win = getDesktopPointerWindow();
+        if (!win || !win.isVisible()) return;
+        const state = await win.webContents.executeJavaScript(`(() => {
+          const cursor = document.getElementById("cursor");
+          const highlight = document.getElementById("highlight");
+          const glow = document.getElementById("glow");
+          return {
+            cursor: cursor ? { opacity: getComputedStyle(cursor).opacity, transform: cursor.style.transform } : null,
+            highlight: highlight ? {
+              opacity: Number.parseFloat(getComputedStyle(highlight).opacity) || 0,
+              left: highlight.style.left,
+              top: highlight.style.top,
+              width: highlight.style.width,
+              height: highlight.style.height
+            } : null,
+            glowOpacity: glow ? Number.parseFloat(getComputedStyle(glow).opacity) || 0 : 0,
+            size: { width: innerWidth, height: innerHeight }
+          };
+        })()`);
+        const bounds = win.getBounds();
+        const key = JSON.stringify({ bounds, cursor: state?.cursor, highlight: state?.highlight });
+        if (key !== lastKey) {
+          lastKey = key;
+          stableSince = Date.now();
+          return;
+        }
+        if (
+          !state?.highlight ||
+          state.highlight.opacity < 0.95 ||
+          Date.now() - stableSince < 180 ||
+          savedSeq >= 12 ||
+          key === savedKey
+        ) return;
+        savedKey = key;
+        savedSeq += 1;
+        fs.writeFileSync(
+          path.join(dir, "overlay.jsonl"),
+          `${fs.readFileSync(path.join(dir, "overlay.jsonl"), "utf8")}${JSON.stringify({
+            seq: savedSeq,
+            bounds,
+            state,
+            stableMs: Date.now() - stableSince,
+          })}\n`,
+          "utf8",
+        );
+        const image = await win.webContents.capturePage();
+        if (!image.isEmpty()) fs.writeFileSync(path.join(dir, `overlay-${savedSeq}.png`), image.toPNG());
+      } catch {
+        // 验收证据缺失由评测脚本报告，不影响正常运行。
+      } finally {
+        busy = false;
+      }
+    })();
+  }, 120);
+  timer.unref?.();
+  app.once("will-quit", () => clearInterval(timer));
+}
+
 /** 打包态的空实现：安装包里不安装任何 E2E 钩子（环境变量不能成为执行入口）。 */
 const NOOP_E2E_HOOKS: E2eHooks = {
   scheduleE2ETerminal: () => undefined,
@@ -71,6 +146,7 @@ const NOOP_E2E_HOOKS: E2eHooks = {
 export function createE2eHooks(ctx: E2eHooksContext): E2eHooks {
   // 安全门：E2E 钩子能执行任意 JS / 截图 / 改窗口，只允许在开发态启用。
   if (app.isPackaged) return NOOP_E2E_HOOKS;
+  recordScreenPointerEvidence();
 /** E2E/验收截图钩子：设置 LOOPSOAR_E2E_SHOT=<path> 时，加载完成后（可选先导航）截图并退出。 */
 /**
  * 终端验收钩子：LOOPSOAR_E2E_TERMINAL=lsh 时，在真实主进程里开一个终端、跑一条命令，

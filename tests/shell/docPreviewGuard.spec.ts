@@ -7,11 +7,27 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import { decideEarlyRequest } from "../../packages/shell/src/main/electronBrowser.ts";
+import {
+  isLocalPreviewRegistered,
+  markLocalPreview,
+} from "../../packages/shell/src/main/browserPreviewGuard.ts";
 
 const PREVIEW_URL = "data:text/html;charset=utf-8,%3Cdiv%3Eloading%3C%2Fdiv%3E";
 const PREVIEW_PDF = "file:///D:/docs/report.pdf";
 
 describe("请求守卫第一段判定", () => {
+  it("同一预览资源被多个标签登记时按标签独立注销", () => {
+    const url = "file:///C:/Users/me/AppData/Roaming/loopsoar/local-preview/assets/shared.svg";
+    markLocalPreview(11, url, true);
+    markLocalPreview(22, url, true);
+    expect(isLocalPreviewRegistered(url, 11)).toBe(true);
+    expect(isLocalPreviewRegistered(url, 22)).toBe(true);
+    markLocalPreview(11, url, false);
+    expect(isLocalPreviewRegistered(url, 11)).toBe(false);
+    expect(isLocalPreviewRegistered(url, 22)).toBe(true);
+    markLocalPreview(22, url, false);
+  });
+
   it("已登记的预览页（data: 加载页）放行，不被协议拦截吃掉", () => {
     const decision = decideEarlyRequest({
       url: PREVIEW_URL,

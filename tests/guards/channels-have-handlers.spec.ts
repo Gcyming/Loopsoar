@@ -14,6 +14,7 @@ import { registerWorkspaceDomain } from "../../packages/shell/src/main/domains/w
 import { registerAgentsDomain } from "../../packages/shell/src/main/domains/agents.ts";
 import { registerChatDomain } from "../../packages/shell/src/main/domains/chat.ts";
 import { registerBrowserDomain } from "../../packages/shell/src/main/domains/browserAdapter.ts";
+import { registerScreenDomain } from "../../packages/shell/src/main/domains/screen.ts";
 import { registerSettingsDomain } from "../../packages/shell/src/main/domains/settings.ts";
 import { registerUpdateDomain } from "../../packages/shell/src/main/domains/update.ts";
 import { registerRuleLearningDomain } from "../../packages/shell/src/main/domains/ruleLearning.ts";
@@ -133,6 +134,7 @@ function assemble(): void {
     push: () => {},
   });
   registerBrowserDomain(deps);
+  registerScreenDomain({ ...deps, getOwner: () => null });
   registerTerminalDomain(deps, fakeTerminalManager());
   registerAskDomain(deps, new AskBus({ push: () => {} }));
   registerLoopDomain(deps, fakeLoopRuntime());

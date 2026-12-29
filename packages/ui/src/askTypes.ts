@@ -60,3 +60,97 @@ export interface AskUserRequest {
   /** 到期时刻（ms）：用于倒计时与到期自动收起。 */
   expiresAt?: number;
 }
+
+const MAX_ASK_OPTIONS = 8;
+
+/** 把 ask:user 里的字符串 / 结构化选项统一成 UI 可渲染的安全形状。 */
+export function normalizeAskUserOptions(raw: unknown): AskUserOption[] {
+  if (!Array.isArray(raw)) return [];
+  const options: AskUserOption[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const record =
+      item && typeof item === "object"
+        ? (item as Record<string, unknown>)
+        : null;
+    const label = (
+      typeof item === "string"
+        ? item
+        : typeof record?.label === "string"
+          ? record.label
+          : ""
+    ).trim().slice(0, 200);
+    if (!label || seen.has(label)) continue;
+    seen.add(label);
+    const description =
+      record && typeof record.description === "string"
+        ? record.description.trim().slice(0, 300)
+        : "";
+    const value =
+      record && typeof record.value === "string"
+        ? record.value.trim().slice(0, 200)
+        : "";
+    options.push({
+      label,
+      ...(description ? { description } : {}),
+      ...(value ? { value } : {}),
+      ...(record?.recommended === true ? { recommended: true } : {}),
+    });
+    if (options.length >= MAX_ASK_OPTIONS) break;
+  }
+  return options;
+}
+
+/**
+ * 校验 ask:user 事件负载。结构化选项、header、multiSelect 都必须保留；
+ * 旧壳层仍可只发字符串选项或没有选项的纯文本问题。
+ */
+export function normalizeAskUserRequest(raw: unknown): AskUserRequest | null {
+  if (!raw || typeof raw !== "object") return null;
+  const record = raw as Record<string, unknown>;
+  const requestId =
+    typeof record.requestId === "string" ? record.requestId.trim().slice(0, 120) : "";
+  const question =
+    typeof record.question === "string" ? record.question.trim().slice(0, 2000) : "";
+  if (!requestId || !question) return null;
+
+  const options = normalizeAskUserOptions(record.options);
+  const header =
+    typeof record.header === "string" ? record.header.trim().slice(0, 24) : "";
+  const sessionId =
+    typeof record.sessionId === "string" ? record.sessionId.trim() : "";
+  const title =
+    typeof record.title === "string" ? record.title.trim().slice(0, 200) : "";
+  const detail = Array.isArray(record.detail)
+    ? record.detail
+        .map((row) => {
+          if (!row || typeof row !== "object") return null;
+          const item = row as Record<string, unknown>;
+          const label = typeof item.label === "string" ? item.label.trim() : "";
+          const value = typeof item.value === "string" ? item.value.trim() : "";
+          return label && value ? { label, value } : null;
+        })
+        .filter((row): row is { label: string; value: string } => row !== null)
+        .slice(0, 8)
+    : [];
+  const kind =
+    record.kind === "ask" || record.kind === "sensitive"
+      ? record.kind
+      : undefined;
+
+  return {
+    requestId,
+    question,
+    ...(header ? { header } : {}),
+    ...(options.length > 0 ? { options } : {}),
+    ...(record.multiSelect === true ? { multiSelect: true } : {}),
+    ...(typeof record.allowFreeText === "boolean" ? { allowFreeText: record.allowFreeText } : {}),
+    ...(sessionId ? { sessionId } : {}),
+    ...(kind ? { kind } : {}),
+    ...(title ? { title } : {}),
+    ...(detail.length > 0 ? { detail } : {}),
+    ...(typeof record.expiresAt === "number" && Number.isFinite(record.expiresAt)
+      ? { expiresAt: record.expiresAt }
+      : {}),
+  };
+}

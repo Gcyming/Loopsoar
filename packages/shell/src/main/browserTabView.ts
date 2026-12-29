@@ -42,3 +42,15 @@ export function toTabStates(group: { tabs: Map<string, TabEntryLike>; activeId?:
 export function mergeRecent<T extends { at: number }>(own: T[], user: T[], limit: number): T[] {
   return [...user, ...own].sort((a, b) => a.at - b.at).slice(-limit);
 }
+
+/** 指定会话的活动标签此刻是否真的是前台可见视图（屏幕捕获与虚拟光标共用）。 */
+export function isActiveTabVisible(
+  groups: Map<string, { tabs: Map<string, { lastVisible?: boolean }>; activeId: string | null }>,
+  activeSession: string,
+  sessionId: string,
+): boolean {
+  if (sessionId !== activeSession) return false;
+  const group = groups.get(sessionId);
+  const entry = group?.activeId ? group.tabs.get(group.activeId) : undefined;
+  return entry?.lastVisible === true;
+}

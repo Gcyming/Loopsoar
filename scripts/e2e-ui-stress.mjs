@@ -86,6 +86,13 @@ const waitFor = async (expression, timeoutMs, label) => {
   throw new Error(`等待超时：${label}；last=${JSON.stringify(last)}`);
 };
 
+await send("Page.enable");
+const settingsUrl = new URL(page.url);
+if (settingsUrl.searchParams.get("e2e") !== "settings") {
+  settingsUrl.searchParams.set("e2e", "settings");
+  await send("Page.navigate", { url: settingsUrl.href });
+  await sleep(800);
+}
 await send("Runtime.enable");
 const initialHeap = await waitFor(`(async () => {
   const onboarding = document.querySelector(".onboarding-overlay");

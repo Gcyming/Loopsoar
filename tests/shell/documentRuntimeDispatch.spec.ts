@@ -19,13 +19,24 @@ interface PreviewCall {
   file: string;
   title?: string;
   tabId?: string;
+  assets?: string[];
 }
 
 function fakeHost(): { host: BrowserHost; calls: PreviewCall[] } {
   const calls: PreviewCall[] = [];
   const host = {
-    async openLocalPreview(file: string, _sessionId?: string, title?: string, options: { tabId?: string } = {}) {
-      calls.push({ file, title, ...(options.tabId ? { tabId: options.tabId } : {}) });
+    async openLocalPreview(
+      file: string,
+      _sessionId?: string,
+      title?: string,
+      options: { tabId?: string; assets?: string[] } = {},
+    ) {
+      calls.push({
+        file,
+        title,
+        ...(options.tabId ? { tabId: options.tabId } : {}),
+        ...(options.assets?.length ? { assets: options.assets } : {}),
+      });
       return { ok: true, tabId: `tab-${calls.length}`, url: file.startsWith("data:") ? "data:" : pathToFileURL(file).href };
     },
   } as unknown as BrowserHost;
@@ -47,7 +58,9 @@ describe("documents:open 任意类型分流", () => {
     expect(result).toMatchObject({ ok: true, title: "notes.md" });
     expect(calls).toHaveLength(1);
     expect(calls[0].file.endsWith(".html")).toBe(true);
-    expect(fs.readFileSync(calls[0].file, "utf8")).toContain("# 标题");
+    const page = fs.readFileSync(calls[0].file, "utf8");
+    expect(page).toContain("<h1>标题</h1>");
+    expect(page).not.toContain("<pre># 标题</pre>");
   });
 
   it("图片：直接把原文件路径交给预览通道（Chromium 自己渲染）", async () => {
@@ -60,7 +73,7 @@ describe("documents:open 任意类型分流", () => {
     expect(calls[0].file).toBe(path.resolve(file));
   });
 
-  it("PDF：仍是 PDF 原文件 + 文档标题（不走 HTML 预览）", async () => {
+  it("PDF：复制到受控缓存 + 文档标题（不走 HTML 预览）", async () => {
     const dir = tempDir();
     const file = path.join(dir, "report.pdf");
     fs.writeFileSync(file, "%PDF-1.4\n%%EOF\n");
@@ -68,7 +81,9 @@ describe("documents:open 任意类型分流", () => {
     const runtime = createDocumentRuntime({ getHost: () => host, dataDir: dir, warm: false });
     await expect(runtime.openAny(file)).resolves.toMatchObject({ ok: true, title: "report.pdf" });
     expect(calls).toHaveLength(1);
-    expect(calls[0].file).toBe(file);
+    expect(calls[0].file).not.toBe(file);
+    expect(calls[0].file.startsWith(path.join(dir, "office-preview"))).toBe(true);
+    expect(calls[0].file.endsWith(".pdf")).toBe(true);
   });
 
   it("文件不存在：ok:false + 可读错误，并提示用户；不打开标签页", async () => {
@@ -99,5 +114,22 @@ describe("documents:open 任意类型分流", () => {
     // onDrop 是 fire-and-forget：等一轮微任务
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(calls).toHaveLength(1);
+    // CSV 是审阅表格，不应再绕到 Office/LibreOffice 转换。
+    expect(calls[0].file.endsWith(".html")).toBe(true);
+    expect(fs.readFileSync(calls[0].file, "utf8")).toContain("<table");
+  });
+
+  it("音视频：预览页直接引用源文件，并把源路径作为标签专用资源传给宿主", async () => {
+    const dir = tempDir();
+    const file = path.join(dir, "voice sample.mp3");
+    fs.writeFileSync(file, "ID3fake");
+    const { host, calls } = fakeHost();
+    const runtime = createDocumentRuntime({ getHost: () => host, dataDir: dir, warm: false });
+    await expect(runtime.openAny(file)).resolves.toMatchObject({ ok: true, title: "voice sample.mp3" });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].assets).toEqual([path.resolve(file)]);
+    const page = fs.readFileSync(calls[0].file, "utf8");
+    expect(page).toContain("<audio controls");
+    expect(page).toContain(pathToFileURL(file).href);
   });
 });

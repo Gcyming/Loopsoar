@@ -69,6 +69,7 @@ export const NEVER_DELEGATE_TOOLS: readonly string[] = [
   "subagent_resume",
   "checkpoint_restore",
   "ask_user",
+  "screen_operate",
   "loopsoar",
 ];
 

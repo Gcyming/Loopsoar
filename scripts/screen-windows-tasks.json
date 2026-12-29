@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": 1,
+      "name": "Windows 确认按钮、中文输入与保存回读",
+      "goal": "点击确认操作，在备注里输入“你好，Windows”，再点击保存备注并验证状态",
+      "assertText": "状态：已保存 你好，Windows"
+    }
+  ]
+}

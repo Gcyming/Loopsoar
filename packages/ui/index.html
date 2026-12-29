@@ -219,6 +219,15 @@
         -webkit-font-smoothing: auto;
         text-rendering: auto;
       }
+      ::selection {
+        background: rgba(var(--ls-accent-rgb, 200, 118, 60), 0.32);
+        color: var(--ls-text, #f4efe6);
+      }
+      .msg-user-bubble::selection,
+      .msg-user-bubble *::selection {
+        background: rgba(0, 0, 0, 0.16);
+        color: #1a140f;
+      }
       #root {
         height: 100vh;
       }
@@ -1610,6 +1619,34 @@
     .product-card-path { flex: 1; min-width: 0; font-size: 10px; color: #7c766a; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .product-card-body { padding: 0 6px 6px; }
 
+    .artifact-action:not(:disabled):hover,
+    .artifact-file-head:hover,
+    .artifact-more:hover {
+      background: rgba(var(--ls-accent-rgb), 0.08);
+      color: var(--ls-text);
+    }
+    .artifact-context-toggle {
+      transition: background-color 120ms ease-out, color 120ms ease-out;
+    }
+    .artifact-context-toggle:hover {
+      background: rgba(var(--ls-accent-rgb), 0.08) !important;
+      color: var(--ls-text) !important;
+    }
+    .artifact-context-toggle:focus-visible {
+      outline: 2px solid rgba(var(--ls-accent-rgb), 0.58);
+      outline-offset: -2px;
+    }
+    .artifact-hover-body {
+      scrollbar-width: thin;
+      scrollbar-color: var(--ls-border-strong) transparent;
+    }
+    .artifact-action:not(:disabled):active {
+      transform: scale(0.98);
+    }
+    .artifact-action:disabled { opacity: 0.55; cursor: default; }
+    .artifact-file-head { transition: background-color 120ms ease-out, color 120ms ease-out; }
+    .artifact-file-item + .artifact-file-item { border-top: 1px solid var(--ls-border-strong); }
+
     .think-diff-block { border: 1px solid #2c2c31; border-radius: 6px; overflow: hidden; margin-top: 6px; }
     .think-diff-header {
       display: flex; align-items: center; gap: 8px; padding: 4px 8px;
@@ -2195,7 +2232,7 @@
       display: flex;
       flex-direction: column;
       gap: 6px;
-      max-height: 30vh;
+      max-height: 38vh;
       overflow-y: auto;
       overscroll-behavior: contain;
     }
@@ -2339,7 +2376,7 @@
     }
     .ask-inline .ask-dialog {
       width: 100%;
-      max-height: 46vh;
+      max-height: min(70vh, 560px);
       box-shadow: none;
       animation: none;
     }

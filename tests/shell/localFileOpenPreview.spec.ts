@@ -83,6 +83,23 @@ describe("输入框外拖入：任意类型都开新标签页", () => {
     expect(previews[0].url).toBe(pathToFileURL(page).href);
   });
 
+  it("预览引用源文件作为受控资源：关闭标签时一并注销白名单", async () => {
+    const { host, previews } = makeHost();
+    const page = tempFile("preview.html", "<!doctype html><video controls></video>");
+    const source = tempFile("clip.mp4", Buffer.from("fake-mp4"));
+    const result = await host.openLocalPreview(page, undefined, "clip.mp4", { assets: [source] });
+    expect(result.ok).toBe(true);
+    expect(previews).toEqual([
+      { webContentsId: 100, url: pathToFileURL(page).href, active: true },
+      { webContentsId: 100, url: pathToFileURL(source).href, active: true },
+    ]);
+    await host.closeTab(result.tabId!);
+    expect(previews.slice(-2)).toEqual([
+      { webContentsId: 100, url: pathToFileURL(page).href, active: false },
+      { webContentsId: 100, url: pathToFileURL(source).href, active: false },
+    ]);
+  });
+
   it("loadURL 失败：返回 ok:false + error，标签状态记为失败而不是静默空白", async () => {
     const { host } = makeHost({
       createView: (): HostView =>

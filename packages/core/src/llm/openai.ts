@@ -75,6 +75,8 @@ export interface OpenAiClientOptions {
   maxRetries?: number;
   /** 自定义请求头（会在默认头之后合并，可用于代理鉴权/UA）。 */
   headers?: Record<string, string>;
+  /** 屏幕模型等隐私通道可设 error，拒绝静默跟随重定向到新端点。 */
+  redirect?: "follow" | "manual" | "error";
   /** 每次 HTTP 请求前解析请求头（用于 {{sessionId}} 等模板变量；静态 headers 之后合并）。 */
   resolveHeaders?: () => Record<string, string>;
 }
@@ -291,6 +293,7 @@ export function createOpenAiClient(opts: OpenAiClientOptions): LlmClient {
           ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
         }),
         signal: controller.signal,
+        ...(opts.redirect ? { redirect: opts.redirect } : {}),
       });
       clearTimeout(firstByteTimer);
 

@@ -114,6 +114,15 @@ export class CheckpointStore {
     this.prune(sid);
   }
 
+  /** 当前回合的检查点 id；仅当已经捕获到文件快照时返回。 */
+  activeId(sessionId: string): string | null {
+    const sid = sessionId || "default";
+    const id = this.active.get(sid);
+    if (!id) return null;
+    const manifest = this.readManifest(sid, id);
+    return manifest && manifest.files.length > 0 ? id : null;
+  }
+
   /**
    * 写入前记录：同一回合内同一文件只记第一次（保留回合开始前的内容）。
    * 返回是否真的产生了快照（内容未变的覆盖不产生冗余备份）。

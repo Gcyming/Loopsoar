@@ -40,6 +40,7 @@
     "./loop":    "./dist/loop/index.js",
     "./engine":    "./dist/engine/index.js",
     "./browser":    "./dist/browser/index.js",
+    "./screen":     "./dist/screen/index.js",
     "./toolPolicy":    "./dist/toolPolicy.js",
     "./approval":    "./dist/approval.js",
     "./device":      "./dist/device/index.js",

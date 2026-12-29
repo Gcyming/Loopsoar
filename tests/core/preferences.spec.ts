@@ -39,6 +39,13 @@ describe("通用偏好", () => {
     // 旧版本 DuckDuckGo 配置在合并时迁移为 Bing，不应把整份偏好判非法
     expect(mergePreferences({ searchEngine: "duckduckgo" }).searchEngine).toBe("bing");
   });
+
+  it("桌面屏幕操作总开关默认开启，显式关闭可持久化并由契约校验", () => {
+    expect(DEFAULT_PREFERENCES.desktopScreenOperationEnabled).toBe(true);
+    expect(mergePreferences({}).desktopScreenOperationEnabled).toBe(true);
+    expect(mergePreferences({ desktopScreenOperationEnabled: false }).desktopScreenOperationEnabled).toBe(false);
+    expect(() => mergePreferences({ desktopScreenOperationEnabled: "off" })).toThrow(/偏好配置非法/);
+  });
 });
 
 describe("权限策略", () => {

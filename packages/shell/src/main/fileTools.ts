@@ -16,7 +16,7 @@ const MAX_OLD_BYTES = 200_000;
 const DIFF_OPEN = "[__loops_diff__]";
 const DIFF_CLOSE = "[/__loops_diff__]";
 
-export function encodeMarker(payload: { path: string; oldText: string; newText: string }): string {
+export function encodeMarker(payload: { path: string; oldText: string; newText: string; checkpointId?: string }): string {
   return `${DIFF_OPEN}${Buffer.from(JSON.stringify(payload), "utf8").toString("base64")}${DIFF_CLOSE}`;
 }
 
@@ -83,10 +83,16 @@ export function registerFileTools(
         // 回合级快照：只记第一次写入前的旧内容，回滚 = 回到本回合开始前。
         // 内容没变的覆盖不备份（capture 内部判定）。
         checkpoints?.capture(ctx.sessionId ?? "default", resolved.target, resolved.rel, next);
+        const checkpointId = checkpoints?.activeId(ctx.sessionId ?? "default") ?? undefined;
         fs.mkdirSync(path.dirname(resolved.target), { recursive: true });
         fs.writeFileSync(resolved.target, next, "utf8");
         const stat = diffStat(old, next);
-        const marker = encodeMarker({ path: resolved.rel, oldText: old, newText: next });
+        const marker = encodeMarker({
+          path: resolved.rel,
+          oldText: old,
+          newText: next,
+          ...(checkpointId ? { checkpointId } : {}),
+        });
         return {
           ok: true,
           content: `已写入 ${resolved.rel}（+${stat.add} −${stat.del} 行，${next.length} 字符）\n${marker}`,

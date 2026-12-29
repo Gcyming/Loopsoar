@@ -62,4 +62,11 @@ describe("模型菜单交互守卫", () => {
     expect(composer).toContain("onReasoningEffortChange={(effort) => {")
     expect(composer).toMatch(/onReasoningEffortChange\(effort\);\s+onCloseModelMenu\(\);/)
   })
+
+  it("点击内置智能体的模型时同步把它设为当前执行者", () => {
+    const menu = read("packages/ui/src/ModelMenu.tsx")
+    const builtin = menu.slice(menu.indexOf("renderBuiltinModels={(agentId)"), menu.indexOf("itemStyle={props.styles.modelMenuItem}"))
+    expect(builtin).toContain("chooseBuiltinModel(")
+    expect(builtin).toContain("agentId")
+  })
 })

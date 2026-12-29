@@ -13,6 +13,7 @@ export interface FileDiff {
   path: string;
   oldText: string;
   newText: string;
+  checkpointId?: string;
 }
 
 export interface DiffLine {
@@ -27,6 +28,7 @@ export interface ProductFile {
   del: number;
   oldText: string;
   newText: string;
+  checkpointId?: string;
 }
 
 const DIFF_OPEN = "[__loops_diff__]";
@@ -91,7 +93,12 @@ export function parseDiffResult(result: string | undefined): { clean: string; di
     }
     return {
       clean,
-      diff: { path: parsed.path.replace(/\\/g, "/"), oldText: parsed.oldText, newText: parsed.newText },
+      diff: {
+        path: parsed.path.replace(/\\/g, "/"),
+        oldText: parsed.oldText,
+        newText: parsed.newText,
+        ...(typeof parsed.checkpointId === "string" && parsed.checkpointId ? { checkpointId: parsed.checkpointId } : {}),
+      },
     };
   } catch {
     return { clean, diff: null };
@@ -149,26 +156,167 @@ export function diffStat(lines: DiffLine[]): { add: number; del: number } {
   };
 }
 
+export interface FocusedDiff {
+  segments: FocusedDiffSegment[];
+  totalChanged: number;
+  omitted: number;
+  contextLines: number;
+}
+
+export interface FocusedDiffChangedSegment {
+  kind: "changed";
+  id: string;
+  lines: DiffLine[];
+}
+
+export interface FocusedDiffContextSegment {
+  kind: "context";
+  id: string;
+  lines: DiffLine[];
+  count: number;
+}
+
+export type FocusedDiffSegment = FocusedDiffChangedSegment | FocusedDiffContextSegment;
+
+/**
+ * 悬浮预览的聚焦 diff：保留增删行，并把连续未改动行归并成可展开的上下文功能项。
+ * 过长时只截断改动行；截断位置之前紧邻的上下文仍会保留，避免改动块悬空。
+ */
+export function focusedDiffLines(oldText: string, newText: string, maxLines = 24): FocusedDiff {
+  const all = diffLines(oldText, newText);
+  const runs: Array<{ kind: "changed" | "context"; lines: DiffLine[] }> = [];
+  for (const line of all) {
+    const kind = line.op === "=" ? "context" : "changed";
+    const last = runs[runs.length - 1];
+    if (last?.kind === kind) last.lines.push(line);
+    else runs.push({ kind, lines: [line] });
+  }
+
+  const limit = Math.max(0, Math.floor(maxLines));
+  const includedByRun = new Map<number, number>();
+  let remaining = limit;
+  let totalChanged = 0;
+  let includedChanged = 0;
+  let lastIncludedRun = -1;
+  runs.forEach((run, index) => {
+    if (run.kind !== "changed") return;
+    totalChanged += run.lines.length;
+    if (remaining <= 0) return;
+    const take = Math.min(remaining, run.lines.length);
+    includedByRun.set(index, take);
+    includedChanged += take;
+    remaining -= take;
+    lastIncludedRun = index;
+  });
+
+  const segments: FocusedDiffSegment[] = [];
+  let contextLines = 0;
+  let segmentIndex = 0;
+  const pushContext = (lines: DiffLine[]): void => {
+    const last = segments[segments.length - 1];
+    if (last?.kind === "context") {
+      last.lines.push(...lines);
+      last.count = last.lines.length;
+    } else {
+      segments.push({
+        kind: "context",
+        id: `context-${segmentIndex++}`,
+        lines: [...lines],
+        count: lines.length,
+      });
+    }
+    contextLines += lines.length;
+  };
+
+  if (lastIncludedRun >= 0) {
+    const trailingContext = runs[lastIncludedRun + 1]?.kind === "context" ? lastIncludedRun + 1 : lastIncludedRun;
+    for (let index = 0; index <= trailingContext; index += 1) {
+      const run = runs[index];
+      if (run.kind === "context") {
+        pushContext(run.lines);
+        continue;
+      }
+      const take = includedByRun.get(index) ?? 0;
+      if (take > 0) {
+        segments.push({
+          kind: "changed",
+          id: `changed-${segmentIndex++}`,
+          lines: run.lines.slice(0, take),
+        });
+      }
+    }
+  }
+
+  return {
+    segments,
+    totalChanged,
+    omitted: Math.max(0, totalChanged - includedChanged),
+    contextLines,
+  };
+}
+
+/** 聚焦预览中每个未改动上下文分组独立开合；返回新 Set，避免修改 React state。 */
+export function toggleFocusedContext(current: ReadonlySet<string>, id: string): Set<string> {
+  const next = new Set(current);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  return next;
+}
+
+/** 管理页标签承载的产物详情快照（nonce 让同一组文件也能打开多个独立详情页）。 */
+export interface ArtifactPageRequest {
+  products: ProductFile[];
+  activePath: string;
+  nonce: number;
+}
+
 /** 产物：file_write 类工具结果里的 diff 标记 → 文件卡片数据。 */
 export function collectProducts(timeline: TimelineStep[]): ProductFile[] {
-  const products: ProductFile[] = [];
-  const seen = new Set<string>();
+  const products = new Map<string, ProductFile>();
   for (const step of timeline) {
     if (step.kind !== "tool" || !step.result) continue;
     const { diff } = parseDiffResult(step.result);
-    if (!diff || seen.has(diff.path)) continue;
-    seen.add(diff.path);
-    const lines = diffLines(diff.oldText, diff.newText);
+    if (!diff || diff.oldText === diff.newText) continue;
+    const previous = products.get(diff.path);
+    const oldText = previous?.oldText ?? diff.oldText;
+    const lines = diffLines(oldText, diff.newText);
     const stat = diffStat(lines);
-    products.push({
+    const checkpointId = diff.checkpointId ?? previous?.checkpointId;
+    products.set(diff.path, {
       path: diff.path,
       label: diff.path.split(/[\\/]/).pop() ?? diff.path,
       ...stat,
-      oldText: diff.oldText,
+      oldText,
       newText: diff.newText,
+      ...(checkpointId ? { checkpointId } : {}),
     });
   }
-  return products;
+  return [...products.values()];
+}
+
+export interface ProductSummary {
+  totalAdd: number;
+  totalDel: number;
+  ordered: ProductFile[];
+  featured: ProductFile[];
+  hiddenCount: number;
+}
+
+/** 产物汇总：按改动量挑核心文件；其余保持稳定顺序并折叠。 */
+export function summarizeProducts(products: ProductFile[], featuredCount = 3): ProductSummary {
+  const ranked = products
+    .map((product, index) => ({ product, index, score: product.add + product.del }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map((entry) => entry.product);
+  const limit = Math.max(0, Math.floor(featuredCount));
+  const featured = ranked.slice(0, limit);
+  return {
+    totalAdd: products.reduce((sum, product) => sum + product.add, 0),
+    totalDel: products.reduce((sum, product) => sum + product.del, 0),
+    ordered: ranked,
+    featured,
+    hiddenCount: Math.max(0, ranked.length - featured.length),
+  };
 }
 
 export interface ReferenceGroups {

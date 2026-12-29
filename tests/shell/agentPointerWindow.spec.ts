@@ -15,6 +15,8 @@ interface FakeWindow extends PointerWindowLike {
   hidden: boolean;
   ignored: boolean;
   scripts: string[];
+  alwaysOnTopCalls: Array<[boolean, string | undefined]>;
+  topMoves: number;
 }
 
 function makeFakeWindow(): FakeWindow {
@@ -24,6 +26,8 @@ function makeFakeWindow(): FakeWindow {
     hidden: false,
     ignored: false,
     scripts: [],
+    alwaysOnTopCalls: [],
+    topMoves: 0,
     setBounds(bounds) {
       win.bounds = bounds;
     },
@@ -40,7 +44,12 @@ function makeFakeWindow(): FakeWindow {
     setIgnoreMouseEvents(ignore) {
       win.ignored = ignore;
     },
-    moveTop() {},
+    setAlwaysOnTop(flag, level) {
+      win.alwaysOnTopCalls.push([flag, level]);
+    },
+    moveTop() {
+      win.topMoves += 1;
+    },
     destroy() {},
     webContents: {
       async executeJavaScript(code: string) {
@@ -52,7 +61,7 @@ function makeFakeWindow(): FakeWindow {
   return win;
 }
 
-function makeController() {
+function makeController(exclusiveTopmost = false) {
   const wins: FakeWindow[] = [];
   const timers = new Map<number, () => void>();
   let seq = 0;
@@ -63,6 +72,7 @@ function makeController() {
       return win;
     },
     idleHideMs: 1000,
+    exclusiveTopmost,
     setTimeoutFn: (callback) => {
       seq += 1;
       timers.set(seq, callback);
@@ -75,10 +85,9 @@ function makeController() {
   return { controller, wins, timers };
 }
 
-/** 等 loadURL 的 then 链跑完（两次微任务）。 */
+/** 等 loadURL / 串行 executeJavaScript 链跑完。 */
 async function settle(): Promise<void> {
-  await Promise.resolve();
-  await Promise.resolve();
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
 describe("覆盖指针 · 文档与素材", () => {
@@ -159,5 +168,42 @@ describe("覆盖指针 · 生命周期", () => {
 
     controller.setArea(null);
     expect(wins[0].hidden).toBe(true);
+  });
+
+  it("外部 Windows 窗口覆盖层使用更高置顶带，避免被 TopMost 目标窗口压住", async () => {
+    const { controller, wins } = makeController(true);
+    controller.hold(true);
+    controller.setArea({ x: 10, y: 20, width: 300, height: 200 });
+    await settle();
+    expect(wins[0].alwaysOnTopCalls).toContainEqual([true, "screen-saver"]);
+    expect(wins[0].topMoves).toBeGreaterThanOrEqual(1);
+  });
+
+  it("settle 等待覆盖层完成当前位移后才放行输入", async () => {
+    const { controller, wins } = makeController();
+    controller.setArea({ x: 0, y: 0, width: 300, height: 200 });
+    controller.moveTo(80, 60);
+    await settle();
+    let releaseMotion!: () => void;
+    wins[0].webContents.executeJavaScript = (code: string) => {
+      if (code.includes("__lsPointerSettled")) {
+        return new Promise((resolve) => {
+          releaseMotion = () => resolve(true);
+        });
+      }
+      wins[0].scripts.push(code);
+      return Promise.resolve(true);
+    };
+    controller.moveTo(180, 120);
+    controller.highlight({ x: 140, y: 90, width: 80, height: 40 });
+    let done = false;
+    const pending = controller.settle!().then(() => {
+      done = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(done).toBe(false);
+    releaseMotion();
+    await pending;
+    expect(done).toBe(true);
   });
 });

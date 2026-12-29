@@ -448,6 +448,11 @@ export const SETTINGS_I18N: Record<string, { zh: string; en: string }> = {
     zh: "登录、支付、不可撤销的提交等敏感步骤强制二次确认（默认开启；关闭后仍遵守上面的类别策略与危险操作确认）",
     en: "Force a second confirmation for sensitive steps such as sign-in, payment and irreversible submits (on by default; category policy and dangerous-operation confirmation still apply when off)",
   },
+  "settings.permissions.desktopScreenOperation": { zh: "桌面屏幕操作", en: "Desktop screen operation" },
+  "settings.permissions.desktopScreenOperationHint": {
+    zh: "总开关。关闭后，Windows 桌面上的屏幕观察、引导、代操作及相关请求一律停止；内置浏览器的屏幕操作不受影响。",
+    en: "Master switch. When off, screen observation, guidance, operation and related requests for Windows desktops are disabled; screen operation in the built-in browser is unaffected.",
+  },
 
   /* ── 供应商 ── */
   "settings.providers.head": { zh: "供应商", en: "Providers" },

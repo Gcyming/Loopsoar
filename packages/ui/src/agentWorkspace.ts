@@ -10,6 +10,19 @@ import type { TabState } from "./types.js";
 /** 浏览器宿主用这个哨兵表示当前显示的是全局用户标签组。 */
 export const USER_TABS_VISIBLE_SESSION = "__user_tabs__";
 
+/** 当前可见组是否属于某个任务工作区（即使任务列表暂时还没刷新出来）。 */
+export function isVisibleTaskSession(visibleSession: string | null | undefined): boolean {
+  return Boolean(visibleSession && visibleSession !== USER_TABS_VISIBLE_SESSION);
+}
+
+/** 退出任务时，活动用户标签若仍绑定该任务，必须先解绑，避免恢复逻辑把界面拉回任务。 */
+export function shouldDetachTaskBinding(
+  tabSessionId: string | undefined,
+  leavingSessionId: string | null | undefined,
+): boolean {
+  return Boolean(tabSessionId && leavingSessionId && tabSessionId === leavingSessionId);
+}
+
 /**
  * 顶栏「＋」只有在真正进入任务工作区时才创建任务内 Agent 页。
  * 只要当前可见组仍是用户标签，即使系统里存在任务工作区，也必须新建普通标签页。

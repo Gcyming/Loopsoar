@@ -43,6 +43,8 @@ export interface AnthropicClientOptions {
   maxRetries?: number;
   /** 自定义请求头（会在默认头之后合并）。 */
   headers?: Record<string, string>;
+  /** 屏幕模型等隐私通道可设 error，拒绝静默跟随重定向到新端点。 */
+  redirect?: "follow" | "manual" | "error";
   /** 每次 HTTP 请求前解析请求头（模板变量；在静态 headers 之后合并）。 */
   resolveHeaders?: () => Record<string, string>;
 }
@@ -226,6 +228,7 @@ export function createAnthropicClient(opts: AnthropicClientOptions): LlmClient {
         },
         body: JSON.stringify(body),
         signal: controller.signal,
+        ...(opts.redirect ? { redirect: opts.redirect } : {}),
       });
       // 已拿到响应头：首包计时结束；后面由「空闲计时器」接管（每次读到数据重置）。
       clearTimeout(firstByteTimer);

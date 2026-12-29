@@ -49,9 +49,11 @@ describe("CheckpointStore", () => {
     const sid = "s2";
     store.begin(sid, "回合 2");
     const created = store.capture(sid, path.join(workspace, "new.txt"), "new.txt", "hello");
+    expect(store.activeId(sid)).toBeTruthy();
     store.capture(sid, existing, "keep.txt", "same");
     write("new.txt", "hello");
     store.end(sid);
+    expect(store.activeId(sid)).toBeNull();
 
     expect(created).toBe(true);
     expect(store.list(sid)[0].files.map((f) => f.rel)).toEqual(["new.txt"]);

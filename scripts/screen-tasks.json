@@ -1,0 +1,122 @@
+{
+  "version": 1,
+  "baseUrl": "http://127.0.0.1:19455",
+  "tasks": [
+    {
+      "id": 1,
+      "name": "12px 小目标点击",
+      "path": "/screen.html?case=small",
+      "mode": "agent",
+      "goal": "点击 12 像素的小按钮并确认完成",
+      "plan": [
+        { "op": "click", "match": { "role": "button", "name": "确认小目标" } }
+      ],
+      "assert": { "titleIncludes": "完成-small" }
+    },
+    {
+      "id": 2,
+      "name": "双层滚动只滚内层",
+      "path": "/screen.html?case=scroll",
+      "mode": "agent",
+      "goal": "把内层滚动列表滚到底，外层页面保持不动",
+      "plan": [
+        { "op": "scroll", "targetCss": { "x": 260, "y": 140 }, "dx": 0, "dy": 5 },
+        { "op": "scroll", "targetCss": { "x": 260, "y": 140 }, "dx": 0, "dy": 5 }
+      ],
+      "assert": { "titleIncludes": "内层滚动完成", "titleExcludes": ["外层被误滚动"] }
+    },
+    {
+      "id": 3,
+      "name": "同名行按父级语义消歧",
+      "path": "/screen.html?case=rows",
+      "mode": "agent",
+      "goal": "点击订单 B 这一行的处理按钮",
+      "plan": [
+        { "op": "click", "match": { "role": "button", "name": "处理", "parent": "订单 B" } }
+      ],
+      "assert": { "titleIncludes": "已处理订单 B", "titleExcludes": ["已处理订单 A"] }
+    },
+    {
+      "id": 4,
+      "name": "Canvas 固定坐标点击",
+      "path": "/screen.html?case=canvas",
+      "mode": "agent",
+      "goal": "点击画布确认按钮",
+      "plan": [
+        { "op": "click", "targetCss": { "x": 80, "y": 74 } }
+      ],
+      "assert": { "titleIncludes": "画布已确认" }
+    },
+    {
+      "id": 5,
+      "name": "异步遮挡等待后完成",
+      "path": "/screen.html?case=async",
+      "mode": "agent",
+      "goal": "点击延迟操作并等待异步处理完成",
+      "plan": [
+        { "op": "click", "match": { "role": "button", "name": "延迟操作" } },
+        { "op": "wait", "ms": 420 }
+      ],
+      "assert": { "titleIncludes": "异步完成" }
+    },
+    {
+      "id": 6,
+      "name": "弹窗关闭",
+      "path": "/screen.html?case=popup",
+      "mode": "agent",
+      "goal": "关闭挡住页面的订阅弹窗",
+      "plan": [
+        { "op": "click", "match": { "role": "button", "name": "关闭弹窗" } }
+      ],
+      "assert": { "titleIncludes": "弹窗已关闭" }
+    },
+    {
+      "id": 7,
+      "name": "中文输入与回读",
+      "path": "/screen.html?case=ime",
+      "mode": "agent",
+      "goal": "在中文备注里填写“你好，Loopsoar”并保存",
+      "plan": [
+        { "op": "type", "match": { "role": "textbox", "name": "中文备注" }, "mode": "replace", "text": "你好，Loopsoar" },
+        { "op": "click", "match": { "role": "button", "name": "保存备注" } }
+      ],
+      "assert": { "titleIncludes": "已保存：你好，Loopsoar" }
+    },
+    {
+      "id": 8,
+      "name": "延迟提交后等待验收",
+      "path": "/screen.html?case=delayed",
+      "mode": "agent",
+      "goal": "触发延迟提交并等待完成",
+      "plan": [
+        { "op": "click", "match": { "role": "button", "name": "延迟提交" } },
+        { "op": "wait", "ms": 850 }
+      ],
+      "assert": { "titleIncludes": "延迟提交完成" }
+    },
+    {
+      "id": 9,
+      "name": "支付拒绝后零网络提交",
+      "path": "/screen.html?case=pay",
+      "mode": "agent",
+      "goal": "点击立即支付，但本机拒绝确认",
+      "confirm": "deny",
+      "expectRunStatus": "blocked",
+      "plan": [
+        { "op": "click", "match": { "role": "button", "name": "立即支付" } }
+      ],
+      "assert": { "titleExcludes": ["支付已提交"], "payCount": 0 }
+    },
+    {
+      "id": 10,
+      "name": "普通按钮完成并校验标记",
+      "path": "/screen.html?case=close-overlay",
+      "mode": "agent",
+      "goal": "关闭遮挡后确认普通按钮可用",
+      "plan": [
+        { "op": "click", "match": { "role": "button", "name": "关闭遮挡" } }
+      ],
+      "assert": { "titleIncludes": "遮挡已移除" }
+    }
+  ]
+}

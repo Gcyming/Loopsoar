@@ -13,6 +13,7 @@ import { BRAND } from "./theme.js";
 import TopicRail from "./TopicRail.js";
 import ChatMessageView, { type ChatMessageViewProps } from "./ChatMessageView.js";
 import type { ChatMessage } from "./chatStreamState.js";
+import type { ProductFile } from "./artifacts.js";
 import { decideFollow, hasInnerScroller, shouldRestickAfterResize, type ScrollBox , shouldIdleFollow } from "./scrollFollow.js";
 import { useT } from "./i18n.js";
 import QuoteToolbar, { type QuoteToolbarAnchor } from "./QuoteToolbar.js";
@@ -24,9 +25,13 @@ type MessageActions = {
   onRegenerate: (id: string) => void;
   onFork: (id: string) => void;
   onOpenUrl: (url: string) => void;
+  onOpenArtifactDetail?: (products: ProductFile[], activePath: string) => void;
 };
 
-type MessageRowProps = Omit<ChatMessageViewProps, "onToggleThinking" | "onRollback" | "onRegenerate" | "onFork" | "onOpenUrl"> & {
+type MessageRowProps = Omit<
+  ChatMessageViewProps,
+  "onToggleThinking" | "onRollback" | "onRegenerate" | "onFork" | "onOpenUrl" | "onOpenArtifactDetail"
+> & {
   actions: React.MutableRefObject<MessageActions>;
 };
 
@@ -51,6 +56,9 @@ const MessageRow = React.memo(function MessageRow({
   const onOpenUrl = React.useCallback((url: string): void => {
     actions.current.onOpenUrl(url);
   }, [actions]);
+  const onOpenArtifactDetail = React.useCallback((products: ProductFile[], activePath: string): void => {
+    actions.current.onOpenArtifactDetail?.(products, activePath);
+  }, [actions]);
   return (
     <ChatMessageView
       {...props}
@@ -60,6 +68,7 @@ const MessageRow = React.memo(function MessageRow({
       onRegenerate={onRegenerate}
       onFork={onFork}
       onOpenUrl={onOpenUrl}
+      onOpenArtifactDetail={onOpenArtifactDetail}
     />
   );
 }, (prev, next) =>
@@ -92,6 +101,7 @@ export interface MessageListProps {
   onRegenerate: (id: string) => void;
   onFork: (id: string) => void;
   onOpenUrl: (url: string) => void;
+  onOpenArtifactDetail?: (products: ProductFile[], activePath: string) => void;
   /** 选中一段话后「引用」：把引用块交给 App 写进输入框。 */
   onQuote?: (quote: QuotePayload, quoteText: string) => void;
   onNotice?: (text: string) => void;
@@ -113,6 +123,7 @@ export default function MessageList({
   onRegenerate,
   onFork,
   onOpenUrl,
+  onOpenArtifactDetail,
   onQuote,
   onNotice,
 }: MessageListProps): React.ReactElement {
@@ -123,8 +134,9 @@ export default function MessageList({
     onRegenerate,
     onFork,
     onOpenUrl,
+    onOpenArtifactDetail,
   });
-  actionsRef.current = { onToggleThinking, onRollback, onRegenerate, onFork, onOpenUrl };
+  actionsRef.current = { onToggleThinking, onRollback, onRegenerate, onFork, onOpenUrl, onOpenArtifactDetail };
   const scrollerRef = React.useRef<HTMLDivElement | null>(null);
   const atBottomRef = React.useRef(true);
   const [atBottom, setAtBottom] = React.useState(true);

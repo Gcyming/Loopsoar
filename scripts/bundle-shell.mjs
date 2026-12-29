@@ -75,6 +75,7 @@ console.log(`bundle 完成：packages/shell/dist/main.bundle.mjs（${(bytes / 10
 mkdirSync("packages/shell/dist", { recursive: true });
 copyFileSync("packages/shell/src/main/extensionWorker.mjs", "packages/shell/dist/extensionWorker.mjs");
 copyFileSync("packages/shell/src/main/scriptLoopWorker.mjs", "packages/shell/dist/scriptLoopWorker.mjs");
+copyFileSync("packages/shell/src/main/screen/frameWorker.mjs", "packages/shell/dist/frameWorker.mjs");
 console.log("worker 完成：packages/shell/dist/extensionWorker.mjs");
 
 // Loopsoar Shell（lsh）：终端档位的运行时，必须独立成文件（由 Electron 以 Node 身份 spawn）。

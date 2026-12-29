@@ -82,6 +82,8 @@ export const EVENTS = [
   "ui:notice",
   /** 自动更新状态变化（idle/checking/available/downloading/downloaded/error/disabled）。 */
   "update:state",
+  /** 本机屏幕操作状态（仅主窗口 owner 接收；不含原始帧、文本、URL 或坐标）。 */
+  "screen:status",
 ] as const;
 
 /** Type for event names (string literal union). */

@@ -20,6 +20,10 @@ export interface QuotePayload {
   messageId?: string;
 }
 
+export type QuotedMessageSegment =
+  | { kind: "quote"; text: string; source: string }
+  | { kind: "text"; text: string };
+
 /** 单次引用最多携带的字符数：整段复制会把输入框塞满，也会浪费上下文。 */
 export const QUOTE_MAX_CHARS = 4000;
 
@@ -88,4 +92,50 @@ export function buildQuoteText(
     .join("\n");
   const source = quote.role === "user" ? labels.fromUser : labels.fromAssistant;
   return `${quoted}\n\n—— ${source}\n\n`;
+}
+
+/**
+ * 把发送后的“引用块 + 来源 + 用户正文”还原成结构化展示。
+ * 模型输入仍保留标准 Markdown；渲染层不再把 `>` 与来源横线当普通文字露出来。
+ */
+export function parseQuotedMessage(text: string): QuotedMessageSegment[] {
+  const lines = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const segments: QuotedMessageSegment[] = [];
+  let textLines: string[] = [];
+  const flushText = (): void => {
+    const value = textLines.join("\n").trim();
+    if (value) segments.push({ kind: "text", text: value });
+    textLines = [];
+  };
+  let i = 0;
+  while (i < lines.length) {
+    const first = /^\s*>\s?(.*)$/.exec(lines[i]);
+    if (!first) {
+      textLines.push(lines[i]);
+      i += 1;
+      continue;
+    }
+    let j = i;
+    const quoted: string[] = [];
+    while (j < lines.length) {
+      const match = /^\s*>\s?(.*)$/.exec(lines[j]);
+      if (!match) break;
+      quoted.push(match[1]);
+      j += 1;
+    }
+    let k = j;
+    while (k < lines.length && !lines[k].trim()) k += 1;
+    const source = k < lines.length ? /^\s*——\s*(.+?)\s*$/.exec(lines[k]) : null;
+    if (!source) {
+      for (let p = i; p < j; p += 1) textLines.push(lines[p]);
+      i = j;
+      continue;
+    }
+    flushText();
+    segments.push({ kind: "quote", text: quoted.join("\n"), source: source[1] });
+    i = k + 1;
+    while (i < lines.length && !lines[i].trim()) i += 1;
+  }
+  flushText();
+  return segments;
 }

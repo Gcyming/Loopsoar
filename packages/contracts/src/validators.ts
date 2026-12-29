@@ -134,6 +134,12 @@ export const ChatRollbackSchema = z.object({
   keepCount: z.number().int().min(0).max(10_000),
   sessionId: SessionIdSchema.optional(),
 });
+
+/** 产物卡撤销：恢复某个回合检查点写过的文件（缺省当前会话）。 */
+export const ChatRestoreFilesSchema = z.object({
+  checkpointId: z.string().trim().min(1).max(120),
+  sessionId: SessionIdSchema.optional(),
+});
 /**
  * 会话分支：把源会话的前 keepCount 条消息复制成一个新会话（从指定阶段另开一方向）。
  * 不继承运行态（allow-session 白名单、流、压缩状态），消息前缀逐条一致。
@@ -854,6 +860,11 @@ export const PreferencesSchema = z.object({
   extensionsRegistryPublicKey: z.string().max(2_000).optional(),
   /** 敏感步骤（登录/支付/不可撤销操作）是否始终强制人工确认（默认 true，写死规则兜底）。 */
   sensitiveAlwaysConfirm: z.boolean().optional(),
+  /**
+   * 桌面屏幕操作总开关（Windows 桌面观察/引导/代操作）。
+   * 关闭时阻止所有非浏览器屏幕任务；内置浏览器的屏幕操作不受此开关影响。
+   */
+  desktopScreenOperationEnabled: z.boolean().optional(),
   /**
    * 器魂总开关（默认开）。
    *

@@ -10,7 +10,13 @@
   "exports": {
     ".": "./dist/index.js",
     "./events": "./dist/events.js",
-    "./chat": "./dist/chat.js"
+    "./chat": "./dist/chat.js",
+    "./screenPolicy": "./dist/screenPolicy.js",
+    "./screenRun": "./dist/screenRun.js",
+    "./screenPlanner": "./dist/screenPlanner.js",
+    "./screenProgress": "./dist/screenProgress.js",
+    "./screenTransfer": "./dist/screenTransfer.js",
+    "./screenMetrics": "./dist/screenMetrics.js"
   },
   "dependencies": {
     "loopsoar-core": "workspace:*",

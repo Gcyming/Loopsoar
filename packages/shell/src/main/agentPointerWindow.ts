@@ -20,6 +20,7 @@ export interface PointerWindowLike {
   showInactive(): void;
   hide(): void;
   setIgnoreMouseEvents(ignore: boolean): void;
+  setAlwaysOnTop?(flag: boolean, level?: string): void;
   moveTop?(): void;
   isDestroyed?(): boolean;
   destroy(): void;
@@ -47,6 +48,8 @@ export interface AgentPointerWindowDeps {
   idleHideMs?: number;
   setTimeoutFn?: (callback: () => void, ms: number) => unknown;
   clearTimeoutFn?: (handle: unknown) => void;
+  /** 外部窗口覆盖层使用更高置顶带，避免被同样 TopMost 的目标窗口压在后面。 */
+  exclusiveTopmost?: boolean;
 }
 
 export interface AgentPointerController {
@@ -67,6 +70,8 @@ export interface AgentPointerController {
   hold(active: boolean): void;
   /** 立即隐藏（stop/会话切换）。 */
   hide(): void;
+  /** 等待最近一次指针/高亮状态真正落定（含位移动画）。 */
+  settle?(): Promise<void>;
   destroy(): void;
 }
 
@@ -160,8 +165,15 @@ export function buildPointerHtml(): string {
         let chipSeq = 0;
         let chipTimer = 0;
         let animFrame = 0;
+        let settleWaiters = [];
         let curX = null;
         let curY = null;
+        const finishGlide = () => {
+          if (!settleWaiters.length) return;
+          const waiters = settleWaiters;
+          settleWaiters = [];
+          for (const done of waiters) done();
+        };
         const place = (node, x, y) => { node.style.left = x + 'px'; node.style.top = y + 'px'; };
         /**
          * 平滑移动：按距离取 180–420ms 的缓动（easeOutCubic），跨页长距离也不会「瞬移」。
@@ -171,6 +183,7 @@ export function buildPointerHtml(): string {
           const tx = targetX - ${CURSOR_OFFSET};
           const ty = targetY - ${CURSOR_OFFSET};
           if (curX === null || curY === null) {
+            finishGlide();
             curX = tx; curY = ty;
             cursor.style.transform = 'translate3d(' + tx + 'px,' + ty + 'px,0)';
             return;
@@ -178,6 +191,7 @@ export function buildPointerHtml(): string {
           const fromX = curX;
           const fromY = curY;
           const dist = Math.hypot(tx - fromX, ty - fromY);
+          finishGlide();
           if (dist < 1) { curX = tx; curY = ty; return; }
           if (animFrame) cancelAnimationFrame(animFrame);
           const duration = Math.min(260, Math.max(140, dist * 0.35));
@@ -189,9 +203,13 @@ export function buildPointerHtml(): string {
             curY = fromY + (ty - fromY) * eased;
             cursor.style.transform = 'translate3d(' + curX + 'px,' + curY + 'px,0)';
             if (t < 1) animFrame = requestAnimationFrame(step);
-            else { animFrame = 0; curX = tx; curY = ty; }
+            else { animFrame = 0; curX = tx; curY = ty; finishGlide(); }
           };
           animFrame = requestAnimationFrame(step);
+        };
+        window.__lsPointerSettled = () => {
+          if (!animFrame) return Promise.resolve(true);
+          return new Promise((resolve) => settleWaiters.push(resolve));
         };
         window.__lsPointer = (state) => {
           const s = state || {};
@@ -266,6 +284,8 @@ export function createAgentPointerWindow(deps: AgentPointerWindowDeps): AgentPoi
   let hideTimer: unknown = null;
   let held = false;
   let everMoved = false;
+  let readyPromise: Promise<void> = Promise.resolve();
+  let lastFlush: Promise<void> = Promise.resolve();
   /** 窗口当前是否可见 / 上次应用的几何：避免每次动作都 showInactive + setBounds（会闪）。 */
   let windowVisible = false;
   let appliedArea: PointerRect | null = null;
@@ -296,7 +316,11 @@ export function createAgentPointerWindow(deps: AgentPointerWindowDeps): AgentPoi
       pending = state;
       return;
     }
-    void target.webContents.executeJavaScript(`window.__lsPointer && window.__lsPointer(${JSON.stringify(state)})`).catch(() => undefined);
+    const code = `window.__lsPointer && window.__lsPointer(${JSON.stringify(state)})`;
+    lastFlush = lastFlush
+      .then(() => target.webContents.executeJavaScript(code))
+      .then(() => undefined)
+      .catch(() => undefined);
   };
 
   const ensure = (): PointerWindowLike | null => {
@@ -321,7 +345,7 @@ export function createAgentPointerWindow(deps: AgentPointerWindowDeps): AgentPoi
     });
     ready = false;
     const load = win.loadURL(buildPointerHtml());
-    Promise.resolve(load)
+    readyPromise = Promise.resolve(load)
       .catch(() => undefined)
       .then(() => {
         const target = alive();
@@ -332,11 +356,25 @@ export function createAgentPointerWindow(deps: AgentPointerWindowDeps): AgentPoi
         } catch {
           // 平台不支持时忽略：覆盖窗口仍可工作，只是用户点击会被挡（Windows/macOS 均支持）。
         }
-        if (area) target.showInactive();
+        if (area) {
+          target.showInactive();
+          if (deps.exclusiveTopmost) {
+            try {
+              target.setAlwaysOnTop?.(true, "screen-saver");
+              target.moveTop?.();
+            } catch {
+              // 保持普通 alwaysOnTop。
+            }
+          }
+        }
         if (pending) {
           const state = pending;
           pending = null;
-          void target.webContents.executeJavaScript(`window.__lsPointer && window.__lsPointer(${JSON.stringify(state)})`).catch(() => undefined);
+          const code = `window.__lsPointer && window.__lsPointer(${JSON.stringify(state)})`;
+          lastFlush = lastFlush
+            .then(() => target.webContents.executeJavaScript(code))
+            .then(() => undefined)
+            .catch(() => undefined);
         }
       });
     return win;
@@ -357,6 +395,14 @@ export function createAgentPointerWindow(deps: AgentPointerWindowDeps): AgentPoi
     if (!windowVisible) {
       target.setIgnoreMouseEvents(true);
       target.showInactive();
+      if (deps.exclusiveTopmost) {
+        try {
+          target.setAlwaysOnTop?.(true, "screen-saver");
+          target.moveTop?.();
+        } catch {
+          // 平台不支持更高置顶带时保持普通 alwaysOnTop。
+        }
+      }
       windowVisible = true;
     }
     // 不再每次动作都 moveTop：子窗口本就压在父窗口之上，频繁调整 z 序在 Windows 上是
@@ -496,6 +542,18 @@ export function createAgentPointerWindow(deps: AgentPointerWindowDeps): AgentPoi
       chip = null;
       alive()?.hide();
       windowVisible = false;
+    },
+
+    async settle(): Promise<void> {
+      await readyPromise;
+      await lastFlush;
+      const target = alive();
+      if (!target || !ready) return;
+      await Promise.resolve(
+        target.webContents.executeJavaScript(
+          "window.__lsPointerSettled ? window.__lsPointerSettled() : true",
+        ),
+      ).catch(() => undefined);
     },
 
     destroy(): void {

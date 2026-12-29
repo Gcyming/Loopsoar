@@ -51,6 +51,11 @@ export function handoffText(agent: AgentSummary): string {
   return `已交接给 ${agent.name || agent.id}：接下来回到 Loopsoar 内置执行，模型用你在「供应商」里配置的那一条。`;
 }
 
+/** 同一执行者只需静默重申默认值，不能每次点模型都往对话里刷一条“已交接”。 */
+export function shouldAnnounceHandoff(wasCurrent: boolean, isCurrent: boolean): boolean {
+  return !(wasCurrent && isCurrent);
+}
+
 export function useExecutorSwitch(options: UseExecutorSwitchOptions): ExecutorSwitch {
   const { api, currentSession, busy, setMessages, setAgents, setNotice, nextId } = options;
   const agents = options.agents ?? [];
@@ -76,16 +81,31 @@ export function useExecutorSwitch(options: UseExecutorSwitchOptions): ExecutorSw
   const switchAgent = React.useCallback(
     (agentId: string): void => {
       if (!api) return;
+      const wasCurrent = agentsRef.current.some((agent) => agent.id === agentId && agent.isDefault);
+      if (!wasCurrent && agentsRef.current.length > 0) {
+        const optimistic = agentsRef.current.map((agent) => ({ ...agent, isDefault: agent.id === agentId }));
+        agentsRef.current = optimistic;
+        setAgents(optimistic);
+      }
       void api.agents
         .setDefault({ id: agentId })
         .then(async (result) => {
           if (!result.ok) {
             setNotice(result.error ?? "切换智能体失败");
+            const list = await api.agents.list().catch(() => null);
+            if (list) {
+              agentsRef.current = list.agents;
+              setAgents(list.agents);
+            }
             return;
           }
           const list = await api.agents.list().catch(() => null);
-          if (list) setAgents(list.agents);
+          if (list) {
+            agentsRef.current = list.agents;
+            setAgents(list.agents);
+          }
           const target = list?.agents.find((agent) => agent.id === agentId) ?? null;
+          if (target && !shouldAnnounceHandoff(wasCurrent, target.isDefault)) return;
           const text = target
             ? handoffText(target)
             : `已交接给智能体 ${agentId}。`;

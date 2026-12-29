@@ -405,7 +405,7 @@ export default function App(): React.JSX.Element {
   // Agent 工作区：Agent 打开/导航过的标签折叠进一个 chip，其余仍是普通标签条
   // （分组规则在 agentWorkspace.ts，纯函数可单测；这里只负责渲染与副作用）。
   const { user: userTabs, bound: boundTabs } = useMemo(() => splitAgentTabs(tabs), [tabs]);
-  const { activePageKind, activeSettingsRequest, displayUserTabs, openChromePage, closeChromePage, switchChromePage, navigateFromChromePage, openExternalFromChromePage } = useChromePageTabs({
+  const { activePageKind, activeSettingsRequest, activeArtifactRequest, displayUserTabs, openChromePage, openArtifactPage, selectArtifact, closeChromePage, switchChromePage, navigateFromChromePage, openExternalFromChromePage } = useChromePageTabs({
     api, tabs, userTabs, language: preferences?.language, navigate, setChromePage, legacyChromePage: chromePage,
   });
   const openSettings = useSettingsEntry({
@@ -962,7 +962,7 @@ export default function App(): React.JSX.Element {
               onNotice={setNotice}
               downloadsSummary={downloadsSummary} onOpenSettings={() => openSettings("translation")}
             />
-            <StartPage
+            <StartPage onOpenArtifactDetail={openArtifactPage}
               currentUrl={currentUrl}
               loading={Boolean(tabs.find((tab) => tab.active)?.loading)}
               failure={tabs.find((tab) => tab.active)?.loadFailure ?? null}
@@ -1098,7 +1098,7 @@ export default function App(): React.JSX.Element {
           contentVisible={contentVisible}
           sessionRunState={sessionRunState}
         >
-          <MessageList
+          <MessageList onOpenArtifactDetail={openArtifactPage}
             messages={messages}
             mode={mode}
             contextUsed={contextUsage.used}
@@ -1260,7 +1260,7 @@ export default function App(): React.JSX.Element {
       {/* 浏览器管理页（历史/下载/收藏夹/设置）：作为标签打开，当前网页保留在它自己的标签里 */}
       {activePageKind ? (
         <React.Suspense fallback={null}>
-        <ChromePage
+        <ChromePage artifactRequest={activeArtifactRequest} onSelectArtifact={selectArtifact}
           kind={activePageKind}
           settingsRequest={activeSettingsRequest}
           api={api}

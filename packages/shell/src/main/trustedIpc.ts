@@ -35,6 +35,11 @@ interface SenderLike {
 /** 注册进 registry 的是「带四要素校验的包装器」（event + payload 两参）。 */
 export type TrustedHandler = (event: unknown, payload: unknown) => Promise<unknown> | unknown;
 
+/**
+ * 事件级来源约束：返回 null 才放行；拒绝时只返回稳定错误码，禁止把事件身份或 payload 写进审计。
+ */
+export type TrustedEventGuard = (event: unknown) => string | null;
+
 const registry = new Map<string, { handler: TrustedHandler }>();
 
 /** 仅供测试：清空注册表（模块级单例，多测试文件/用例需要干净起点）。生产代码不得调用。 */
@@ -61,6 +66,7 @@ export function handleTrusted(
   deps: TrustedIpcDeps,
   channel: string,
   handler: (payload: unknown) => Promise<unknown> | unknown,
+  eventGuard?: TrustedEventGuard,
 ): void {
   if (!(channel in IPC_CHANNELS)) {
     // fail-closed：未在契约内的一律拒绝注册
@@ -70,29 +76,67 @@ export function handleTrusted(
   if (registry.has(channel)) {
     throw new Error(`IPC 通道 "${channel}" 重复注册`);
   }
+  const screenChannel = channel.startsWith("screen:");
+  if (screenChannel && !eventGuard) {
+    deps.audit({
+      channel,
+      sender: "-",
+      status: "rejected",
+      reason: "SCREEN_GUARD_REQUIRED",
+    });
+    throw new Error(`IPC 通道 "${channel}" 缺少本机来源谓词，拒绝注册`);
+  }
   // 注册进 registry 的必须是「带四要素校验的包装器」，不是原始 handler——
   // 否则任何拿到 registry 的代码都能绕过校验直接调 handler（守卫测试也失去意义）。
   const wrapped = async (event: unknown, payload: unknown): Promise<unknown> => {
     const senderUrl = (event as SenderLike)?.senderFrame?.url;
     const audit = (status: "ok" | "rejected", reason?: string) =>
-      deps.audit({ channel, sender: senderUrl ?? "-", status, reason });
+      deps.audit(
+        screenChannel
+          ? { channel, sender: "-", status, ...(reason ? { reason } : {}) }
+          : { channel, sender: senderUrl ?? "-", status, reason },
+      );
 
     if (!isTrustedFrameUrl(senderUrl)) {
-      audit("rejected", "sender 帧来源不可信");
-      throw new Error(`IPC 拒绝：sender 帧来源不可信（${senderUrl ?? "未知"}）`);
+      audit("rejected", screenChannel ? "SOURCE_UNTRUSTED" : "sender 帧来源不可信");
+      throw new Error(
+        screenChannel
+          ? "IPC 拒绝：SOURCE_UNTRUSTED"
+          : `IPC 拒绝：sender 帧来源不可信（${senderUrl ?? "未知"}）`,
+      );
+    }
+    if (eventGuard) {
+      let guardCode: string | null;
+      try {
+        guardCode = eventGuard(event);
+      } catch {
+        guardCode = "GUARD_FAILED";
+      }
+      if (guardCode) {
+        audit("rejected", guardCode);
+        throw new Error(`IPC 拒绝：${guardCode}`);
+      }
     }
     const validator = IPC_VALIDATORS[channel] ?? null;
     let args: unknown = payload;
     if (validator) {
       const parsed = validator.safeParse(payload);
       if (!parsed.success) {
-        audit("rejected", `参数校验失败: ${parsed.error.message}`);
-        throw new Error(`IPC 拒绝：参数校验失败 ${parsed.error.message}`);
+        audit("rejected", screenChannel ? "INVALID_PAYLOAD" : `参数校验失败: ${parsed.error.message}`);
+        throw new Error(
+          screenChannel
+            ? "IPC 拒绝：INVALID_PAYLOAD"
+            : `IPC 拒绝：参数校验失败 ${parsed.error.message}`,
+        );
       }
       args = parsed.data;
     } else if (payload !== undefined && payload !== null) {
-      audit("rejected", "该通道不接受参数");
-      throw new Error(`IPC 拒绝：通道 ${channel} 不接受参数`);
+      audit("rejected", screenChannel ? "INVALID_PAYLOAD" : "该通道不接受参数");
+      throw new Error(
+        screenChannel
+          ? "IPC 拒绝：INVALID_PAYLOAD"
+          : `IPC 拒绝：通道 ${channel} 不接受参数`,
+      );
     }
     audit("ok");
     return handler(args);

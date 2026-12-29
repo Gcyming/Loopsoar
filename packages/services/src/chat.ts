@@ -31,7 +31,7 @@ import {
   type Permissions,
 } from "loopsoar-core/permissions";
 import { classifySensitiveStep } from "loopsoar-core/sensitiveSteps";
-import { decideToolCall, toolTargetOf } from "loopsoar-core/toolPolicy";
+import { toolTargetOf } from "loopsoar-core/toolPolicy";
 import {
   blockedBySoul,
   decide as decideSoul,
@@ -61,9 +61,9 @@ import {
   observeMeasuredInput,
   resolveTurnToolSurface,
 } from "./chatTurnBudget.js";
-import { StreamChunkBatcher } from "./events.js";
+import { StreamChunkBatcher, type ChunkBatch, type ChunkItem } from "./events.js";
 import { createOutputPipeline } from "./outputPipeline.js";
-import type { ChunkBatch, ChunkItem } from "./events.js";
+import { evaluateSharedToolPolicy } from "./screenPolicy.js";
 
 /** Agent 身份（身份铁律的稳定段来源）。 */
 export interface ChatAgent {
@@ -197,7 +197,7 @@ export interface ChatServiceOptions {
   onPermissionRequest?: (request: PermissionRequestEvent) => void;
   /** 权限确认结算回调（弹窗可能由界面或自动化关闭，统一通知渲染层出队）。 */
   onPermissionResolved?: (requestId: string) => void;
-  agent?: ChatAgent;
+  agent?: ChatAgent | (() => ChatAgent | undefined); // 固定身份，或每轮动态读取当前内置智能体。
   /** 权限确认超时（默认 300s，超时按拒绝）。 */
   permTimeoutMs?: number;
   /** 投票端（默认 ["ui"]）；移动端传 ["ui","mobile"]，任一端可结算，超时仍拒绝。 */
@@ -503,7 +503,7 @@ export class InternalToolExecutor {
       target: toolTargetOf(categoryForToolPermissions(tool?.permissions as Record<string, unknown> | undefined), args),
       workspaceRoot: sessionRoot,
     });
-    const decision = decideToolCall({
+    const decision = evaluateSharedToolPolicy({
       toolName: toolCall.name,
       args,
       agent: { toolAllowlist: this.opts.toolAllowlist },
@@ -717,7 +717,7 @@ export class ChatService {
 
   /** 主入口：流式对话。 */
   async stream(input: ChatInput, sink?: (item: ChunkItem) => void): Promise<ChatStreamResult> {
-    const { platform, registry, sandbox, agent } = this.opts;
+    const { platform, registry, sandbox } = this.opts; const agent = typeof this.opts.agent === "function" ? this.opts.agent() : this.opts.agent;
     // 惰性 LLM：设置面板保存供应商后可立即生效（无需重启）
     const sessionId = input.sessionId ?? `sess-${Date.now()}`;
     // 内核记账（可选）：一轮 = turn/start → (step|tool|delta)* → turn/end。

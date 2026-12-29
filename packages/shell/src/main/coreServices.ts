@@ -210,7 +210,7 @@ export async function createCoreServices(input: CoreServiceInput) {
   const buildLlmForProvider = (
     item: ProviderEntry,
     sessionId?: string,
-    clientOptions?: { maxRetries?: number },
+    clientOptions?: { maxRetries?: number; redirect?: "follow" | "manual" | "error" },
   ): LlmClient | undefined => {
     const key = resolveProviderKey(item.id);
     if (!key) return undefined;
@@ -238,6 +238,7 @@ export async function createCoreServices(input: CoreServiceInput) {
             model: item.model,
             resolveHeaders,
             ...(clientOptions?.maxRetries === undefined ? {} : { maxRetries: clientOptions.maxRetries }),
+            ...(clientOptions?.redirect ? { redirect: clientOptions.redirect } : {}),
           })
         : createOpenAiClient({
             baseUrl: item.baseUrl,
@@ -245,6 +246,7 @@ export async function createCoreServices(input: CoreServiceInput) {
             model: item.model,
             resolveHeaders,
             ...(clientOptions?.maxRetries === undefined ? {} : { maxRetries: clientOptions.maxRetries }),
+            ...(clientOptions?.redirect ? { redirect: clientOptions.redirect } : {}),
           });
     return throttleByRpm(client, item);
   };

@@ -39,6 +39,8 @@ asarUnpack:
   - dist/scriptLoopWorker.mjs
   # Loopsoar Shell：终端以 Electron-as-Node spawn 它，asar 内的文件子进程起不来
   - dist/lshBoot.mjs
+  # 屏幕操纵帧处理 Worker：独立线程执行像素脱敏/缩放，必须可从真实文件路径启动
+  - dist/frameWorker.mjs
   # pdf.js 的 fake worker 用动态 import(file://) 加载；解包成真实文件最稳
   - dist/pdf.worker.mjs
 extraResources:
@@ -56,6 +58,9 @@ extraResources:
   # 进程树守护（Job Object）：必须 asar 外的真实 exe，随包放到 resources/
   - from: packages/shell/resources/jobGuard.exe
     to: jobGuard.exe
+  # Windows 屏幕操纵助手：构建阶段预编译并写 SHA-256，只包含正式助手，不包含测试夹具
+  - from: release/extra/tools/screen
+    to: tools/screen
   - from: packages/shell/resources/icon.ico
     to: icons/icon.ico
   - from: packages/shell/resources/icon.png

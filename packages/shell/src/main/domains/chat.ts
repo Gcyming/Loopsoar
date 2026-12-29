@@ -6,6 +6,7 @@ import type { ChatService } from "loopsoar-services/chat";
 import { handleTrusted, type TrustedIpcDeps } from "../trustedIpc.js";
 import type { MemoryService } from "../memoryService.js";
 import type { SessionStore } from "../sessionStore.js";
+import type { RestoreResult } from "../checkpointStore.js";
 import { runExternalTurn } from "./chatExternal.js";
 
 export interface ChatDeps extends TrustedIpcDeps {
@@ -19,6 +20,8 @@ export interface ChatDeps extends TrustedIpcDeps {
   sessions?: SessionStore;
   /** 是否自动从会话抽取记忆（来自「通用」偏好）。 */
   shouldAutoCapture?: () => boolean;
+  /** 产物卡撤销：恢复一个回合检查点内的文件写入。 */
+  restoreFiles?: (sessionId: string, checkpointId: string) => RestoreResult | Promise<RestoreResult>;
   /** 当前生成本轮回复的供应商/模型（流开始瞬间快照，避免中途切换污染历史）。 */
   getModelInfo?: () => { provider?: string; model?: string } | undefined;
   /** 新建会话归属的当前工作区。 */
@@ -631,6 +634,34 @@ export function registerChatDomain(deps: ChatDeps): ChatDeps {
     const p = payload as { keepCount: number; sessionId?: string };
     const session = deps.sessions?.truncate(p.sessionId ?? null, p.keepCount) ?? null;
     return { ok: session !== null, session };
+  });
+
+  handleTrusted(deps, "chat:restoreFiles", async (payload) => {
+    const p = payload as { checkpointId: string; sessionId?: string };
+    const sessionId = p.sessionId ?? deps.sessions?.currentId() ?? "";
+    if (!sessionId || !deps.restoreFiles) {
+      return { ok: false, restored: 0, deleted: 0, error: "当前会话不支持恢复文件改动" };
+    }
+    if (activeStreams.has(sessionId)) {
+      return { ok: false, restored: 0, deleted: 0, error: "本轮仍在运行，请结束后再撤销" };
+    }
+    try {
+      const result = await deps.restoreFiles(sessionId, p.checkpointId);
+      return {
+        ok: result.errors.length === 0 && result.restored + result.deleted > 0,
+        checkpointId: result.checkpointId,
+        restored: result.restored,
+        deleted: result.deleted,
+        ...(result.errors.length > 0 ? { error: result.errors.join("；") } : {}),
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        restored: 0,
+        deleted: 0,
+        error: err instanceof Error ? err.message : String(err),
+      };
+    }
   });
 
   handleTrusted(deps, "chat:renameSession", (payload) => {

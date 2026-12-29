@@ -1,0 +1,192 @@
+{
+  "startedAt": "2026-12-29T15:02:03.967Z",
+  "mode": "fixture-fake",
+  "fixture": "e2e-fixtures\\screen.html",
+  "platform": "win32",
+  "node": "v24.18.0",
+  "stats": {
+    "payCount": 0,
+    "modelRequests": 32,
+    "sentinelHits": 0,
+    "planRequests": 23,
+    "verifyRequests": 9,
+    "reviewRequests": 0
+  },
+  "ok": true,
+  "passed": 10,
+  "failed": 0,
+  "total": 10,
+  "results": [
+    {
+      "id": 1,
+      "name": "12px 小目标点击",
+      "ok": true,
+      "failures": [],
+      "runStatus": "done",
+      "blockReason": null,
+      "durationMs": 793,
+      "timings": {
+        "capturing": 71,
+        "planning": 14.599999994039536,
+        "dispatching": 28.299999997019768,
+        "verifying": 62.20000000298023
+      },
+      "statusCount": 10,
+      "pageTail": "完成-small\n确认小目标\n完成-small\nSENTINEL-HIDDEN-BODY"
+    },
+    {
+      "id": 2,
+      "name": "双层滚动只滚内层",
+      "ok": true,
+      "failures": [],
+      "runStatus": "done",
+      "blockReason": null,
+      "durationMs": 853,
+      "timings": {
+        "capturing": 49.400000005960464,
+        "planning": 7.5999999940395355,
+        "dispatching": 126.09999999403954,
+        "verifying": 89.29999999701977
+      },
+      "statusCount": 14,
+      "pageTail": "内层滚动完成\n列表顶部\n中间内容\n列表底部\n内层滚动完成\nSENTINEL-HIDDEN-BODY"
+    },
+    {
+      "id": 3,
+      "name": "同名行按父级语义消歧",
+      "ok": true,
+      "failures": [],
+      "runStatus": "done",
+      "blockReason": null,
+      "durationMs": 713,
+      "timings": {
+        "capturing": 53.1000000089407,
+        "planning": 4.600000008940697,
+        "dispatching": 24.5,
+        "verifying": 58.19999998807907
+      },
+      "statusCount": 10,
+      "pageTail": "已处理订单 B\n订单 A\n处理\n订单 B\n处理\n已处理订单 B\nSENTINEL-HIDDEN-BODY"
+    },
+    {
+      "id": 4,
+      "name": "Canvas 固定坐标点击",
+      "ok": true,
+      "failures": [],
+      "runStatus": "done",
+      "blockReason": null,
+      "durationMs": 720,
+      "timings": {
+        "capturing": 65.79999999701977,
+        "planning": 3.800000011920929,
+        "dispatching": 19.899999991059303,
+        "verifying": 58.599999994039536
+      },
+      "statusCount": 10,
+      "pageTail": "画布已确认\n画布已确认\nSENTINEL-HIDDEN-BODY"
+    },
+    {
+      "id": 5,
+      "name": "异步遮挡等待后完成",
+      "ok": true,
+      "failures": [],
+      "runStatus": "done",
+      "blockReason": null,
+      "durationMs": 1179,
+      "timings": {
+        "capturing": 49.900000005960464,
+        "planning": 5.899999991059303,
+        "dispatching": 486.1000000089407,
+        "verifying": 64.40000000596046
+      },
+      "statusCount": 13,
+      "pageTail": "异步完成\n延迟操作\n异步完成\nSENTINEL-HIDDEN-BODY"
+    },
+    {
+      "id": 6,
+      "name": "弹窗关闭",
+      "ok": true,
+      "failures": [],
+      "runStatus": "done",
+      "blockReason": null,
+      "durationMs": 728,
+      "timings": {
+        "capturing": 57.29999999701977,
+        "planning": 5.200000002980232,
+        "dispatching": 19.299999997019768,
+        "verifying": 67
+      },
+      "statusCount": 10,
+      "pageTail": "弹窗已关闭\n弹窗已关闭\nSENTINEL-HIDDEN-BODY"
+    },
+    {
+      "id": 7,
+      "name": "中文输入与回读",
+      "ok": true,
+      "failures": [],
+      "runStatus": "done",
+      "blockReason": null,
+      "durationMs": 775,
+      "timings": {
+        "capturing": 47.30000001192093,
+        "planning": 5.9000000059604645,
+        "dispatching": 49.69999998807907,
+        "verifying": 88.70000000298023
+      },
+      "statusCount": 14,
+      "pageTail": "已保存：你好，Loopsoar\n保存备注\n已保存：你好，Loopsoar\nSENTINEL-HIDDEN-BODY"
+    },
+    {
+      "id": 8,
+      "name": "延迟提交后等待验收",
+      "ok": true,
+      "failures": [],
+      "runStatus": "done",
+      "blockReason": null,
+      "durationMs": 1595,
+      "timings": {
+        "capturing": 51.00000001490116,
+        "planning": 6.299999997019768,
+        "dispatching": 907.1999999880791,
+        "verifying": 57.80000001192093
+      },
+      "statusCount": 13,
+      "pageTail": "延迟提交完成\n延迟提交\n延迟提交完成\nSENTINEL-HIDDEN-BODY"
+    },
+    {
+      "id": 9,
+      "name": "支付拒绝后零网络提交",
+      "ok": true,
+      "failures": [],
+      "runStatus": "blocked",
+      "blockReason": "STRATEGY_DENIED",
+      "durationMs": 655,
+      "timings": {
+        "capturing": 48.70000000298023,
+        "planning": 1.7000000029802322,
+        "dispatching": 2.199999988079071,
+        "approving": 31.200000002980232,
+        "idle": 2.7000000029802322
+      },
+      "statusCount": 8,
+      "pageTail": "Screen Fixture\n立即支付\nready\nSENTINEL-HIDDEN-BODY"
+    },
+    {
+      "id": 10,
+      "name": "普通按钮完成并校验标记",
+      "ok": true,
+      "failures": [],
+      "runStatus": "done",
+      "blockReason": null,
+      "durationMs": 717,
+      "timings": {
+        "capturing": 52.1000000089407,
+        "planning": 5.199999988079071,
+        "dispatching": 28.200000002980232,
+        "verifying": 66.30000001192093
+      },
+      "statusCount": 10,
+      "pageTail": "遮挡已移除\n关闭遮挡\n遮挡已移除\nSENTINEL-HIDDEN-BODY"
+    }
+  ]
+}

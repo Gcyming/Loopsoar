@@ -188,7 +188,8 @@ describe("Agent 真实输入 · 坐标与锁", () => {
     expect(script).toContain("setTimeout(finish, 100)");
     expect(script).toContain("elementFromPoint");
     expect(script).toContain("#login");
-    expect(script).toContain("return { ok: true, x: cx, y: cy");
+    expect(script).toMatch(/return \{\s*ok: true,\s*x: cx,\s*y: cy,\s*width:/);
+    expect(script).toContain("box: {");
     expect(script).not.toContain("el.click()");
   });
 

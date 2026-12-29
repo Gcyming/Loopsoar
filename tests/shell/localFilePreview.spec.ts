@@ -112,14 +112,14 @@ describe("本地文件预览：prepareLocalFilePreview", () => {
     expect(first.ok).toBe(true);
     expect(first.kind).toBe("text");
     const page = fs.readFileSync(first.url!, "utf8");
-    expect(page).toContain("export const a = 1;");
+    expect(page.replace(/<[^>]+>/g, "")).toContain("export const a = 1;");
     const second = prepareLocalFilePreview(file, { previewDir });
     expect(second.url).toBe(first.url);
     // 文件改动后缓存键变化，生成新页
     fs.writeFileSync(file, "export const a = 2;\n");
     const third = prepareLocalFilePreview(file, { previewDir });
     expect(third.url).not.toBe(first.url);
-    expect(fs.readFileSync(third.url!, "utf8")).toContain("export const a = 2;");
+    expect(fs.readFileSync(third.url!, "utf8").replace(/<[^>]+>/g, "")).toContain("export const a = 2;");
   });
 
   it("二进制文件生成信息页（不是空白页）", () => {

@@ -27,12 +27,13 @@ export type RawBrowserElement = Omit<BrowserElementSnapshot, "ref" | "parent"> &
 /**
  * 页面内快照脚本：只读 DOM，不写任何属性。
  * 元素范围＝可交互元素（a/button/input/textarea/select/[role=button]/[contenteditable]/
- * 有 onclick 或 tabindex 的可见元素）+ 标题 h1-h6 + 地标（main/nav/header/footer/aside）。
+ * 有 onclick 或 tabindex 的可见元素）+ 标题 h1-h6 + 地标（main/nav/header/footer/aside）
+ * + 明确命名的 row/region 语义容器（供同名行、双层滚动消歧）。
  */
 export const SNAPSHOT_SCRIPT = `/* loopsoar:snapshot */
 (() => {
   const MAX = ${MAX_SNAPSHOT_ELEMENTS};
-  const SELECTOR = 'a,button,input,textarea,select,iframe,[role="button"],[role="link"],[contenteditable=""],[contenteditable="true"],[onclick],[tabindex],h1,h2,h3,h4,h5,h6,main,nav,header,footer,aside';
+  const SELECTOR = 'a,button,input,textarea,select,iframe,[role="button"],[role="link"],[role="row"][aria-label],[role="region"][aria-label],[contenteditable=""],[contenteditable="true"],[onclick],[tabindex],h1,h2,h3,h4,h5,h6,main,nav,header,footer,aside';
   const norm = (value) => String(value == null ? '' : value).replace(/\\s+/g, ' ').trim();
   const textOf = (el) => norm(el.innerText || el.textContent || '');
   const cssEscape = (value) => {

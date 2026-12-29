@@ -19,9 +19,11 @@ import { Icon } from "./Icon.js";
 import DownloadIcon from "./DownloadIcon.js";
 import { PasswordVault } from "./PasswordVault.js";
 import Settings from "./Settings.js";
+import { ArtifactDetailPanel } from "./ArtifactDetail.js";
 import RowContextMenu, { type RowMenuItem } from "./RowContextMenu.js";
 import { getLanguage, useT } from "./i18n.js";
 import type { ChromeSettingsRequest } from "./useChromePageTabs.js";
+import type { ArtifactPageRequest } from "./artifacts.js";
 import type { SectionId } from "./settingsSections.js";
 import type {
   BookmarkItem,
@@ -36,6 +38,10 @@ export interface ChromePageProps {
   kind: ChromePageKind;
   /** 设置标签的打开/定位请求（带 nonce，重复进入同一分区也会切回）。 */
   settingsRequest?: ChromeSettingsRequest | null;
+  /** 变更详情标签的产物快照与当前文件。 */
+  artifactRequest?: ArtifactPageRequest | null;
+  /** 切换变更详情中的当前文件（写回该标签自身状态）。 */
+  onSelectArtifact?: (path: string) => void;
   /** preload 暴露的受控 API（非 Electron 环境为 null，页面显示不可用）。 */
   api: LoopsoarAPI | null;
   /** 顶部「← 返回」与 Esc：由 App 收起整页、回到主界面。 */
@@ -122,6 +128,8 @@ function StateBox({ kind, text, onRetry, retryLabel }: {
 function ChromePage({
   kind,
   settingsRequest,
+  artifactRequest,
+  onSelectArtifact,
   api,
   onClose,
   onNavigate,
@@ -152,6 +160,9 @@ function ChromePage({
   const [vaultEditing, setVaultEditing] = React.useState(false);
 
   const title = tr(`chromePage.title.${kind}`);
+  const artifactProducts = artifactRequest?.products ?? [];
+  const artifactAdd = artifactProducts.reduce((sum, product) => sum + product.add, 0);
+  const artifactDel = artifactProducts.reduce((sum, product) => sum + product.del, 0);
 
   const loadHistory = React.useCallback(async (): Promise<void> => {
     if (!api) {
@@ -326,7 +337,16 @@ function ChromePage({
   React.useEffect(() => {
     setHistorySelected(new Set());
   }, [sideFilter, searchQuery]);
-  const count = kind === "history" ? history.items.length : kind === "downloads" ? downloads.items.length : kind === "bookmarks" ? bookmarks.items.length : -1;
+  const count =
+    kind === "history"
+      ? history.items.length
+      : kind === "downloads"
+        ? downloads.items.length
+        : kind === "bookmarks"
+          ? bookmarks.items.length
+          : kind === "artifacts"
+            ? artifactProducts.length
+            : -1;
 
   /* ── 历史批量选择 ── */
   const allHistorySelected = visibleHistory.length > 0 && visibleHistory.every((item) => historySelected.has(item.url));
@@ -769,10 +789,18 @@ function ChromePage({
           <Icon name="back" size={16} />
         </button>
         <span style={styles.titleText}>{title}</span>
-        {count >= 0 ? <span style={styles.countText}>{tr("chromePage.count", { count })}</span> : null}
+        {kind === "artifacts" ? (
+          <span style={styles.artifactSummary}>
+            {tr("artifacts.editedFiles", { count: artifactProducts.length })}
+            <span className="think-diff-add">+{artifactAdd}</span>
+            <span className="think-diff-del">-{artifactDel}</span>
+          </span>
+        ) : count >= 0 ? (
+          <span style={styles.countText}>{tr("chromePage.count", { count })}</span>
+        ) : null}
         {kind === "settings" ? <span style={styles.hintText}>{tr("chromePage.settings.hint")}</span> : null}
         <span style={styles.spacer} />
-        {kind !== "settings" ? (
+        {kind !== "settings" && kind !== "artifacts" ? (
           <span style={styles.actions}>
             {kind !== "history" && onOpenPage ? (
               <button type="button" className="icon-btn" title={tr("chromePage.openHistory")} aria-label={tr("chromePage.openHistory")} onClick={() => onOpenPage("history")}>
@@ -824,7 +852,7 @@ function ChromePage({
           </span>
         ) : null}
       </header>
-      <main style={kind === "settings" || kind === "passwords" ? styles.bodyFill : styles.bodySplit}>
+      <main style={kind === "settings" || kind === "passwords" || kind === "artifacts" ? styles.bodyFill : styles.bodySplit}>
         {kind === "settings" ? (
           <Settings
             fullPage
@@ -836,6 +864,16 @@ function ChromePage({
           />
         ) : kind === "passwords" ? (
           <PasswordVault api={api} onNavigate={onNavigate} onNotice={(text) => onNotice?.(text)} onEditingChange={setVaultEditing} />
+        ) : kind === "artifacts" ? (
+          artifactRequest && onSelectArtifact ? (
+            <ArtifactDetailPanel
+              products={artifactRequest.products}
+              activePath={artifactRequest.activePath}
+              onSelect={onSelectArtifact}
+            />
+          ) : (
+            <StateBox kind="empty" text={tr("chromePage.artifacts.missing")} />
+          )
         ) : (
           <>
             {/* 左侧索引栏（Edge 式）：顶部搜索框 + 分类筛选，把每行左侧的空白利用起来 */}
@@ -944,6 +982,14 @@ const styles: Record<string, React.CSSProperties> = {
   backBtn: { width: 30, height: 30 },
   titleText: { fontSize: 14, fontWeight: 700, letterSpacing: 0.2 },
   countText: { fontSize: 11, color: BRAND.linenFaint },
+  artifactSummary: {
+    display: "inline-flex",
+    alignItems: "center",
+    gap: 7,
+    fontSize: 11,
+    color: BRAND.linenFaint,
+    fontVariantNumeric: "tabular-nums",
+  },
   hintText: { fontSize: 11, color: BRAND.linenFaint, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
   spacer: { flex: 1 },
   actions: { display: "inline-flex", alignItems: "center", gap: 4 },

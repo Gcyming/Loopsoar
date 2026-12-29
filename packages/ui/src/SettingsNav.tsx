@@ -40,6 +40,7 @@ const FIELD_ENTRIES: SearchEntry[] = [
   { section: "general", anchor: "launchAtLogin", labelKey: "settings.general.launchAtLogin", hintKey: "settings.general.launchAtLoginHint", keywords: ["开机自启", "开机自动启动", "自启", "启动项", "launch at login", "startup", "login item", "boot", "tray"] },
   { section: "general", anchor: "closeBehavior", labelKey: "settings.general.closeBehavior", hintKey: "settings.general.closeBehaviorHint", keywords: ["托盘", "tray", "关闭窗口", "quit"] },
   { section: "general", anchor: "maxRounds", labelKey: "settings.general.maxRounds", hintKey: "settings.general.maxRoundsHint", keywords: ["轮数", "round", "上限", "防止死循环"] },
+  { section: "permissions", anchor: "desktopScreenOperation", labelKey: "settings.permissions.desktopScreenOperation", hintKey: "settings.permissions.desktopScreenOperationHint", keywords: ["桌面屏幕", "屏幕操作", "desktop screen", "windows", "总管", "主开关", "screen operation"] },
 ];
 
 /** 归一化：小写、去掉空白与常见标点，中英混输入也能命中。 */

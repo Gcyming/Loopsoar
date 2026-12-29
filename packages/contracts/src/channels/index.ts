@@ -18,6 +18,7 @@ import { agentsChannels } from "./agents.js";
 import { deviceChannels } from "./device.js";
 import { translationChannels } from "./translation.js";
 import { passwordsChannels } from "./passwords.js";
+import { screenChannels } from "./screen.js";
 
 /** 域文件合并表（顺序不重要，最终按 CHANNEL_ORDER 重排）。 */
 const grouped: Record<string, ChannelBinding> = {
@@ -34,6 +35,7 @@ const grouped: Record<string, ChannelBinding> = {
   ...deviceChannels,
   ...translationChannels,
   ...passwordsChannels,
+  ...screenChannels,
 };
 
 /** 原始通道顺序（与拆分前 CHANNEL_BINDINGS 的 Object.keys 一致）。 */
@@ -42,6 +44,7 @@ const CHANNEL_ORDER = [
   "chat:steer",
   "chat:steerCancel",
   "chat:rollback",
+  "chat:restoreFiles",
   "chat:renameSession",
   "chat:forkSession",
   "fs:readImage",
@@ -279,6 +282,11 @@ const CHANNEL_ORDER = [
   "passwords:list",
   "passwords:update",
   "passwords:remove",
+  "screen:pick",
+  "screen:start",
+  "screen:control",
+  "screen:revise",
+  "screen:answer",
 ] as const;
 
 /** 全部通道绑定；缺失/重复会在模块加载时直接失败。 */

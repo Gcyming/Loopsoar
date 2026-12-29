@@ -1,5 +1,5 @@
 import { PermPendingSchema } from "../validators.js";
-import { BrowserControlSchema, ChatCompactSchema, ChatForkSchema, ChatPauseSchema, ChatRenameSessionSchema, ChatResumeSchema, ChatRollbackSchema, ChatSaveTimelineSchema, ChatSteerCancelSchema, ChatSteerSchema, ChatStopSchema, ChatStreamSchema, NewSessionSchema, PermRespondSchema, SessionRefSchema } from "../validators.js";
+import { BrowserControlSchema, ChatCompactSchema, ChatForkSchema, ChatPauseSchema, ChatRenameSessionSchema, ChatRestoreFilesSchema, ChatResumeSchema, ChatRollbackSchema, ChatSaveTimelineSchema, ChatSteerCancelSchema, ChatSteerSchema, ChatStopSchema, ChatStreamSchema, NewSessionSchema, PermRespondSchema, SessionRefSchema } from "../validators.js";
 import type { ChannelBinding } from "../validators.js";
 
 /** 通道 chat 域：按域拆分，键顺序由 ../channels/index.ts 统一恢复。 */
@@ -26,6 +26,12 @@ export const chatChannels: Record<string, ChannelBinding> = {
     domain: "chat",
     method: "rollback",
     request: ChatRollbackSchema,
+    sensitive: true,
+  },
+  "chat:restoreFiles": {
+    domain: "chat",
+    method: "restoreFiles",
+    request: ChatRestoreFilesSchema,
     sensitive: true,
   },
   "chat:renameSession": {

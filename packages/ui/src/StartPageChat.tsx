@@ -30,6 +30,7 @@ export default function VibeChatView({
   onRollback,
   onRegenerate,
   onFork,
+  onOpenArtifactDetail,
   modelLabel,
   modelGroups,
   agents,
@@ -100,6 +101,7 @@ export default function VibeChatView({
             onRegenerate={onRegenerate}
             onFork={onFork}
             onOpenUrl={onOpenUrl}
+            onOpenArtifactDetail={onOpenArtifactDetail}
           />
         )}
       </div>

@@ -28,6 +28,8 @@ describe("Office/PDF 本地预览", () => {
     const cacheDir = path.join(dir, "cache");
     const first = await prepareOfficePreview(source, { cacheDir });
     expect(first.converted).toBe(false);
+    expect(first.pdf.startsWith(path.resolve(cacheDir))).toBe(true);
+    expect(first.pdf).not.toBe(source);
     expect(fs.existsSync(first.pdf)).toBe(true);
     expect(fs.readFileSync(first.pdf, "utf8")).toBe("%PDF-1.4\n%%EOF\n");
     const second = await prepareOfficePreview(source, { cacheDir });

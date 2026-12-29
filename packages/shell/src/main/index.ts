@@ -30,7 +30,7 @@ import { installKernelEventLogPersistence } from "./kernelEventLog.js";
 import { TaskForkCoordinator } from "./taskForks.js";
 import { iconPath, preloadPath, openDirectoryNative } from "./mainPaths.js";
 import { ensureWritableDataDirs } from "./dataDir.js";
-import { BrowserDevToolsPanel, createElectronBrowserHost, DownloadsBridge, openStandaloneBrowserWindow, resolveFaviconForPage } from "./electronBrowser.js";
+import { BrowserDevToolsPanel, createDesktopPointer, createElectronBrowserHost, destroyDesktopPointer, DownloadsBridge, encodeElectronNativeBitmapJpeg, getDesktopPointer, openStandaloneBrowserWindow, resolveFaviconForPage } from "./electronBrowser.js";
 import { BrowserExtensionHost, type ExtensionApiLike } from "./browserExtensions.js";
 import { SESSION_PARTITION } from "../shared/brand.js";
 import { withProviderDefaults } from "./providerDefaults.js";
@@ -38,6 +38,7 @@ import { createDebouncedRunner, USER_TABS_SESSION, type BrowserHost } from "./br
 import { sanitizeBrowserState } from "./browserSessionState.js";
 import { BrowserStateStore } from "./browserStateStore.js";
 import { ClosedTabStore } from "./closedTabStore.js";
+import { createBrowserStatePersistence } from "./browserStatePersistence.js";
 import { flushBrowserStatesOnExit } from "./browserStateFlush.js";
 import { BrowserHistoryStore } from "./browserHistoryStore.js";
 import type { PersistedBrowserState } from "./browserSessionState.js";
@@ -50,7 +51,8 @@ import { registerToastDomain } from "./domains/toast.js";
 import { createToastWindow } from "./toastWindow.js";
 import { createAgentPointerWindow, pointerAreaForWindow, type AgentPointerController } from "./agentPointerWindow.js";
 import { registerCompactDomain } from "./domains/compact.js";
-import { registerBrowserDomain } from "./domains/browserAdapter.js";
+import { registerBrowserDomain } from "./domains/browserAdapter.js"; import { registerScreenDomain } from "./domains/screen.js";
+import { createDesktopScreenWiring } from "./screen/wiring.js";
 import { registerWindowDomain } from "./domains/window.js"; import { registerTranslationDomain } from "./domains/translation.js";
 import {
   loadProviderConfig,
@@ -76,7 +78,7 @@ import { createRendererPusher, replayBrowserState } from "./rendererBus.js";
 import { AskBus } from "./askBus.js";
 import { setAgentTabPredicate } from "./browserRequestGuard.js";
 import { registerAskDomain } from "./domains/ask.js";
-import { registerAskTools } from "./askTools.js";
+import { registerAskTools } from "./askTools.js"; import { registerScreenAgentTools } from "./screenAgentTools.js"; import { filterRemoteMcpForLocalTask } from "./mcpRouting.js";
 import { BookmarksStore } from "./bookmarksStore.js";
 import { registerBookmarksDomain } from "./domains/bookmarks.js";
 import { registerShortcutsDomain } from "./domains/shortcuts.js";
@@ -105,7 +107,7 @@ import { SkillHost } from "./skills.js";
 import { maybeAutoSkillCandidate } from "./skillAutoCapture.js";
 import { McpHost } from "./mcpHost.js";
 import { registerBrowserTools } from "./browserTools.js";
-import { createBrowserPolicySource } from "./browserPolicySource.js";
+import { createBrowserPolicySource, screenBrowserPolicyContext } from "./browserPolicySource.js";
 import { createBrowserControlBridge } from "./browserControlBridge.js";
 import { createBridgeForSessions } from "./sessionTreeBridge.js";
 import { startKernelBridge } from "./kernelBridge.js";
@@ -171,7 +173,6 @@ protocol.registerSchemesAsPrivileged([
   // 扩展富 UI：与主界面不同 origin；只读扩展目录，CSP 在处理器里逐响应注入。
   { scheme: EXTENSION_UI_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: false } },
 ]);
-
 // 项目隔离：userData 显式落到品牌目录（%APPDATA%\loopsoar）；LOOPSOAR_DATA_DIR 可覆盖，
 // 覆盖值必须归一为绝对路径（app.setPath 只接受绝对路径，相对值会启动即报错）。
 const dataDir = configureUserData(app, APP_NAME, process.env.LOOPSOAR_DATA_DIR);
@@ -183,7 +184,6 @@ app.setName(APP_NAME); if (process.platform === "win32") app.setAppUserModelId(A
 installCrashReporter(crashReporter, APP_NAME, app.isPackaged);
 // 模块顶层工作到此结束（import 图求值 + 协议声明 + userData 落位）；@Xms 即「进程启动→JS 入口就绪」。
 bootTrace.mark("module-eval");
-
 /** 审计：内存环形缓冲（诊断快照，最多 200 条）+ JSONL 落盘（发布门：审计可追溯）。 */
 const AUDIT_RING_MAX = 200;
 const auditLog: AuditEntry[] = [];
@@ -197,12 +197,12 @@ const deps: TrustedIpcDeps = {
     auditFile?.append(entry);
   },
 };
-
 const sendToRenderer = createRendererPusher(() => BrowserWindow.getAllWindows());
 let mainWindow: BrowserWindow | null = null;
 const notificationRuntime = createLazyNotificationRuntime({ getWindow: () => mainWindow, sendToRenderer });
 const pushToRenderer = notificationRuntime.pushToRenderer;
 let browserHost: BrowserHost | null = null;
+let screenWiring: ReturnType<typeof createDesktopScreenWiring> | null = null;
 const browserLinks = createBrowserExternalLinks({
   appName: APP_NAME, executablePath: process.env.APPIMAGE ?? process.execPath, appPath: app.isPackaged ? null : process.argv.find((arg) => /main(?:\.bundle)?\.mjs$|main[\\/]index\.js$/.test(arg)) ?? null,
   packaged: app.isPackaged, initialArgv: process.argv, userTabsSession: USER_TABS_SESSION,
@@ -282,7 +282,7 @@ function createMainWindow(): void {
     disposeDevTools: () => devToolsPanel?.dispose(),
     syncPointerArea: () => schedulePointerAreaSync.schedule(),
     cancelPointerAreaSync: () => schedulePointerAreaSync.cancel(),
-    onClosed: () => { mainWindow = null; },
+    onClosed: () => { mainWindow = null; screenWiring?.runtime.dispose(); },
     e2eHooks,
     getCloseBehavior: readCloseBehavior, onOpenSchedules: () => { pushToRenderer("ui:openSettings", { section: "schedules" }); mainWindow?.show(); mainWindow?.focus(); },
   });
@@ -335,7 +335,7 @@ app.whenReady().then(async () => {
   const {
     platform, registry, sandbox, secrets, providers, buildLlmFromActive, buildLlmForProvider, memory, askBus, loopRuntime,
     sessions, workspaces, worktreesRoot, bookmarks, shortcuts, resolveSessionRoot, terminals, extensions,
-    skills, subagentTasks, mcp, agents, agentStore, reloadAgentProfiles, defaultAgent, kernel, runLog, spills, trees, browserGrants, soulLedger, soulGaps,
+    skills, subagentTasks, mcp, agents, agentStore, reloadAgentProfiles, kernel, runLog, spills, trees, browserGrants, soulLedger, soulGaps,
   } = core; setE2eTerminals(terminals);
   // 内核事件窗口落盘（重进续读）：<dataDir>/kernel-events/<sessionId>.jsonl，见 kernelEventLog.ts。
   const kernelEventLog = installKernelEventLogPersistence({ dataDir: dirs.dataDir, log: kernel.log });
@@ -391,14 +391,13 @@ app.whenReady().then(async () => {
     onPreferencesSaved: (prefs: {
       workspaceRoot?: string;
       memoryStorePath?: string;
-      memoryMergeMaxChars?: number;
-      memoryRerankMaxCandidates?: number;
-      memoryRerankMaxCandidateChars?: number;
+      memoryMergeMaxChars?: number; memoryRerankMaxCandidates?: number; memoryRerankMaxCandidateChars?: number;
+      desktopScreenOperationEnabled?: boolean;
     }) => {
       const nextRoot = prefs.workspaceRoot?.trim() || process.cwd();
       if (nextRoot !== workspaceRoot) { workspaceRoot = nextRoot; settingsDeps.workspaceRoot = nextRoot; sandbox.setWorkspaceRoot(nextRoot); }
-      const nextMemory = prefs.memoryStorePath?.trim() || path.join(dirs.dataDir, "memory", "memory.json");
-      if (nextMemory !== memory.filePath) void memory.relocate(nextMemory);
+      const nextMemory = prefs.memoryStorePath?.trim() || path.join(dirs.dataDir, "memory", "memory.json"); if (nextMemory !== memory.filePath) void memory.relocate(nextMemory);
+      if (prefs.desktopScreenOperationEnabled === false) screenWiring?.runtime.disableDesktop();
       memory.configure({
         mergeMaxChars: prefs.memoryMergeMaxChars,
         rerankMaxCandidates: prefs.memoryRerankMaxCandidates,
@@ -456,11 +455,10 @@ app.whenReady().then(async () => {
     getSoulSignals: readSoulSignals, // 器魂建议：只读积压，不替 Agent 做事
     ...praxisWiring(soulLedger, () => praxisCardsStore(dirs.dataDir).read()), // 外生卡：落盘 + 12h 过期
     ...soulGapsWiring(soulGaps), // 求索闭环：查不到就攒着，查到就关掉
-    agent: (() => {
+    agent: () => {
       const active = currentAgent();
       return active ? { name: active.name, role: active.role } : undefined;
-    })(),
-    toolAllowlist: defaultAgent?.toolAllowlist,
+    },
     readImageAttachment: (filePath: string) => {
       // 隐私开关：关闭后不读取像素（图片只保留路径），避免「用户以为没发、其实已上传」。
       return readImageAttachmentWithPrivacy(filePath, providers.active(), loadPreferences(dirs.configDir).imageInputEnabled !== false);
@@ -583,9 +581,9 @@ app.whenReady().then(async () => {
         mode === "plan"
           ? registry
               .list()
-              .filter((t) => t.permissions.read && !t.permissions.write && !t.permissions.terminal && !t.permissions.network)
+              .filter((t) => t.permissions.read && !t.permissions.write && !t.permissions.terminal && !t.permissions.network && t.name !== "screen_operate")
               .map((t) => t.name)
-          : defaultAgent?.toolAllowlist;
+          : currentAgent()?.toolAllowlist;
       const id = sessionId ?? sessions.currentId();
       // 未知会话 / 读不到 → 关闭（fail-closed）：幽灵会话不该意外获得浏览器控制权。
       const browserControl = id ? sessions.get(id)?.browserControl === true : false;
@@ -596,7 +594,7 @@ app.whenReady().then(async () => {
         exclude: browserControl ? [] : [...BROWSER_AGENT_TOOLS],
       });
       // 技能声明了 allowed-tools 时再收窄（多个命中技能取并集；未声明不动）。
-      return skills.limitToolSurface(userText, resolved);
+      return skills.limitToolSurface(userText, filterRemoteMcpForLocalTask({ names: resolved ?? registry.list().map((t) => t.name), tools: registry.list(), userText }));
     },
     onPermissionRequest: (request) => pushToRenderer("perm:request", request),
     onPermissionResolved: (requestId) => pushToRenderer("perm:resolved", { requestId }),
@@ -607,7 +605,6 @@ app.whenReady().then(async () => {
   let initialSessionId = sessions.currentId() ?? sessions.newSession().sessionId;
   // 启动即把当前会话补绑活动工作区（旧会话/首启会话都落进"文件夹"）
   if (!sessions.get(initialSessionId)?.workspaceId && workspaces.activeId()) sessions.setWorkspaceId(initialSessionId, workspaces.activeId());
-  const tabSaveTimers = new Map<string, NodeJS.Timeout>();
   /** 用户标签 + 任务快照统一落盘（旧 browser-user-tabs.json 仅作迁移读取）。 */
   const browserStates = new BrowserStateStore(path.join(dirs.dataDir, "browser-state.json"));
   const closedTabStore = new ClosedTabStore(path.join(dirs.dataDir, "closed-tabs.json"), 0); // 上限 40，debounce 0
@@ -619,31 +616,8 @@ app.whenReady().then(async () => {
     if (sessions.get(taskSessionId) && !sessions.isTask(taskSessionId)) sessions.setTask(taskSessionId, true);
   }
   const legacyUserTabsFile = path.join(dirs.dataDir, "browser-user-tabs.json");
-  const cancelBrowserStateSave = (sessionId: string): void => {
-    const timer = tabSaveTimers.get(sessionId);
-    if (timer) clearTimeout(timer);
-    tabSaveTimers.delete(sessionId);
-  };
-  const queueBrowserStateSave = (sessionId: string, state: PersistedBrowserState): void => {
-    const prev = tabSaveTimers.get(sessionId);
-    if (prev) clearTimeout(prev);
-    tabSaveTimers.set(
-      sessionId,
-      setTimeout(() => {
-        tabSaveTimers.delete(sessionId);
-        if (sessionId === USER_TABS_SESSION) { browserStates.set(USER_TABS_SESSION, state); return; }
-        // 任务会话把页面关光（或只剩用户页）时，保留上一次的任务页快照：
-        // 用户重新打开这个会话时，折叠工作区还能按原样回来（关页 ≠ 结束任务）。
-        if (sessions.isTask(sessionId) && !state.tabs.some((tab) => tab.agentBound === true)) {
-          // 任务工作区没有绑定页了：删快照并结束任务，避免下次打开/重启把旧页复活。
-          browserStates.delete(sessionId);
-          sessions.setTask(sessionId, false);
-          return;
-        }
-        browserStates.set(sessionId, state);
-      }, 400),
-    );
-  };
+  const browserStatePersistence = createBrowserStatePersistence({ sessions, browserStates, userTabsSession: USER_TABS_SESSION });
+  const { tabSaveTimers, cancel: cancelBrowserStateSave, queue: queueBrowserStateSave } = browserStatePersistence;
   /**
    * 任务分支状态机：把「首次动作 → 回合结束过户 → 崩溃恢复」收进一个所有者。
    * 状态（待分支/分支点/落盘记录/回合起点）不再散落在启动闭包里。
@@ -712,6 +686,7 @@ app.whenReady().then(async () => {
   agentWindow = agentWindowManager;
   devToolsPanel = new BrowserDevToolsPanel({ getWindow: () => mainWindow, onOpenChange: (open) => pushToRenderer("chrome:devToolsPanel", { open }) });
   const documents = createDocumentRuntime({ getHost: () => browserHost, dataDir: dirs.dataDir, notify: (message) => pushToRenderer("ui:notice", { message }) });
+  screenWiring = createDesktopScreenWiring({ getDesktopEnabled: () => loadPreferences(dirs.configDir).desktopScreenOperationEnabled !== false, getWindow: () => mainWindow, getBrowserHost: () => browserHost, getModel: () => { const active = providers.active(); return active ? { ...active, vision: resolveModelVision(active, loadPreferences(dirs.configDir).imageInputEnabled !== false) } : null; }, createLlm: (sessionId) => { const active = providers.active(); return active ? buildLlmForProvider(active, sessionId, { maxRetries: 0, redirect: "error" }) : undefined; }, getPolicyContext: (sessionId) => screenBrowserPolicyContext({ browserControl: sessions.get(sessionId)?.browserControl === true, permissions: () => loadPermissions(dirs.configDir), grants: () => browserGrants.policyGrants() }), getPointer: () => agentPointer, getDesktopPointer, toDipRect: (rect) => screen.screenToDipRect(null, rect), encodeJpegNative: encodeElectronNativeBitmapJpeg, reportError: (code) => console.warn(`[screen] run failed code=${code}`) });
   browserHost = createElectronBrowserHost(
     () => mainWindow,
     (url) => {
@@ -725,6 +700,7 @@ app.whenReady().then(async () => {
       initialSessionId,
       // 白名单根必须与写侧同根（受限会话下 userData 会降级）；devTools 面板一并装配。
       dataDir: dirs.dataDir, devToolsPanel: devToolsPanel ?? undefined,
+      onScreenView: (binding) => screenWiring?.runtime.attachView(binding),
       onSessionStateChanged: queueBrowserStateSave,
       onClosedTabsChanged: (entries) => closedTabStore.save(entries),
       // 成功访问（应用内导航/网页内跳转/新标签首屏）→ 追加全局历史
@@ -762,7 +738,7 @@ app.whenReady().then(async () => {
       // 网页焦点下的 Ctrl+T/W/R/M、Ctrl+Shift+T/K：网页视图有独立焦点，主窗口收不到，由宿主转发给渲染层执行与主窗口完全相同的标签动作。
       onBrowserShortcut: (action) => pushToRenderer("browser:shortcut", { action }),
     },
-  ); browserHost.setOverlayOpen(true); // 启动面板放行前先隐藏原生网页视图，避免恢复页面在启动期乱闪。
+  ); screenWiring.runtime.bindBrowserHost(browserHost); browserHost.setOverlayOpen(true); // 启动面板放行前先隐藏原生网页视图，避免恢复页面在启动期乱闪。
   // 崩溃/中途退出恢复：首次动作后没来得及 fork 的任务，在启动时补完或清掉孤儿任务标记。
   taskForks.recover();
 
@@ -811,7 +787,7 @@ app.whenReady().then(async () => {
   const userLockLabel = (): string =>
     loadPreferences(dirs.configDir).language.startsWith("en") ? "The agent is operating this page · stop the session to take over" : "Agent 正在操作此页面 · 停止会话后可自行操作";
   /** 控制权状态机 → 接管锁：状态是唯一事实，锁只是影子（用户接管后本轮结束不会解锁）。 */
-  const browserControls = createBrowserControlBridge({ lock: (sid, locked, label) => browserHost?.lockForSession(sid, locked, label) ?? Promise.resolve(), label: () => userLockLabel() });
+  const browserControls = createBrowserControlBridge({ lock: (sid, locked, label) => browserHost?.lockForSession(sid, locked, label) ?? Promise.resolve(), label: () => userLockLabel(), screenMode: (sid) => screenWiring?.runtime.isScreenAgent(sid) === true });
 
   const beforeOpenBrowserPage = async (input: { sessionId?: string; url: string }) => {
     // 没有会话（草稿态）就读不到 browserControl；且此时 browser_* 工具本就不可见，直接放行。
@@ -830,7 +806,7 @@ app.whenReady().then(async () => {
   // Agent 浏览器工具：在浏览器宿主创建后注册；CDP 模式（显式 env）下工具面走 CdpBrowserBackend，原生标签 UI 仍由 BrowserHost 提供。
   remoteBrowserBackend = createCdpBrowserBackendFromEnv();
   if (remoteBrowserBackend) console.log(`[Loopsoar] 浏览器工具使用 CDP 后端：${process.env.LOOPSOAR_BROWSER_CDP_ENDPOINT}`);
-  registerBrowserTools(registry, () => remoteBrowserBackend ?? browserHost, resolveSessionRoot, {
+  registerBrowserTools(registry, () => remoteBrowserBackend ?? browserHost, resolveSessionRoot, { screenLease: screenWiring!.lease,
     beforeOpenPage: beforeOpenBrowserPage,
     // 敏感步骤二次确认：策略层只看到 target（多为 #e12），只有定位后拿到真实文案才判得出
     // 「立即支付 / 确认转账」。返回 false（含取消/超时/异常）= 不点击（fail-closed）。
@@ -899,7 +875,7 @@ app.whenReady().then(async () => {
     getMaxResults: () => 5,
   });
   // 询问用户工具：挂起等待真人回答（弹窗）
-  registerAskTools(registry, askBus);
+  registerAskTools(registry, askBus); registerScreenAgentTools(registry, { askBus, runtime: screenWiring!.runtime, getDesktopEnabled: () => loadPreferences(dirs.configDir).desktopScreenOperationEnabled !== false });
   // 注意：sandbox.syncKnownTools 必须放在**全部**工具注册之后（见下方浏览器状态面），
   // 否则后注册的工具会被沙箱判成「未知工具名」——这正是 browser_cookies / downloads /
   // diagnostics / upload 曾经全部失效的根因。
@@ -930,7 +906,7 @@ app.whenReady().then(async () => {
     },
   });
   installAgentsWiring({ ...deps, configDir: dirs.configDir, agents, agentStore, reloadAgentProfiles, push: pushToRenderer });
-  registerSettingsDomain(settingsDeps); installRemoteGateway({ dataDir: dirs.dataDir, configDir: dirs.configDir, version: APP_VERSION, sessions, kernel, chat: chatService, captureScreen: captureScreenWithElectron, runLog, providers, workspaces, effort: () => loadPreferences(dirs.configDir).reasoningEffort || null, asks: { list: () => askBus.list(), respond: (input: { requestId: string; answer?: string; selected?: string[] }) => askBus.resolve(input.requestId, { ...(input.answer ? { answer: input.answer } : {}), ...(input.selected && input.selected.length > 0 ? { choices: input.selected } : {}) }) }, applyLaunchAtLogin: (enabled: boolean) => { applyLoginItem(app, enabled, { name: APP_ID, ...(app.isPackaged ? {} : { path: process.execPath, args: ["--no-sandbox", fileURLToPath(import.meta.url)] }) }); }, allowedRoots: () => { const ws = loadPreferences(dirs.configDir).workspaceRoot; return ws ? [ws] : [dirs.dataDir]; }, prefs: () => loadPreferences(dirs.configDir) });
+  registerSettingsDomain(settingsDeps); installRemoteGateway({ dataDir: dirs.dataDir, configDir: dirs.configDir, version: APP_VERSION, sessions, kernel, chat: chatService, captureScreen: captureScreenWithElectron, screenActive: () => screenWiring?.runtime.isActive() === true, runLog, providers, workspaces, effort: () => loadPreferences(dirs.configDir).reasoningEffort || null, asks: { list: () => askBus.list(), respond: (input: { requestId: string; answer?: string; selected?: string[] }) => askBus.resolve(input.requestId, { ...(input.answer ? { answer: input.answer } : {}), ...(input.selected && input.selected.length > 0 ? { choices: input.selected } : {}) }) }, applyLaunchAtLogin: (enabled: boolean) => { applyLoginItem(app, enabled, { name: APP_ID, ...(app.isPackaged ? {} : { path: process.execPath, args: ["--no-sandbox", fileURLToPath(import.meta.url)] }) }); }, allowedRoots: () => { const ws = loadPreferences(dirs.configDir).workspaceRoot; return ws ? [ws] : [dirs.dataDir]; }, prefs: () => loadPreferences(dirs.configDir) });
   const ruleCandidates = new RuleCandidateStore(path.join(dirs.dataDir, "rules", "candidates.json"));
   installSoulSignalsFrom({ rules: ruleCandidates, skills, memory, gaps: soulGaps }); // 建议信号源（store 晚于 ChatService）
   // 引擎总览：机器现状 + 小芽摘要（同一时刻采样；读不到就当没有）。
@@ -954,7 +930,7 @@ app.whenReady().then(async () => {
     sessions,
     ...externalCliWiring({ currentAgent, sessions: externalSessions, resolveCwd: resolveSessionRoot, getHistory: (id) => sessions.loadMessages(id) ?? [] }), // 外部 CLI 执行器
     ruleLearning: { observe: (input) => ruleCandidates.observe({ ...input, evidence: toolEvidence.recentFailures(input.sessionId) }) },
-    shouldAutoCapture: () => loadPreferences(dirs.configDir).memoryAutoCapture,
+    shouldAutoCapture: () => loadPreferences(dirs.configDir).memoryAutoCapture, restoreFiles: (sessionId, checkpointId) => stores.checkpoints.restore(sessionId, resolveSessionRoot(sessionId), checkpointId),
     getActiveWorkspaceId: () => workspaces.activeId(),
     getDefaultWorkspaceId: () => {
       const items = workspaces.list();
@@ -993,6 +969,7 @@ app.whenReady().then(async () => {
     },
     // 会话即浏览器"文件夹"：切会话 = 切左侧标签组；先由 host 保存旧会话状态，再恢复目标会话
     onSessionOpened: async (sessionId, requestedWorkspaceId) => {
+      screenWiring?.runtime.revokeOtherSessions(sessionId, "SESSION_CHANGED");
       // 用户切走正在操作的会话：覆盖层光标不该停在新会话的网页上（Agent 仍在后台跑）。
       // 换会话时松开指针：否则旧会话的光标会跟着新会话一起动。
       if (pointerHeldSession && pointerHeldSession !== sessionId) { pointerHeldSession = null; agentPointer?.hold(false); }
@@ -1054,6 +1031,7 @@ app.whenReady().then(async () => {
       sessions.setWorktree(sessionId, null);
     },
     onSessionDeleted: async (sessionId, nextSessionId) => {
+      screenWiring?.runtime.revokeSession(sessionId, "SESSION_DELETED");
       // 会话删除即撤销该会话的全部「总是允许」，避免残留授权影响后续复用同名会话。
       sandbox.clearSessionApprovals(sessionId);
       browserStates.delete(sessionId);
@@ -1111,6 +1089,7 @@ app.whenReady().then(async () => {
         })
         .filter((task) => task.tabs.length > 0),
   });
+  registerScreenDomain({ ...deps, screen: screenWiring?.runtime, getOwner: () => screenWiring?.getOwner() ?? null });
   const isBrowserContents = (id: number) => browserHost?.hasWebContents(id) ?? false;
   registerBrowserExtensionStoreIpc({ ipc: ipcMain, hasWebContents: isBrowserContents, installer: browserExtensions });
   installCredentialRuntime({
@@ -1175,9 +1154,11 @@ app.whenReady().then(async () => {
         parent: mainWindow ?? undefined,
       }),
   });
+  createDesktopPointer(Number.isFinite(pointerIdleMs) && pointerIdleMs > 0 ? pointerIdleMs : undefined);
   mainWindow?.once("closed", () => {
     agentPointer?.destroy();
     agentPointer = null;
+    destroyDesktopPointer();
   });
   // 初始化对齐：页面在启动恢复时可能已经可见（此时还没有任何 Agent 动作，窗口保持懒创建）。
   syncPointerArea();
@@ -1253,7 +1234,7 @@ app.whenReady().then(async () => {
     closeTerminals: () => {
       terminals.closeAll();
       askBus.clearAll("应用退出，按取消处理");
-      chromePopover.dispose();
+      chromePopover.dispose(); screenWiring?.runtime.dispose(); destroyDesktopPointer();
       agentWindow?.dispose();
       void remoteBrowserBackend?.close();
     },

@@ -71,6 +71,7 @@ export const BROWSER_ERROR_CODES = [
   "INVALID_ARGS",
   "CLICK_FAILED",
   "TYPE_FAILED",
+  "BUSY",
   "UNKNOWN",
 ] as const;
 export type BrowserToolError = (typeof BROWSER_ERROR_CODES)[number];
@@ -367,6 +368,13 @@ export function describeFocusProbe(raw: unknown): string | null {
  * （既有测试与调用点只传前三个参数），钩子只是给壳层一个「真正导航之前」的插入点。
  */
 export interface BrowserToolHooks {
+  /** 屏幕操纵租约：屏幕运行期间普通 browser_* 工具必须串行让位。 */
+  screenLease?: {
+    enterOrdinary(
+      sessionId: string | undefined,
+      toolName: string,
+    ): { ok: boolean; code?: string; release(): void };
+  };
   /**
    * 打开网页之前的最后一道人机确认（会话窗口布局询问）。
    *   · proceed=false → 不导航（fail-closed），内容为 "[已取消] note"；
@@ -450,7 +458,26 @@ export function createBrowserToolEnv(
       const execute = def.execute;
       registry.register({
         ...def,
-        execute: async (ctx) => withBrowserErrorCode(await execute(ctx)),
+        execute: async (ctx) => {
+          let lease: { ok: boolean; code?: string; release(): void } | undefined;
+          try {
+            lease = hooks?.screenLease?.enterOrdinary(ctx.sessionId, def.name);
+          } catch {
+            return { ok: false, content: "[BUSY] 浏览器租约状态不可用，已拒绝执行", error: "BUSY" };
+          }
+          if (lease && !lease.ok) {
+            return {
+              ok: false,
+              content: `[BUSY] 屏幕操纵正在使用当前浏览器租约（${lease.code ?? "SCREEN_LEASE_ACTIVE"}）`,
+              error: "BUSY",
+            };
+          }
+          try {
+            return withBrowserErrorCode(await execute(ctx));
+          } finally {
+            lease?.release();
+          }
+        },
       });
     },
     needHost(): BrowserBackend {

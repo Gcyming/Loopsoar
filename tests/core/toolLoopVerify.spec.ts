@@ -167,7 +167,7 @@ describe("每轮声称核验（verifyRound）与强制工具轮", () => {
   });
 });
 
-describe("长等待工具静默超时豁免（ask_user）", () => {
+describe("长等待工具静默超时豁免（ask_user / screen_operate）", () => {
   it("ask_user 执行 200ms > 普通静默超时 30ms：不被静默杀死，且等待期间心跳保持", async () => {
     const scripts: Script[] = [
       [{ kind: "tool_call", toolCall: { id: "ask-1", name: "ask_user", args: { question: "选哪个？" } } }, { kind: "done" }],
@@ -194,6 +194,26 @@ describe("长等待工具静默超时豁免（ask_user）", () => {
     // 长等待期间心跳仍然发送（UI 可显示「仍在等待」）
     expect(events.some((e) => e.type === "heartbeat")).toBe(true);
     expect(events.some((e) => e.type === "progress" && (e.data as { note?: string }).note?.includes("静默"))).toBe(false);
+  });
+
+  it("screen_operate 连续等待选择题时同样不被普通静默超时误杀", async () => {
+    const scripts: Script[] = [
+      [{ kind: "tool_call", toolCall: { id: "screen-1", name: "screen_operate", args: { goal: "操作窗口" } } }, { kind: "done" }],
+      [{ kind: "text", text: "等待用户选择后再继续" }, { kind: "done" }],
+    ];
+    const outcome = await runToolLoop({
+      ...baseOpts(),
+      heartbeatMs: 10,
+      silentTimeoutMs: 30,
+      llm: scriptedLlm(scripts),
+      executeTool: {
+        invoke: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 160));
+          return { ok: true, content: "now guiding" };
+        },
+      },
+    });
+    expect(outcome.status).toBe("done");
   });
 
   it("普通工具仍按原静默超时收束（silent），不会被豁免逻辑放过", async () => {

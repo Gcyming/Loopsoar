@@ -156,7 +156,12 @@ export function createDocumentRuntime(options: DocumentRuntimeOptions): Document
       notifyText(error);
       return { ok: false, error };
     }
-    const opened = await host.openLocalPreview(prepared.url, sessionId, prepared.title);
+    const opened = await host.openLocalPreview(
+      prepared.url,
+      sessionId,
+      prepared.title,
+      prepared.assets?.length ? { assets: prepared.assets } : {},
+    );
     if (!opened.ok) {
       const error = opened.error || "无法打开预览标签页";
       notifyText(error);

@@ -26,4 +26,24 @@ describe("打包产物完整性", () => {
   it("bundle-shell.mjs 会产出 lshBoot.mjs", () => {
     expect(read("scripts/bundle-shell.mjs")).toContain("lshBoot.mjs");
   });
+
+  it("打包运行目录与 asar 解包表同时包含屏幕帧 Worker", () => {
+    expect(read("scripts/package.mjs")).toContain('"frameWorker.mjs"');
+    expect(read("electron-builder.yml")).toContain("dist/frameWorker.mjs");
+  });
+
+  it("Windows 安装包只携带正式屏幕助手与完整性清单", () => {
+    const packageScript = read("scripts/package.mjs");
+    const stageScript = read("scripts/stage-screen-agent.mjs");
+    const yml = read("electron-builder.yml");
+    expect(packageScript).toContain("stageScreenAgent");
+    expect(yml).toContain("release/extra/tools/screen");
+    expect(yml).toContain("to: tools/screen");
+    expect(stageScript).toContain("windows_agent.cs");
+    expect(stageScript).toContain("windows_agent_native.cs");
+    expect(stageScript).toContain("windows_agent_targeting.cs");
+    expect(stageScript).toContain("windows-agent.json");
+    expect(stageScript).not.toContain("windows_fixture.cs");
+    expect(stageScript).not.toContain("windows_fixture_control.cs");
+  });
 });

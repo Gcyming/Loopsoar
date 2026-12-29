@@ -194,8 +194,8 @@ export interface ToolLoopOpts {
   /** 空正文自动重问上限（默认 1；0 = 关闭）。 */
   maxEmptyResponseRetries?: number;
   /**
-   * 长等待工具名单（默认 ["ask_user"]）。
-   * 为什么单独豁免：ask_user 等真人回答可能几分钟，按普通工具静默超时（90s）会被误杀。
+   * 长等待工具名单（默认 ["ask_user", "screen_operate"]）。
+   * 为什么单独豁免：选择题授权可能等待真人几分钟，按普通工具静默超时（90s）会被误杀。
    */
   longRunningTools?: readonly string[];
   /** 长等待工具的超时（默认 600000 = 10 分钟，与 ask_user 默认等待时长一致）。 */
@@ -274,8 +274,8 @@ export async function runToolLoop(opts: ToolLoopOpts): Promise<ToolLoopOutcome> 
    */
   let emptyResponseRetries = 0;
   const maxEmptyResponseRetries = Math.max(0, Math.floor(opts.maxEmptyResponseRetries ?? 1));
-  /** 长等待工具集合：默认 ask_user（真人回答耗时不可控）。 */
-  const longRunningTools = new Set(opts.longRunningTools ?? ["ask_user"]);
+  /** 长等待工具集合：默认 ask_user / screen_operate（真人回答耗时不可控）。 */
+  const longRunningTools = new Set(opts.longRunningTools ?? ["ask_user", "screen_operate"]);
   const longRunningTimeoutMs = opts.longRunningTimeoutMs ?? 600_000;
   // 普通工具的「静默超时」默认不再硬杀：大型任务里工具可能长时间无输出（页面/脚本/网络等待），
   // 用户要求交给 Agent/工具自身决定。显式传 silentTimeoutMs 的调用方（测试/自定义 loop）仍生效。

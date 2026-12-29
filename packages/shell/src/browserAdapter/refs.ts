@@ -424,9 +424,34 @@ ${options.scrollIntoView === false ? "" : TARGET_POINT_SCROLL_JS}
   const multiline = frameEditable || tag === 'textarea' || Boolean(el.isContentEditable);
   // 可读文案：敏感步骤判定要用它（#e12 / #pay 这类选择器本身没有语义，
   // 只有元素文案才判得出「立即支付」）。aria-label > title > 文本 > value > placeholder > name。
-  const labelRaw = el.getAttribute('aria-label') || el.getAttribute('title') || el.innerText || el.textContent || el.value || el.getAttribute('placeholder') || el.getAttribute('name') || '';
-  const text = String(labelRaw).replace(/\s+/g, ' ').trim().slice(0, 80);
-  return { ok: true, x: cx, y: cy, width: Math.max(rect.width, 2), height: Math.max(rect.height, 2), tag, type: inputType, editable, multiline, text };
+  const role = String(el.getAttribute('role') || '').trim().toLowerCase() || (tag === 'a' ? 'link' : tag === 'button' ? 'button' : tag === 'input' ? 'textbox' : tag);
+  const labelRaw = el.getAttribute('aria-label') || el.getAttribute('title') || (editable ? '' : (el.innerText || el.textContent)) || el.getAttribute('placeholder') || el.getAttribute('name') || el.getAttribute('alt') || '';
+  const text = String(labelRaw).replace(/\\s+/g, ' ').trim().slice(0, 80);
+  const readonly = Boolean(el.readOnly || el.getAttribute('aria-readonly') === 'true');
+  const disabled = Boolean(el.disabled || el.getAttribute('aria-disabled') === 'true');
+  const focused = document.activeElement === el || Boolean(document.activeElement && el.contains && el.contains(document.activeElement));
+  return {
+    ok: true,
+    x: cx,
+    y: cy,
+    width: Math.max(rect.width, 2),
+    height: Math.max(rect.height, 2),
+    box: {
+      left: Math.round(left),
+      top: Math.round(top),
+      width: Math.max(1, Math.round(right - left)),
+      height: Math.max(1, Math.round(bottom - top)),
+    },
+    tag,
+    type: inputType,
+    role,
+    editable,
+    multiline,
+    readonly,
+    disabled,
+    focused,
+    text,
+  };
 })()`;
 }
 
@@ -446,16 +471,17 @@ export function buildFocusProbeScript(): string {
   const tag = (el.tagName || "").toLowerCase();
   const type = tag === "input" ? String(el.getAttribute("type") || "text").toLowerCase() : "";
   const role = norm(el.getAttribute("role"));
+  const editable = tag === "textarea" || (tag === "input" && ["text", "search", "url", "tel", "email", "password", "number"].includes(type)) || Boolean(el.isContentEditable);
+  const multiline = tag === "textarea" || Boolean(el.isContentEditable);
   const name = norm(
     el.getAttribute("aria-label") ||
     el.getAttribute("title") ||
-    (el.innerText || el.textContent) ||
-    el.value ||
+    (editable ? "" : (el.innerText || el.textContent)) ||
     el.getAttribute("placeholder") ||
     el.getAttribute("name") ||
     ""
   );
-  return { ok: true, tag: tag, type: type, role: role, name: name.slice(0, 200) };
+  return { ok: true, tag: tag, type: type, role: role, editable, multiline, focused: true, name: name.slice(0, 200) };
 })()`;
 }
 
@@ -1020,12 +1046,18 @@ export interface TargetPointResult extends BrowserActionResult {
   y?: number;
   width?: number;
   height?: number;
+  /** 页面 CSS 视口内的真实元素外框（覆盖层高亮使用）。 */
+  box?: { left: number; top: number; width: number; height: number };
   /** 元素标签/输入类型；editable = 可以接收真实键盘输入（input 文本类/textarea/contenteditable）。 */
   tag?: string;
   type?: string;
+  role?: string;
   editable?: boolean;
   /** 是否多行（textarea/contenteditable）：真实输入时换行用 Enter，否则折成空格。 */
   multiline?: boolean;
+  readonly?: boolean;
+  disabled?: boolean;
+  focused?: boolean;
   /** 元素可读文案（aria-label/文本/value/placeholder）：敏感步骤判定用，不进状态行。 */
   text?: string;
   tried?: number;
@@ -1036,10 +1068,15 @@ type PagePointResult = PageActionResult & {
   y?: number;
   width?: number;
   height?: number;
+  box?: { left: number; top: number; width: number; height: number };
   tag?: string;
   type?: string;
+  role?: string;
   editable?: boolean;
   multiline?: boolean;
+  readonly?: boolean;
+  disabled?: boolean;
+  focused?: boolean;
   text?: string;
 };
 
@@ -1073,10 +1110,15 @@ export async function performTargetPoint(
       y: page.y,
       width: page.width,
       height: page.height,
+      ...(page.box ? { box: page.box } : {}),
       ...(page.tag ? { tag: page.tag } : {}),
       ...(page.type ? { type: page.type } : {}),
+      ...(page.role ? { role: page.role } : {}),
       ...(typeof page.editable === "boolean" ? { editable: page.editable } : {}),
       ...(typeof page.multiline === "boolean" ? { multiline: page.multiline } : {}),
+      ...(typeof page.readonly === "boolean" ? { readonly: page.readonly } : {}),
+      ...(typeof page.disabled === "boolean" ? { disabled: page.disabled } : {}),
+      ...(typeof page.focused === "boolean" ? { focused: page.focused } : {}),
       ...(page.text ? { text: page.text } : {}),
       ...(resolved.ref ? { ref: resolved.ref } : {}),
       selector: resolved.selector,

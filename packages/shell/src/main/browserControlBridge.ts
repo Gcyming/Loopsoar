@@ -26,6 +26,8 @@ export interface BrowserControlBridgeOptions {
   label?: (state: BrowserControlSnapshot) => string;
   now?: () => number;
   onError?: (sessionId: string, err: unknown) => void;
+  /** 屏幕模式持有用户可随时接管的输入权时不启用旧的整页拦截锁。 */
+  screenMode?: (sessionId: string) => boolean;
 }
 
 export interface BrowserControlBridge {
@@ -50,13 +52,17 @@ export interface BrowserControlBridge {
 const DEFAULT_LABEL = (state: BrowserControlSnapshot): string =>
   state.reason || (state.state === "agent" ? "Agent 正在操作此页面" : "Agent 已暂停");
 
+export function lockPage(agentOwns: boolean, screenRun: boolean): boolean {
+  return agentOwns && !screenRun;
+}
+
 export function createBrowserControlBridge(opts: BrowserControlBridgeOptions): BrowserControlBridge {
   const registry = new BrowserControlRegistry(opts.now ?? (() => Date.now()));
 
   /** 状态机的新状态 → 推锁。锁失败只记账（时序问题，不让调用方失败）。 */
   const sync = (sessionId: string): void => {
     const snapshot = registry.get(sessionId).snapshot();
-    const locked = snapshot.state === "agent";
+    const locked = lockPage(snapshot.state === "agent", opts.screenMode?.(sessionId) === true);
     try {
       void Promise.resolve(opts.lock(sessionId, locked, locked ? (opts.label?.(snapshot) ?? DEFAULT_LABEL(snapshot)) : undefined)).catch(
         (err: unknown) => opts.onError?.(sessionId, err),

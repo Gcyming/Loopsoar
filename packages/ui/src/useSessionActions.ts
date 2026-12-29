@@ -64,7 +64,7 @@ export interface UseSessionActionsOptions {
   closeTab: (tabId: string) => void;
   tabAction: (action: TabMenuAction, tabId: string) => void;
   /** 退出 Agent 工作区（保留任务与绑定页，只切回普通用户标签/草稿）。 */
-  exitAgentWorkspace: () => void;
+  exitAgentWorkspace: (expectedSessionId?: string) => void;
   /** 关闭指定任务的全部绑定页并清除任务标记。 */
   closeAgentWorkspace: (sessionId?: string) => void;
   bindWorkspaceToCurrentSession: (workspaceId: string) => void;
@@ -314,7 +314,7 @@ export function useSessionActions(options: UseSessionActionsOptions): SessionAct
       }
       // Agent 工作区浮层底部的「退出工作区」：非破坏性离开，任务与绑定页留在后台。
       if (p?.action === "exitWorkspace") {
-        exitAgentWorkspace();
+        exitAgentWorkspace(p.payload?.sessionId);
         return;
       }
     });

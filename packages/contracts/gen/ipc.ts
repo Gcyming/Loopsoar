@@ -14,6 +14,7 @@ export const IPC_CHANNELS = {
   "chat:steer": { domain: "chat", method: "steer", sensitive: true, hasRequest: true },
   "chat:steerCancel": { domain: "chat", method: "steerCancel", sensitive: true, hasRequest: true },
   "chat:rollback": { domain: "chat", method: "rollback", sensitive: true, hasRequest: true },
+  "chat:restoreFiles": { domain: "chat", method: "restoreFiles", sensitive: true, hasRequest: true },
   "chat:renameSession": { domain: "chat", method: "renameSession", sensitive: true, hasRequest: true },
   "chat:forkSession": { domain: "chat", method: "forkSession", sensitive: true, hasRequest: true },
   "fs:readImage": { domain: "fs", method: "readImage", sensitive: true, hasRequest: true },
@@ -250,6 +251,11 @@ export const IPC_CHANNELS = {
   "passwords:list": { domain: "passwords", method: "list", sensitive: true, hasRequest: false },
   "passwords:update": { domain: "passwords", method: "update", sensitive: true, hasRequest: true },
   "passwords:remove": { domain: "passwords", method: "remove", sensitive: true, hasRequest: true },
+  "screen:pick": { domain: "screen", method: "pick", sensitive: true, hasRequest: true },
+  "screen:start": { domain: "screen", method: "start", sensitive: true, hasRequest: true },
+  "screen:control": { domain: "screen", method: "control", sensitive: true, hasRequest: true },
+  "screen:revise": { domain: "screen", method: "revise", sensitive: true, hasRequest: true },
+  "screen:answer": { domain: "screen", method: "answer", sensitive: true, hasRequest: true },
 } as const;
 
 /**
@@ -313,4 +319,5 @@ export const EVENT_NAMES = [
   "ui:openSettings",
   "ui:notice",
   "update:state",
+  "screen:status",
 ] as const;

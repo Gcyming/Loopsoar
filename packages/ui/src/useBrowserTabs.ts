@@ -10,6 +10,7 @@ import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { resolveOmniboxInput } from "loopsoar-contracts/omnibox";
 import { dismissAllPopovers } from "./popover.js";
 import { getLanguage } from "./i18n.js";
+import { shouldDetachTaskBinding } from "./agentWorkspace.js";
 import type { LoopsoarAPI, Preferences, TabState } from "./types.js";
 import type { TabMenuAction } from "./BrowserTabs.js";
 import type { TabModes } from "./useTabModes.js";
@@ -399,13 +400,22 @@ export function useBrowserTabs({
    * 与「+ 新建页」的区别：不强制新建空白页，已有用户标签时直接复用。
    * 任务会话与绑定页留在后台，仍可从「任务工作区」chip 重新进入。
    */
-  const exitAgentWorkspace = useCallback((): void => {
+  const exitAgentWorkspace = useCallback((expectedSessionId?: string): void => {
     if (!api) return;
     dismissAllPopovers();
-    void createFreshSessionRef.current?.({ notice: "已退出工作区，任务与网页已保留", keepTargetTabMode: true }).catch((err: unknown) => {
+    const leavingSessionId = expectedSessionId ?? currentSessionRef.current;
+    void (async () => {
+      const state = await api.browser.listTasks().catch(() => null);
+      const activeTab = state?.userTabs?.find((tab) => tab.active) ?? state?.userTabs?.[0];
+      if (activeTab && shouldDetachTaskBinding(activeTab.sessionId, leavingSessionId)) {
+        await api.browser.bindTabSession({ tabId: activeTab.id, sessionId: null }).catch(() => undefined);
+      }
+      await api.browser.showUserTabs().catch(() => undefined);
+      await createFreshSessionRef.current?.({ notice: "已退出工作区，任务与网页已保留", keepTargetTabMode: true });
+    })().catch((err: unknown) => {
       setNotice("退出工作区失败：" + (err instanceof Error ? err.message : String(err)));
     });
-  }, [api, createFreshSessionRef, setNotice]);
+  }, [api, createFreshSessionRef, currentSessionRef, setNotice]);
 
   const goBack = useCallback((): void => {
     if (!api) return;

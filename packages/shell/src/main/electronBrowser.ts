@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { app, BrowserWindow, session, shell, WebContentsView } from "electron";
+import { app, BrowserWindow, nativeImage, session, shell, WebContentsView } from "electron";
 import { LAYOUT, type BrowserViewBounds } from "loopsoar-contracts/layout";
 import { SESSION_PARTITION } from "../shared/brand.js";
 
@@ -35,6 +35,43 @@ import { attachPageContextMenu } from "./browserPageContextMenu.js";
 import { officeFileFromUrl } from "./officePreview.js";
 import { browserUserAgent } from "./browserUserAgent.js";
 import { downloadCompatibleReferer, isDownloadHost } from "./browserNavigationSupport.js";
+import { nativeBitmapBytes, type RgbaSurface } from "./screen/mask.js";
+import { nativePixelOrder, type ScreenViewBinding } from "./screen/browserSurface.js";
+import { createAgentPointerWindow, type AgentPointerController } from "./agentPointerWindow.js";
+
+let desktopPointer: AgentPointerController | null = null;
+let desktopPointerWindow: BrowserWindow | null = null;
+
+/** Windows 外部窗口的独立覆盖指针：不挂主窗口、不裁剪、不抢焦点。 */
+export function createDesktopPointer(idleHideMs?: number): void {
+  desktopPointer = createAgentPointerWindow({
+    ...(idleHideMs ? { idleHideMs } : {}),
+    exclusiveTopmost: true,
+    createWindow: (options) => {
+      const win = new BrowserWindow({
+        ...(options as ConstructorParameters<typeof BrowserWindow>[0]),
+        parent: undefined,
+        alwaysOnTop: true,
+      });
+      desktopPointerWindow = win;
+      return win;
+    },
+  });
+}
+
+export function getDesktopPointer(): AgentPointerController | null {
+  return desktopPointer;
+}
+
+export function getDesktopPointerWindow(): BrowserWindow | null {
+  return desktopPointerWindow && !desktopPointerWindow.isDestroyed() ? desktopPointerWindow : null;
+}
+
+export function destroyDesktopPointer(): void {
+  desktopPointer?.destroy();
+  desktopPointer = null;
+  desktopPointerWindow = null;
+}
 
 export interface ElectronBrowserHostOptions {
   initialSessionId?: string;
@@ -83,6 +120,51 @@ export interface ElectronBrowserHostOptions {
   onViewFocused?: () => void;
   /** 网页焦点下的浏览器快捷键（Ctrl+T/W/R/M、Ctrl+Shift+T/K）：转给渲染层执行同一套标签动作。 */
   onBrowserShortcut?: (action: string) => void;
+  /** 屏幕操纵只读端口：绑定创建出的本地 WebContentsView，标签关闭时由返回函数解绑。 */
+  onScreenView?: (binding: ScreenViewBinding) => (() => void) | void;
+}
+
+/** 把 worker 已转换好的本机通道位图编码成 JPEG；调用方管理输入缓冲清零。 */
+export function encodeElectronNativeBitmapJpeg(
+  bytes: Uint8Array,
+  width: number,
+  height: number,
+  quality = 60,
+): Uint8Array {
+  if (
+    !(bytes instanceof Uint8Array) ||
+    !Number.isSafeInteger(width) ||
+    !Number.isSafeInteger(height) ||
+    width <= 0 ||
+    height <= 0 ||
+    bytes.byteLength !== width * height * 4
+  ) {
+    throw new Error("FRAME_GEOMETRY");
+  }
+  const q = Math.max(1, Math.min(100, Math.round(Number.isFinite(quality) ? quality : 60)));
+  const bitmap = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let image = nativeImage.createFromBitmap(bitmap, { width, height, scaleFactor: 1 });
+  const maxSide = Math.max(width, height);
+  if (maxSide > 1_280) {
+    const scale = 1_280 / maxSide;
+    image = image.resize({
+      width: Math.max(1, Math.round(width * scale)),
+      height: Math.max(1, Math.round(height * scale)),
+      quality: "best",
+    });
+  }
+  return new Uint8Array(image.toJPEG(q));
+}
+
+/** 同步路径：只在已遮罩的 RGBA 表面上做 JPEG 编码，临时缓冲编码后立即清零。 */
+export function encodeElectronScreenJpeg(surface: RgbaSurface, quality = 60): Uint8Array {
+  if (surface.released) throw new Error("FRAME_RELEASED");
+  const bytes = nativeBitmapBytes(surface, nativePixelOrder());
+  try {
+    return encodeElectronNativeBitmapJpeg(bytes, surface.width, surface.height, quality);
+  } finally {
+    bytes.fill(0);
+  }
 }
 
 /**
@@ -497,6 +579,7 @@ export function createElectronBrowserHost(
     onTaskCreated: options.onTaskCreated,
     onAgentActing: options.onAgentActing,
     onLocalFileDrop: options.onLocalFileDrop,
+    onScreenView: options.onScreenView,
     onLocalFileRequest: (webContentsId, url) => hostRef?.handleLocalFileRequest(webContentsId, url) ?? false,
     // 预览页登记表与请求守卫的白名单在同一个模块里维护，避免两处集合各自失配。
     onLocalPreview: (webContentsId, url, active) => {

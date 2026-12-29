@@ -5,6 +5,14 @@
 // 不再手写第二份 interface —— 契约新增字段而 UI 类型不更新时，设置页读不到该字段，
 // 而壳层 zod safeParse 会 strip 未知键、静默落回默认值，这类漂移必须由编译期消灭。
 import type { EventName, Permissions as PermissionsData, PreferencesData } from "loopsoar-contracts/schemas";
+import type {
+  ScreenActionResult,
+  ScreenAnswerInput,
+  ScreenControlInput,
+  ScreenPickInput,
+  ScreenReviseInput,
+  ScreenStartInput,
+} from "loopsoar-contracts";
 import type { ExternalCliKind, ExternalCliProbe } from "./externalCliTypes.js";
 export type { ExternalCliKind, ExternalCliProbe };
 import type { ScheduleInput, ScheduleListResult, ScheduleRunResult, ScheduleSaveResult, ScheduledTask } from "./scheduleTypes.js";
@@ -760,7 +768,7 @@ export type LoopsoarEvent = EventName;
 export type ChromePopoverKind = "more" | "bookmarks" | "history" | "downloads" | "workspaces" | "workspace" | "tabmenu" | "translation";
 
 /** 浏览器管理整页种类（更多菜单「查看更多」/设置打开）。 */
-export type ChromePageKind = "history" | "downloads" | "bookmarks" | "settings" | "passwords";
+export type ChromePageKind = "history" | "downloads" | "bookmarks" | "settings" | "passwords" | "artifacts";
 
 /** 界面主题。 */
 export type ThemeMode = "soft" | "classic";
@@ -790,6 +798,7 @@ export interface LoopsoarAPI {
       steer?: { accepted?: boolean; reason?: string } | null;
     }>;
     rollback(payload: { keepCount: number; sessionId?: string }): Promise<{ ok: boolean; session: unknown }>;
+    restoreFiles(payload: { checkpointId: string; sessionId?: string }): Promise<{ ok: boolean; checkpointId?: string; restored: number; deleted: number; error?: string }>;
     /** 从源会话第 keepCount 条消息处分支：复制前缀到新会话并切过去（不继承运行态/浏览器任务）。 */
     renameSession(payload: { sessionId: string; title: string }): Promise<{ ok: boolean; sessions: SessionMeta[] }>;
     forkSession(payload: { sessionId?: string; keepCount: number; title?: string }): Promise<{
@@ -843,6 +852,13 @@ export interface LoopsoarAPI {
         cancelled?: boolean;
       },
     ): Promise<AskRespondResult>;
+  };
+  screen: LoopsoarDomain & {
+    pick(payload: ScreenPickInput): Promise<ScreenActionResult>;
+    start(payload: ScreenStartInput): Promise<ScreenActionResult>;
+    control(payload: ScreenControlInput): Promise<ScreenActionResult>;
+    revise(payload: ScreenReviseInput): Promise<ScreenActionResult>;
+    answer(payload: ScreenAnswerInput): Promise<ScreenActionResult>;
   };
   /** 浏览器工具栏浮层（独立子窗口渲染）。 */
   ui: LoopsoarDomain & {

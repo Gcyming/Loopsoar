@@ -6,6 +6,7 @@ import type { BrowserViewBounds, WindowSize } from "loopsoar-contracts/layout";
 import type { WebContentsViewLike } from "../browserAdapter/backends/webContentsView.js";
 import type { BrowserLoadFailure } from "../browserAdapter/types.js";
 import type { PersistedBrowserState } from "./browserSessionState.js";
+import type { ScreenViewBinding } from "./screen/browserSurface.js";
 
 export interface HostView extends WebContentsViewLike {
   setBounds(bounds: BrowserViewBounds): void;
@@ -87,6 +88,8 @@ export interface BrowserHostDeps {
   onShortcut?: (action: string) => void;
   /** 初始会话（默认 default）。 */
   initialSessionId?: string;
+  /** 屏幕操纵：把新建的视图按 session/tab/contents 绑定为只读捕获端口；返回解绑函数。 */
+  onScreenView?: (binding: ScreenViewBinding) => (() => void) | void;
 }
 
 export interface TabState {

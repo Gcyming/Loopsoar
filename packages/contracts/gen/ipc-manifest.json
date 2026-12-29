@@ -29,6 +29,13 @@
       "hasRequest": true
     },
     {
+      "channel": "chat:restoreFiles",
+      "domain": "chat",
+      "method": "restoreFiles",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
       "channel": "chat:renameSession",
       "domain": "chat",
       "method": "renameSession",
@@ -1679,6 +1686,41 @@
       "method": "remove",
       "sensitive": true,
       "hasRequest": true
+    },
+    {
+      "channel": "screen:pick",
+      "domain": "screen",
+      "method": "pick",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "screen:start",
+      "domain": "screen",
+      "method": "start",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "screen:control",
+      "domain": "screen",
+      "method": "control",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "screen:revise",
+      "domain": "screen",
+      "method": "revise",
+      "sensitive": true,
+      "hasRequest": true
+    },
+    {
+      "channel": "screen:answer",
+      "domain": "screen",
+      "method": "answer",
+      "sensitive": true,
+      "hasRequest": true
     }
   ],
   "events": [
@@ -1729,6 +1771,7 @@
     "ui:compose",
     "ui:openSettings",
     "ui:notice",
-    "update:state"
+    "update:state",
+    "screen:status"
   ]
 }

@@ -26,6 +26,7 @@ import { useLoopsoarApi } from "./useLoopsoarApi.js";
 import { getLanguage, setLanguage, useT } from "./i18n.js";
 import TranslationPopover from "./TranslationPopover.js";
 import { usePopoverAutoHeight } from "./usePopoverAutoHeight.js";
+import { isVisibleTaskSession } from "./agentWorkspace.js";
 import type { BookmarkItem, ChromePopoverKind, DownloadItem, HistoryEntry, TabState } from "./types.js";
 
 export interface PopoverAppProps {
@@ -704,6 +705,7 @@ export default function PopoverApp({ kind: kindProp }: PopoverAppProps): React.R
   const renderWorkspaceTabs = (): React.ReactElement => {
     if (workspaceTasks === null) return loadingView();
     const activeTask = workspaceTasks.find((task) => task.isVisible);
+    const visibleInTaskWorkspace = isVisibleTaskSession(workspaceVisibleSession);
     const toggleTask = (sessionId: string): void => {
       setExpandedWorkspaces((previous) => {
         const next = new Set(previous);
@@ -813,7 +815,7 @@ export default function PopoverApp({ kind: kindProp }: PopoverAppProps): React.R
               })}
             </div>
           )}
-        {workspaceTasks.length > 0 ? (
+        {workspaceTasks.length > 0 || visibleInTaskWorkspace ? (
           <div className="chrome-pop-footer chrome-pop-task-footer">
             <div className="chrome-pop-task-primary-actions">
               {activeTask ? (
@@ -837,13 +839,13 @@ export default function PopoverApp({ kind: kindProp }: PopoverAppProps): React.R
                 {tr("browser.taskNewWorkspace")}
               </button>
             </div>
-            {activeTask ? (
+            {visibleInTaskWorkspace ? (
               <button
                 type="button"
                 className="chrome-pop-viewmore chrome-pop-exit"
                 title={tr("browser.exitWorkspaceHint")}
                 data-workspace-exit="2"
-                onClick={() => void dispatch("exitWorkspace")}
+                onClick={() => void dispatch("exitWorkspace", { sessionId: workspaceVisibleSession })}
               >
                 <Icon name="workspace-exit" size={14} />
                 {tr("browser.exitWorkspace")}

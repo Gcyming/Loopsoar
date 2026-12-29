@@ -39,7 +39,7 @@ import {
   type ComposerProps,
   type SlashCommand,
 } from "./composerDefinitions.js";
-
+import ScreenControls from "./ScreenControls.js";
 function Composer({
   value,
   onChange,
@@ -1029,6 +1029,7 @@ function Composer({
           <Icon name="globe" size={11} style={{ marginRight: 4 }} />
           {tr("composer.browserControl")}
         </button>
+        <ScreenControls />
       </div>
     </div>
   );

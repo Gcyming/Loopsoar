@@ -729,7 +729,11 @@ export function registerSettingsDomain(deps: SettingsDeps): void {
   }));
 
   handleTrusted(deps, "settings:setPreferences", (payload) => {
-    const preferences = mergePreferences(payload);
+    // agentId 由 agents:setDefault 独占写入。设置页可能拿着打开时的整份旧偏好回来保存
+    // （例如只改推理档位），若回放旧 agentId，会把用户刚切回的 Loopsoar 又覆盖成外部 CLI。
+    const raw = typeof payload === "object" && payload !== null ? (payload as Record<string, unknown>) : {};
+    const currentAgentId = loadPreferences(deps.configDir).agentId ?? "";
+    const preferences = mergePreferences({ ...raw, agentId: currentAgentId });
     writeJsonFile(paths.preferences, preferences);
     deps.onPreferencesSaved?.(preferences);
     return { saved: true, preferences };

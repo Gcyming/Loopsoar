@@ -14,6 +14,7 @@ import {
   loadPreferences,
   readRuleEntries,
   registerSettingsDomain,
+  savePreferencesPatch,
   settingsPaths,
   type SettingsDeps,
 } from "../../packages/shell/src/main/domains/settings.ts";
@@ -106,6 +107,21 @@ describe("settings 域：通用偏好", () => {
     await expect(
       invoke(handlers, "settings:setPreferences", { ...FULL_PREFS, animations: "warp" }),
     ).rejects.toThrow(/参数校验失败/);
+  });
+
+  it("设置页保存旧偏好时不能覆盖 agents:setDefault 选中的执行者", async () => {
+    const { handlers } = makeEnv(root);
+    savePreferencesPatch(path.join(root, "data", "config"), { agentId: "loopsoar" });
+
+    const saved = (await invoke(handlers, "settings:setPreferences", {
+      ...FULL_PREFS,
+      agentId: "hermes-cli",
+      reasoningEffort: "max",
+    })) as { preferences: { agentId: string; reasoningEffort: string } };
+
+    expect(saved.preferences.agentId).toBe("loopsoar");
+    expect(saved.preferences.reasoningEffort).toBe("max");
+    expect(loadPreferences(path.join(root, "data", "config")).agentId).toBe("loopsoar");
   });
 });
 

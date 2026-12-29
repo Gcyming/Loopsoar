@@ -57,6 +57,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   soulEnabled: true,
   contextCompressRatio: 0.75,
   sensitiveAlwaysConfirm: true,
+  desktopScreenOperationEnabled: true,
   // 远程网关默认关：装好不等于要对外。打开后才在 127.0.0.1 上起一扇门。
   gatewayEnabled: false,
   gatewayPort: 8471,
@@ -112,6 +113,7 @@ export function mergePreferences(raw: unknown): Preferences {
     notificationsEnabled: parsed.data.notificationsEnabled ?? true,
     notificationSoundEnabled: parsed.data.notificationSoundEnabled ?? true,
     sensitiveAlwaysConfirm: parsed.data.sensitiveAlwaysConfirm ?? true,
+    desktopScreenOperationEnabled: parsed.data.desktopScreenOperationEnabled ?? true,
     theme: parsed.data.theme ?? "soft",
     sidebarMode: parsed.data.sidebarMode ?? "docked",
     browserOpenLayout: parsed.data.browserOpenLayout ?? "docked",

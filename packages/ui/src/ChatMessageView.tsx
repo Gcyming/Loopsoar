@@ -13,8 +13,9 @@ import ContextRing from "./ContextRing.js";
 import LiveStatus from "./LiveStatus.js";
 import Timeline from "./TimelineView.js";
 import { ProductPanel } from "./ArtifactPanels.js";
-import { collectProducts, stripDiffMarkers } from "./artifacts.js";
+import { collectProducts, stripDiffMarkers, type ProductFile } from "./artifacts.js";
 import { baseName, splitAttachments } from "./attachments.js";
+import UserMessageContent from "./UserMessageContent.js";
 import { formatDurationMs } from "./timeline.js";
 import { renderRich } from "./Markdown.js";
 import { useT } from "./i18n.js";
@@ -37,6 +38,7 @@ export interface ChatMessageViewProps {
   onRegenerate: (id: string) => void;
   onFork: (id: string) => void;
   onOpenUrl: (url: string) => void;
+  onOpenArtifactDetail?: (products: ProductFile[], activePath: string) => void;
 }
 
 export default function ChatMessageView({
@@ -54,8 +56,10 @@ export default function ChatMessageView({
   onRegenerate,
   onFork,
   onOpenUrl,
+  onOpenArtifactDetail,
 }: ChatMessageViewProps): React.ReactElement {
   const tr = useT();
+  const streaming = m.status === "streaming";
   const timelineSteps = m.timeline ?? [];
   const hasStructuredTimeline = timelineSteps.some((step) => step.kind !== "body");
   // 回复耗时只在思考过程卡标题行展示；没有思考过程（纯文本回复）时省略，避免塞回悬停行换行。
@@ -63,7 +67,7 @@ export default function ChatMessageView({
     hasStructuredTimeline && m.timing?.totalMs
       ? tr("chat.replyDuration", { time: formatDurationMs(m.timing.totalMs) })
       : undefined;
-  const products = hasStructuredTimeline ? collectProducts(timelineSteps) : [];
+  const products = !streaming && hasStructuredTimeline ? collectProducts(timelineSteps) : [];
   /**
    * 正文权威来源 = ChatMessage.text（去掉内部 diff 载荷标记后渲染）。
    * 时间线的 body 分片只用于「思考历程」里的交错展示，绝不作为最终正文/复制的来源
@@ -112,7 +116,7 @@ export default function ChatMessageView({
               )}
             </div>
           ) : null}
-          {body ? <span>{body}</span> : null}
+          {body ? <UserMessageContent text={body} /> : null}
         </div>
         <div className="msg-hover" style={styles.msgHover}>
           <span style={styles.msgHoverTag}>{mode === "build" ? "Build" : "Plan"}</span>
@@ -134,7 +138,6 @@ export default function ChatMessageView({
   }
 
   const runningTool = timelineSteps.some((step) => step.kind === "tool" && step.state === "running");
-  const streaming = m.status === "streaming";
   return (
     <div
       className="msg-row msg-row-assistant"
@@ -221,7 +224,13 @@ export default function ChatMessageView({
           {streaming ? <span className="stream-cursor" aria-hidden /> : null}
         </div>
 
-        {products.length > 0 ? <ProductPanel products={products} defaultOpen={openProducts} /> : null}
+        {!streaming && products.length > 0 ? (
+          <ProductPanel
+            products={products}
+            defaultOpen={openProducts}
+            onOpenDetail={onOpenArtifactDetail}
+          />
+        ) : null}
         {m.errorText ? <div style={styles.errBox}>{m.errorText}</div> : null}
         {m.interrupted ? (
           <div style={styles.interruptBox}>

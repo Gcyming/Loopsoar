@@ -18,6 +18,7 @@ import MenuEmptyAction from "./MenuEmptyAction.js";
 import { useLoopsoarApi } from "./useLoopsoarApi.js";
 import { applyPermissionMode, PERMISSION_MODE_META } from "loopsoar-contracts/schemas";
 import type { PermissionsState } from "./types.js";
+import { chooseBuiltinModel } from "./modelSelection.js";
 
 /**
  * Vibecoding 的模型胶囊：与输入区共用同一份数据与形状 —— 智能体是第一层，模型是第二层。
@@ -175,7 +176,15 @@ function VibeModelChip({
                     aria-checked={false}
                     style={styles.modelItem}
                     onClick={() => {
-                      onChooseModel(model.id, group.providerId);
+                      const builtinAgentId = activeAgent?.id ?? agents.find((agent) => agent.builtin)?.id;
+                      if (builtinAgentId) {
+                        chooseBuiltinModel(builtinAgentId, model.id, group.providerId, {
+                          onChooseAgent,
+                          onChooseModel,
+                        });
+                      } else {
+                        onChooseModel(model.id, group.providerId);
+                      }
                       setOpen(false);
                     }}
                   >

@@ -5,7 +5,7 @@
  * 所以必须区分内置执行（用 Loopsoar 配的供应商）与外部 CLI（用它自己的额度）。
  */
 import { describe, expect, it } from "vitest";
-import { handoffText } from "../../packages/ui/src/useExecutorSwitch.ts";
+import { handoffText, shouldAnnounceHandoff } from "../../packages/ui/src/useExecutorSwitch.ts";
 import { shortModelName } from "../../packages/ui/src/modelGroups.ts";
 
 describe("模型短名", () => {
@@ -50,5 +50,13 @@ describe("执行者交接提示", () => {
     expect(text).toContain("OpenCode");
     expect(text).toContain("额度");
     expect(text).toContain("不介入");
+  });
+});
+
+describe("执行者交接提示去重", () => {
+  it("本来就是当前执行者时只修复写入，不再重复刷一条交接提示", () => {
+    expect(shouldAnnounceHandoff(true, true)).toBe(false);
+    expect(shouldAnnounceHandoff(false, true)).toBe(true);
+    expect(shouldAnnounceHandoff(true, false)).toBe(true);
   });
 });

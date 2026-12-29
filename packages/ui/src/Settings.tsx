@@ -45,6 +45,7 @@ import type {
 import type { SectionId } from "./settingsSections.js";
 import { SettingsNav } from "./SettingsNav.js";
 import GeneralSettingsSection from "./GeneralSettingsSection.js";
+import { SecuritySettingsFields } from "./SettingsGeneralExtras.js";
 
 export default function Settings({ api, onClose, onPreferencesSaved, initialSection, sectionRequestKey, onOpenOnboarding, onOpenUrl, fullPage = false }: {
   api: LoopsoarAPI | null; onClose: () => void; onPreferencesSaved?: (p: Preferences) => void; initialSection?: SectionId;
@@ -445,11 +446,7 @@ export default function Settings({ api, onClose, onPreferencesSaved, initialSect
           ) : null}
           <div style={S.box}>
             <div style={S.boxTitle}>{tr("settings.permissions.securityTitle")}</div>
-            {prefs ? (
-              <Field l={tr("settings.permissions.sensitive")} h={tr("settings.permissions.sensitiveHint")}>
-                <Toggle v={prefs.sensitiveAlwaysConfirm ?? true} on={(x) => setPrefs({ ...prefs, sensitiveAlwaysConfirm: x })} />
-              </Field>
-            ) : null}
+            {prefs ? <SecuritySettingsFields prefs={prefs} onChange={setPrefs} onSave={(next) => void savePrefs(next)} /> : null}
           </div>
           <BrowserGrantsSection api={api} />
           <SaveBtn onClick={savePerms} label={tr("settings.permissions.save")} />

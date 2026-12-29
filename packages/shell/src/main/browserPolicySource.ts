@@ -16,6 +16,7 @@ import { agentLoopbackAllowed } from "./browserRequestGuard.js";
 import type { BrowserActionKind, BrowserPolicyConfig, SiteGrant } from "loopsoar-core/browser";
 import type { Permissions } from "loopsoar-core/permissions";
 import type { BrowserPolicySource } from "./browserTools/policyGate.js";
+import type { ScreenActionPolicyContext } from "./screen/browserGate.js";
 
 /** browser 档允许的动作全集（allow 档下等价于"当前行为"）。 */
 const ALL_ACTIONS: readonly BrowserActionKind[] = [
@@ -67,5 +68,50 @@ export function createBrowserPolicySource(opts: {
     })();
     if (mode === "confirm") return { ...base, defaultActions: ["read"], grants: siteGrants };
     return { ...base, defaultActions: ALL_ACTIONS, grants: siteGrants };
+  };
+}
+
+/**
+ * 屏幕分支的策略快照：分别记录权限策略与账本是否可读，任何异常都交给上层 fail-closed，
+ * 而不是沿用普通工具“未配策略=不介入”的旧行为。
+ */
+export function screenBrowserPolicyContext(opts: {
+  browserControl: boolean;
+  permissions: () => Permissions;
+  grants?: () => readonly SiteGrant[];
+}): ScreenActionPolicyContext {
+  let permission: Pick<Permissions, "browser"> | null = null;
+  let permissionsHealthy = true;
+  try {
+    const current = opts.permissions();
+    permission = { browser: current.browser };
+  } catch {
+    permissionsHealthy = false;
+  }
+  let grantsHealthy = true;
+  try {
+    opts.grants?.();
+  } catch {
+    grantsHealthy = false;
+  }
+  let policyConfig: BrowserPolicyConfig | null = null;
+  let policyHealthy = true;
+  try {
+    policyConfig = createBrowserPolicySource({
+      permissions: opts.permissions,
+      ...(opts.grants ? { grants: opts.grants } : {}),
+    })({ sessionId: "", tabId: null, url: null, tool: "" });
+    if (!policyConfig) policyHealthy = false;
+  } catch {
+    policyHealthy = false;
+  }
+  return {
+    browserControl: opts.browserControl,
+    permissions: permission,
+    permissionsHealthy,
+    policyHealthy,
+    grantsHealthy,
+    policyConfig,
+    control: "idle",
   };
 }

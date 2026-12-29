@@ -65,3 +65,40 @@ export function CompressionThresholdField({
       </Field>
   );
 }
+
+/** 设置 · 权限 → 安全：桌面屏幕操作总开关与敏感步骤确认。 */
+export function SecuritySettingsFields({
+  prefs,
+  onChange,
+  onSave,
+}: {
+  prefs: Preferences;
+  onChange: (next: Preferences) => void;
+  onSave?: (next: Preferences) => void;
+}): React.JSX.Element {
+  const tr = useT();
+  const setDesktopScreen = (enabled: boolean): void => {
+    const next = { ...prefs, desktopScreenOperationEnabled: enabled };
+    onChange(next);
+    onSave?.(next);
+  };
+  return (
+    <>
+      <Field
+        anchor="desktopScreenOperation"
+        l={tr("settings.permissions.desktopScreenOperation")}
+        h={tr("settings.permissions.desktopScreenOperationHint")}
+      >
+        <Toggle
+          v={prefs.desktopScreenOperationEnabled ?? true}
+          title={tr("settings.permissions.desktopScreenOperation")}
+          testId="settings-desktop-screen-toggle"
+          on={setDesktopScreen}
+        />
+      </Field>
+      <Field l={tr("settings.permissions.sensitive")} h={tr("settings.permissions.sensitiveHint")}>
+        <Toggle v={prefs.sensitiveAlwaysConfirm ?? true} on={(x) => onChange({ ...prefs, sensitiveAlwaysConfirm: x })} />
+      </Field>
+    </>
+  );
+}

@@ -22,6 +22,7 @@ import * as React from "react";
 import { BRAND } from "./theme.js";
 import { Icon } from "./Icon.js";
 import { useT } from "./i18n.js";
+import { normalizeAskUserOptions } from "./askTypes.js";
 import type { AskUserOption, AskUserReply, AskUserRequest } from "./types.js";
 
 export interface AskUserDialogProps {
@@ -31,28 +32,6 @@ export interface AskUserDialogProps {
   onRespond: (reply: AskUserReply | null) => void;
   /** 会话内联卡片（默认 false = 旧的全屏模态；新界面应传 true）。 */
   inline?: boolean;
-}
-
-const MAX_OPTIONS = 8;
-
-/** 兼容旧壳层的 string[]：统一成结构化选项。 */
-function normalizeOptions(raw: AskUserRequest["options"]): AskUserOption[] {
-  if (!Array.isArray(raw)) return [];
-  const list: AskUserOption[] = [];
-  for (const item of raw) {
-    const option: AskUserOption = typeof item === "string" ? { label: item } : item;
-    const label = typeof option.label === "string" ? option.label.trim() : "";
-    if (!label) continue;
-    list.push({
-      label: label.slice(0, 200),
-      ...(typeof option.description === "string" && option.description.trim()
-        ? { description: option.description.trim().slice(0, 300) }
-        : {}),
-      ...(option.recommended === true ? { recommended: true } : {}),
-    });
-    if (list.length >= MAX_OPTIONS) break;
-  }
-  return list;
 }
 
 export default function AskUserDialog({ request, onRespond, inline = false }: AskUserDialogProps): React.JSX.Element {
@@ -68,7 +47,7 @@ export default function AskUserDialog({ request, onRespond, inline = false }: As
   /** 每秒推进一次，仅用于敏感确认的倒计时（到期后弹窗由 App 收起）。 */
   const [now, setNow] = React.useState(() => Date.now());
 
-  const options = React.useMemo(() => normalizeOptions(request.options), [request.options]);
+  const options = React.useMemo(() => normalizeAskUserOptions(request.options), [request.options]);
   // 与 shell 的默认语义一致：允许自由文本（选项之外永远有「其他」出口）
   const allowFreeText = request.allowFreeText ?? true;
   /** 敏感步骤确认：不回显选项列表与自由文本，只给「确认执行 / 取消」两个明确动作。 */

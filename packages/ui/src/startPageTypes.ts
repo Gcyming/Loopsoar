@@ -6,6 +6,7 @@ import type { BrowserLoadFailureInfo } from "./browserFailure.js";
 import type { ChatMessage } from "./chatStreamState.js";
 import type { ModelGroup } from "./modelGroups.js";
 import type { PendingSteer } from "./steerQueue.js";
+import type { ProductFile } from "./artifacts.js";
 import type { AgentSummary, PermissionsState, WorkspaceRecord } from "./types.js";
 
 export interface StartPageProps {
@@ -53,6 +54,8 @@ export interface StartPageProps {
   onRollback: (id: string) => void;
   onRegenerate: (id: string) => void;
   onFork: (id: string) => void;
+  /** 打开产物变更详情管理页标签（保留当前会话页）。 */
+  onOpenArtifactDetail?: (products: ProductFile[], activePath: string) => void;
   /** Vibecoding 第一次发送：App 负责「必要时新建会话 + 发送」并切到会话态。 */
   onStartVibe: (text: string) => void;
   /** 会话页内继续发送。 */

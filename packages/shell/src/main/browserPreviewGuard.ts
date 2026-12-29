@@ -36,19 +36,25 @@ export const PREVIEW_PARTITION = "loopsoar-preview";
  */
 const guardedPartitions = new Set<string>();
 
-/** 已登记的应用内文档预览页（webContentsId）与 URL：只放行这些 file:// 请求。 */
-const localPreviewWebContents = new Set<number>();
-const localPreviewUrls = new Set<string>();
+/** URL → 持有该资源的预览 webContents。按标签独立计数，同一文件多开不会互相注销。 */
+const localPreviewRegistrations = new Map<string, Set<number>>();
 
 /** 登记/注销一个预览页（BrowserHost 打开或替换预览标签时调用）。 */
 export function markLocalPreview(webContentsId: number, url: string, active: boolean): void {
   if (active) {
-    localPreviewWebContents.add(webContentsId);
-    localPreviewUrls.add(url);
+    const owners = localPreviewRegistrations.get(url) ?? new Set<number>();
+    owners.add(webContentsId);
+    localPreviewRegistrations.set(url, owners);
     return;
   }
-  localPreviewWebContents.delete(webContentsId);
-  localPreviewUrls.delete(url);
+  const owners = localPreviewRegistrations.get(url);
+  if (!owners) return;
+  owners.delete(webContentsId);
+  if (owners.size === 0) localPreviewRegistrations.delete(url);
+}
+
+export function isLocalPreviewRegistered(url: string, webContentsId: number): boolean {
+  return localPreviewRegistrations.get(url)?.has(webContentsId) === true;
 }
 
 /**
@@ -245,8 +251,7 @@ export function installBrowserRequestGuard(
       url: details.url,
       webContentsId: Number((details as { webContentsId?: number }).webContentsId ?? -1),
       ...(details.resourceType ? { resourceType: details.resourceType } : {}),
-      isRegisteredPreview: (url, webContentsId) =>
-        localPreviewUrls.has(url) && localPreviewWebContents.has(webContentsId),
+      isRegisteredPreview: isLocalPreviewRegistered,
       ...(options.onLocalFileRequest ? { onLocalFileRequest: options.onLocalFileRequest } : {}),
       isOwnPreviewFile: (url) => isOwnPreviewFile(url, options.dataDir, options.userDataDir),
     });
